@@ -47,9 +47,9 @@
         <canvas id="opticsCanvas"></canvas>
         <p class="optics-read">Kính Alice <b id="opA">45°</b>, kính Bob <b id="opB">45°</b>, ánh sáng tới LDR <b id="opI">100%</b></p>
         <p class="optics-tip">Bấm vào khung để dừng</p>
+        <p class="optics-cap">Hình minh hoạ định luật Malus: tia laser đi qua kính Alice và kính Bob rồi tới cảm biến LDR; góc lệch giữa hai kính càng gần 90° thì ánh sáng tới LDR càng yếu. Đây là mô phỏng lý tưởng, không phải số đo.</p>
       </div>
-      <div class="eyebrow" style="justify-content:center; font-size:1rem; letter-spacing:.2em;">Dự án kỹ thuật — mô phỏng
-        phân phối khoá lượng tử BB84</div>
+      <div class="eyebrow" style="justify-content:center; font-size:1rem; letter-spacing:.2em;">Thiết kế, chế tạo hệ thống quang – điện tử tự động mô phỏng giao thức phân phối khoá lượng tử BB84</div>
       <h2 class="slide-title"
         style="font-size:clamp(4.8rem,14vw,11rem); line-height:1; margin-bottom:14px; text-align:center; max-width:100%;">
         HERMEX</h2>
@@ -107,77 +107,63 @@
     <!-- ===== SLIDE 03 ===== -->
     <section class="slide" data-section="Mở đầu">
       <div class="eyebrow">Vấn đề thực tiễn & nhu cầu</div>
-      <h2 class="slide-title">Khoá mật mã hôm nay có thể bị <em>giải mã vào ngày mai</em></h2>
-      <p class="lead">Các thuật toán như RSA dựa vào việc phân tích thừa số nguyên tố lớn, một bài toán khó với máy tính
-        thông thường. Máy tính lượng tử, thông qua thuật toán Shor, có khả năng phá vỡ giả định đó trong tương lai.</p>
-      <ul class="keylist keylist-grid">
-        <li><strong>Rủi ro:</strong> khoá trao đổi qua kênh cổ điển (Diffie-Hellman, RSA) có thể bị thu thập ngay bây
-          giờ rồi giải mã sau, khi máy tính lượng tử đủ mạnh xuất hiện.</li>
-        <li><strong>Hướng giải quyết:</strong> phân phối khoá lượng tử (QKD) không dựa vào độ khó toán học mà dựa vào
-          định luật vật lý: mọi phép đo trộm đều để lại dấu vết.</li>
-        <li><strong>Nhu cầu cụ thể:</strong> thiết bị QKD thương mại cần nguồn photon đơn lẻ và bộ dò chuyên dụng, rất
-          khó đưa vào lớp học. Người học cần một mô hình nhìn thấy và chạm vào được.</li>
-        <li><strong>Giao thức BB84</strong> (Bennett &amp; Brassard, 1984) là giao thức QKD đầu tiên và được nghiên cứu
-          nhiều nhất, phù hợp để tái hiện bằng linh kiện phổ thông.</li>
-      </ul>
+      <h2 class="slide-title">Chuyển tệp nhạy cảm và <em>học BB84</em> đều đang có khoảng trống</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Trao đổi tệp giữa hai máy đặt gần nhau</h3>
+          <p>Đề kiểm tra, tài liệu nội bộ, hồ sơ hay ảnh riêng tư gửi qua Wi-Fi dùng chung có thể bị nghe lén gói tin; chép bằng USB lại dễ lây mã độc.</p>
+        </div>
+        <div class="card">
+          <h3>Học giao thức BB84</h3>
+          <p>Bộ học cụ quang học nhập khẩu (như của Thorlabs) giá cao. Phần mềm mô phỏng bỏ qua sai số thật: rò sáng, độ trễ cảm biến, độ rơ cơ khí, ánh sáng phòng.</p>
+        </div>
+      </div>
+      <div class="callout" style="margin-top:18px;">Mục tiêu: một nguyên mẫu để bàn, chi phí dưới 1.000.000 đồng, hướng tới hai giá trị: <strong>trạm trao đổi khoá quang tầm ngắn</strong> giữa hai máy tính và <strong>học cụ thực hành STEM</strong>.</div>
     </section>
 
     <!-- ===== SLIDE 04 ===== -->
     <section class="slide" data-section="Mở đầu">
-      <div class="eyebrow">Mục tiêu & tiêu chí của giải pháp</div>
-      <h2 class="slide-title">Một sa bàn <em>quan sát được</em> và <em>đo kiểm được</em></h2>
-      <div class="grid-2">
-        <div class="card">
-          <h3>Vấn đề cần giải quyết</h3>
-          <p>Chế tạo mô hình cơ – điện chi phí thấp, tái hiện đúng logic toán học của BB84, để người xem thấy một bit
-            được mã hoá thành góc quay, bị đo, được lọc và cuối cùng bảo vệ một dữ liệu thật.</p>
-          <p style="margin-top:10px;"><strong>Người dùng hướng tới:</strong> học sinh, giáo viên và người lần đầu tiếp cận QKD.</p>
-          <p style="margin-top:10px;"><strong>Phạm vi:</strong> mô phỏng logic của BB84 bằng ánh sáng và cơ khí; không tuyên bố bảo mật lượng tử thực sự.</p>
-        </div>
-        <div class="card">
-          <h3>Tiêu chí mà giải pháp phải đạt</h3>
-          <ol class="numlist">
-            <li>Mã hoá bit bằng bốn góc 0°, 45°, 90°, 135° trên linh kiện phổ thông.</li>
-            <li>Hai trạm Alice và Bob độc lập, chỉ nối nhau bằng kênh quang và mạng công khai.</li>
-            <li>Phần mềm tự động sifting và tính QBER, huỷ khoá khi QBER vượt 11%.</li>
-            <li>Khoá sau kiểm tra mã hoá và giải mã được một ảnh thật, khớp tuyệt đối với ảnh gốc.</li>
-            <li>Mọi số liệu thử nghiệm được ghi lại để người khác kiểm chứng.</li>
-          </ol>
-        </div>
+      <div class="eyebrow">Tiêu chí của giải pháp</div>
+      <h2 class="slide-title">Sáu chỉ tiêu <em>đặt trước khi đo</em></h2>
+      <div class="cmp-wrap">
+        <table class="cmp-table ">
+          <thead><tr><th scope="col">Mã</th><th scope="col">Tiêu chí</th><th scope="col">Chỉ tiêu đặt trước</th><th scope="col">Kiểm chứng</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">T1</th><td>Chi phí chế tạo</td><td>Tổng linh kiện không quá 1.000.000 đồng</td><td>Bảng kê, hoá đơn</td></tr>
+            <tr><th scope="row">T2</th><td>An toàn quang – điện</td><td>Laser đỏ 650 nm Class 2 (≤ 1 mW), tia ngang cao 74 mm, kết thúc trong phễu đen; 5 V riêng cho servo</td><td>Phụ lục IVa</td></tr>
+            <tr><th scope="row">T3</th><td>Ổn định kênh nền</td><td>QBER nền thấp hơn ngưỡng chốt trước khi đo</td><td>TN3</td></tr>
+            <tr><th scope="row">T4</th><td>Phát hiện, phân loại sự cố</td><td>Phân biệt kênh an toàn, vật cản đục và bất thường phân cực</td><td>TN4, TN5</td></tr>
+            <tr><th scope="row">T5</th><td>Tự động, truyền tệp thật</td><td>Hai máy chạy trọn chuỗi với ảnh, PDF, văn bản; trình diễn dưới 1 phút</td><td>TN5</td></tr>
+            <tr><th scope="row">T6</th><td>Ổn định vận hành</td><td>Vi điều khiển không treo, không tự khởi động lại</td><td>TN3, TN5</td></tr>
+          </tbody>
+        </table>
       </div>
-      <div class="callout" style="margin-top:18px;">Câu hỏi kỹ thuật chính: tín hiệu LDR đọc được từ hai servo có đủ
-        ổn định để phân biệt góc trùng với góc vuông hay không, và nếu chưa thì giới hạn nằm ở đâu?</div>
+      <div class="callout" style="margin-top:18px;">Câu hỏi kỹ thuật chính: tín hiệu LDR có đủ ổn định để phân biệt góc trùng với góc vuông hay không, và nếu chưa thì giới hạn nằm ở đâu?</div>
     </section>
 
     <!-- ===== SLIDE 05 ===== -->
     <section class="slide" data-section="Mở đầu">
       <div class="eyebrow">Ràng buộc kỹ thuật</div>
-      <h2 class="slide-title">Bốn giới hạn của linh kiện <em>định hình thiết kế</em></h2>
-      <div class="grid-4">
-        <div class="stat compact card">
-          <div class="num">0 – 4095</div>
-          <div class="label">ADC 12 bit của ESP32-C3</div>
-          <div class="sub">Giá trị LDR thô, dao động theo ánh sáng nền của căn phòng.</div>
+      <h2 class="slide-title">Bốn giới hạn <em>định hình thiết kế</em></h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Nguồn sáng cổ điển</h3>
+          <p>Không có tính chất no-cloning. Đây không phải QKD thương mại, cũng không phải mật mã hậu lượng tử.</p>
         </div>
-        <div class="stat compact card">
-          <div class="num">4 góc</div>
-          <div class="label">Servo MG996 quay 180°</div>
-          <div class="sub">Firmware chỉ chấp nhận 0°, 45°, 90°, 135°; sai số cơ khí không thể bỏ qua.</div>
+        <div class="card">
+          <h3>Phân cực của laser</h3>
+          <p>Laser bán dẫn có thể phân cực sẵn; phải đo độ đồng đều cường độ theo góc kính Alice trước khi vận hành.</p>
         </div>
-        <div class="stat compact card">
-          <div class="num">≈ 5 mẫu/s</div>
-          <div class="label">Tốc độ đo</div>
-          <div class="sub">Mỗi mẫu cách nhau khoảng 0,2 giây; sau khi đổi góc phải chờ servo ổn định.</div>
+        <div class="card">
+          <h3>Linh kiện phổ thông</h3>
+          <p>Phim LCD rò sáng ở 90°, LDR đáp ứng chậm, bánh răng in 3D có độ rơ, servo cần nguồn riêng và quay lần lượt.</p>
         </div>
-        <div class="stat compact card">
-          <div class="num">Laser + LDR</div>
-          <div class="label">Không có photon đơn lẻ</div>
-          <div class="sub">LDR quang dẫn có đáp ứng phi tuyến, thay cho bộ dò photon đơn.</div>
+        <div class="card">
+          <h3>Ánh sáng phòng</h3>
+          <p>Làm tăng nền sáng ở cảm biến; cần phễu chắn đen mờ và đo trừ nền tối trước mỗi phiên.</p>
         </div>
       </div>
-      <div class="callout" style="margin-top:18px;">Vì các ràng buộc này, Hermex tái hiện đúng <strong>logic</strong> của
-        BB84 chứ không tuyên bố bảo mật lượng tử thực sự. Phần kẻ nghe lén (Eve) được kiểm chứng bằng mô phỏng phần mềm,
-        phần cứng được kiểm chứng ở khả năng phân biệt góc.</div>
+      <div class="callout" style="margin-top:18px;">Phạm vi bảo vệ chỉ là <strong>khâu trao đổi khoá trên đường quang</strong>, không thay thế bảo mật hệ điều hành trên máy tính.</div>
     </section>
 
     <!-- ===== SLIDE 06 ===== -->
@@ -219,6 +205,21 @@
         làm được là thử nghiệm kẻ nghe lén.</div>
     </section>
 
+    <section class="slide" data-section="Mở đầu">
+      <div class="eyebrow">Lựa chọn linh kiện</div>
+      <h2 class="slide-title">So sánh phương án <em>ở mức linh kiện</em></h2>
+      <div class="cmp-wrap">
+        <table class="cmp-table ">
+          <thead><tr><th scope="col">Hạng mục</th><th scope="col">Đã xem xét</th><th scope="col">Lý do</th><th scope="col">Chọn</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Nguồn sáng</th><td>Laser xanh 303 / module đỏ Class 2</td><td>Laser xanh công suất lớn, có nguy cơ rò hồng ngoại</td><td>Đỏ 650 nm, ≤ 1 mW</td></tr>
+            <tr><th scope="row">Cơ cấu xoay</th><td>Gắn thẳng cánh servo / bánh răng 1:1</td><td>Gắn thẳng làm thân servo cản tia hoặc lệch tâm; vòng rỗng cho tia đi xuyên, dễ thay phim</td><td>Bánh răng thân khai 1:1, in PETG (m = 2, z = 20)</td></tr>
+            <tr><th scope="row">Cách đọc bit</th><td>Ngưỡng cố định / ngưỡng theo góc Bob</td><td>Phim rẻ và LDR phi tuyến làm ngưỡng cố định dễ đọc sai</td><td>LDR lấy trung vị, hiệu chuẩn hai chiều</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
     <!-- ===== SLIDE 07 ===== -->
     <section class="slide" data-section="Mở đầu">
       <div class="eyebrow">Phạm vi của mô hình</div>
@@ -229,7 +230,7 @@
             <tr><th>Nội dung</th><th>QKD thật</th><th>Hermex</th></tr>
           </thead>
           <tbody>
-            <tr><td>Nguồn sáng</td><td>Đơn photon hoặc xung rất yếu</td><td>Laser đỏ cường độ lớn</td></tr>
+            <tr><td>Nguồn sáng</td><td>Đơn photon hoặc xung rất yếu</td><td>Laser đỏ 650 nm Class 2, ánh sáng cổ điển</td></tr>
             <tr><td>Bộ thu</td><td>Bộ dò photon đơn</td><td>LDR trên module LM393</td></tr>
             <tr><td>Cơ sở bảo mật</td><td>Định lý không nhân bản: đo thì làm đổi trạng thái</td><td>Chỉ có trong mô phỏng phần mềm</td></tr>
             <tr class="chosen"><td>Phần Hermex làm được</td><td colspan="2">Chọn basis và bit ngẫu nhiên, mã hoá thành góc phân cực, đo bằng định luật Malus, lọc khoá, tính QBER, mã hoá ảnh bằng khoá thu được</td></tr>
@@ -507,29 +508,45 @@
 
       <div class="warn-box" style="max-width:820px; margin:0 auto;">
         <div class="warn-title">Hệ quả: không thể dùng một ngưỡng ADC cố định</div>
-        <p>Mức sáng 50% tại 45° <strong>không</strong> tương đương 50% giá trị ADC, vì LDR phi tuyến và mức nền thay đổi theo từng căn phòng. Nhóm hiệu chuẩn ngưỡng ngay trước mỗi lần chạy: trung bình ánh sáng nền cộng 300 điểm ADC. Những vòng basis lệch nhau cho kết quả không đáng tin và bị loại ở bước sifting.</p>
+        <p>Mức sáng 50% tại 45° <strong>không</strong> tương đương 50% giá trị ADC, vì LDR phi tuyến và mức nền thay đổi theo từng căn phòng. Thiết kế mới: quét góc Alice và Bob từ 0° đến 180°, bước 15°, rồi đặt ngưỡng riêng cho từng góc Bob (mã hiện tại còn dùng trung bình nền cộng 300 điểm ADC). Bob gán bit cho mọi lượt; lượt lệch basis chỉ bị loại ở bước sifting.</p>
       </div>
     </section>
 
     <!-- ===== SLIDE 16 ===== -->
     <section class="slide" data-section="Sơ đồ kỹ thuật">
       <div class="eyebrow">Sơ đồ kỹ thuật 4 / 5</div>
-      <h2 class="slide-title">Ba kịch bản thiết kế: <em>bình thường, hacker, sương mù</em></h2>
+      <h2 class="slide-title">Giám sát kênh: <em>ba trạng thái</em></h2>
       <div class="cmp-wrap">
         <table class="cmp-table t-scen">
-          <thead><tr><th scope="col">Dấu hiệu</th><th scope="col"><span class="tag ok">bình thường</span></th><th scope="col"><span class="tag bad">có hacker (Eve)</span></th><th scope="col"><span class="tag fog">sương mù</span></th></tr></thead>
+          <thead><tr><th scope="col">Dấu hiệu</th><th scope="col"><span class="tag ok">Xanh: an toàn</span></th><th scope="col"><span class="tag fog">Vàng: mất tín hiệu</span></th><th scope="col"><span class="tag bad">Đỏ: bất thường phân cực</span></th></tr></thead>
           <tbody>
-            <tr><th scope="row">Cường độ LDR</th><td>ổn định</td><td>ổn định</td><td>sụt giảm mạnh</td></tr>
-            <tr><th scope="row">Góc phân cực</th><td>giữ nguyên</td><td>bị xáo trộn</td><td>mất phân cực</td></tr>
-            <tr><th scope="row">QBER</th><td>~0%</td><td>&gt; 11%</td><td>không tính được</td></tr>
-            <tr><th scope="row">Phản ứng hệ thống</th><td>truyền ảnh</td><td>huỷ khoá</td><td>từ chối tín hiệu</td></tr>
+            <tr><th scope="row">Cường độ sáng</th><td>ổn định</td><td>sụt sâu kéo dài hoặc mất tia</td><td>vẫn thu được</td></tr>
+            <tr><th scope="row">QBER, mức sáng L</th><td>đạt ngưỡng</td><td>chưa dùng để kết luận</td><td>QBER vượt ngưỡng hoặc L giảm bất thường</td></tr>
+            <tr><th scope="row">Nguyên nhân ví dụ</th><td>không can thiệp</td><td>tay, giấy chắn, lệch tia</td><td>chèn tấm phân cực</td></tr>
+            <tr><th scope="row">Phản ứng</th><td>sửa lỗi, cấp khoá</td><td>tạm dừng, báo kiểm tra đường quang</td><td>huỷ khoá, chặn gửi tệp</td></tr>
           </tbody>
         </table>
       </div>
-      <p class="fig-caption">Hình do nhóm tự vẽ. Kịch bản hacker được kiểm chứng bằng mô phỏng phần mềm; sa bàn đã có module phun sương cho kịch bản sương mù nhưng chưa có số liệu đo riêng.</p>
-      <div class="callout">Hệ thống có <strong>hai lớp kiểm tra độc lập</strong>: cường độ tín hiệu (bắt lỗi thời tiết,
-        chạy trước) và QBER (bắt hành vi tấn công, chỉ chạy khi tín hiệu đủ mạnh). Eve không thể vừa đo trộm vừa giữ
-        nguyên góc phân cực — nên dù cường độ không đổi, QBER vẫn tố cáo được sự can thiệp.</div>
+      <p class="fig-caption">Đây là thiết kế đang phát triển, chưa có số liệu kiểm chứng (thí nghiệm TN4, TN5).</p>
+    </section>
+
+    <section class="slide" data-section="Sơ đồ kỹ thuật">
+      <div class="eyebrow">Mô hình lý thuyết</div>
+      <h2 class="slide-title">Điểm mù <em>22,5°</em> và chỉ số thứ hai L</h2>
+      <div class="cmp-wrap">
+        <table class="cmp-table ">
+          <thead><tr><th scope="col">Góc tấm chèn θE</th><th scope="col">Cường độ còn lại (b = 0° / 45°)</th><th scope="col">QBER dự đoán</th><th scope="col">Mức sáng L</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">0°</th><td>1,00 / 0,25</td><td>25%</td><td>0,625</td></tr>
+            <tr><th scope="row">22,5°</th><td>0,73 / 0,73</td><td><strong>0%</strong></td><td>0,729</td></tr>
+            <tr><th scope="row">45°</th><td>0,25 / 1,00</td><td>25%</td><td>0,625</td></tr>
+            <tr><th scope="row">67,5°</th><td>0,02 / 0,73</td><td>25%</td><td>0,375</td></tr>
+            <tr><th scope="row">90°</th><td>0,00 / 0,25</td><td>50%</td><td>0,125</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="fig-caption">Tính theo định luật Malus lý tưởng, ngưỡng bằng một nửa cường độ cực đại. Chưa phải số đo.</p>
+      <div class="callout" style="margin-top:18px;">Ở 22,5° ánh sáng chỉ giảm khoảng 27% nên Bob vẫn đọc đúng bit. Vì vậy hệ thống cần thêm L: độ sáng đã trừ nền tối chia cho cực đại đã hiệu chuẩn, tính trên các lượt bit 0 trong mẫu công bố. Con số 25% ở đây khác cơ chế với tấn công chặn và gửi lại.</div>
     </section>
 
     <!-- ===== SLIDE 17 ===== -->
@@ -813,8 +830,7 @@
       <div class="grid-2">
         <div class="safe-box">
           <div style="font-weight:600; font-size:1.02rem; margin-bottom:4px;">QBER ≤ 11%: Kênh an toàn</div>
-          <p style="margin:0; font-size:0.95rem; color:var(--safe);">Kênh được xác nhận an toàn, khoá lượng tử còn lại được
-            dùng để mã hoá ảnh XOR và gửi đi.</p>
+          <p style="margin:0; font-size:0.95rem; color:var(--safe);">Khoá còn lại được dùng để mã hoá dữ liệu và gửi đi. Ngưỡng 11% là giá trị trong mã hiện tại; sẽ chốt lại theo TN4.</p>
         </div>
         <div class="warn-box">
           <div class="warn-title">QBER &gt; 11%: Phát hiện nghe lén</div>
@@ -822,6 +838,32 @@
             liệu nào được gửi đi.</p>
         </div>
       </div>
+    </section>
+
+    <section class="slide" data-section="Giao thức BB84">
+      <div class="eyebrow">Sau sifting</div>
+      <h2 class="slide-title">Từ khoá thô đến <em>tệp được mã hoá</em></h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Đã có trong mã nguồn</h3>
+          <ul class="numlist">
+            <li>Sifting theo basis</li>
+            <li>Tính QBER và so với ngưỡng</li>
+            <li>Mã hoá và giải mã ảnh bằng XOR</li>
+            <li>Truyền qua TCP Socket</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Thiết kế đang phát triển</h3>
+          <ul class="numlist">
+            <li>Sửa bit lỗi còn lại bằng kiểm tra chẵn lẻ theo nhóm</li>
+            <li>Băm SHA-256 thành khoá 256 bit</li>
+            <li>Mã hoá AES cho tệp bất kỳ: ảnh, PDF, văn bản</li>
+            <li>Giao diện đèn Xanh / Vàng / Đỏ và nhật ký gói tin</li>
+          </ul>
+        </div>
+      </div>
+      <div class="callout" style="margin-top:18px;">Trên mạng LAN không truyền góc quay hay bit thô. QKD không tự xác thực kênh công khai, nên khi mở rộng cần thêm bước xác thực.</div>
     </section>
 
     <!-- ===== SLIDE 26 ===== -->
@@ -882,6 +924,24 @@
     <!-- ===== SLIDE 28 ===== -->
     <section class="slide slide-stub" data-section="Chế tạo & thử nghiệm">
       <h2 class="slide-title">Ảnh nguyên mẫu Hermex</h2>
+    </section>
+
+    <section class="slide" data-section="Chế tạo & thử nghiệm">
+      <div class="eyebrow">Kế hoạch kiểm tra</div>
+      <h2 class="slide-title">Năm thí nghiệm <em>có đối chứng</em></h2>
+      <div class="cmp-wrap">
+        <table class="cmp-table ">
+          <thead><tr><th scope="col">Mã</th><th scope="col">Mục đích</th><th scope="col">Cách làm</th><th scope="col">Trạng thái</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">TN1</th><td>Đặc trưng quang – cơ</td><td>Quét 169 cặp góc, lặp 3–5 lần, so với Malus, so hai cách đặt ngưỡng</td><td>Chưa có kết quả</td></tr>
+            <tr><th scope="row">TN2</th><td>Đáp ứng LDR</td><td>Thời gian ổn định, tỷ lệ lỗi ở 4 mức thời gian chờ</td><td>Chưa có kết quả</td></tr>
+            <tr><th scope="row">TN3</th><td>Kênh nền, ánh sáng phòng</td><td>3–5 phiên, mỗi phiên 100–200 lượt, tắt và bật đèn</td><td>Chưa có kết quả</td></tr>
+            <tr><th scope="row">TN4</th><td>Ba trạng thái kênh</td><td>Vật cản đục, tấm trong suốt đối chứng, tấm phân cực ở 5 góc</td><td>Chưa có kết quả</td></tr>
+            <tr><th scope="row">TN5</th><td>Toàn chuỗi, kiểm tra mù</td><td>15–20 phiên không can thiệp, 15–20 phiên có can thiệp</td><td>Chưa có kết quả</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout" style="margin-top:18px;">Mỗi phiên giữ cố định khoảng cách quang, làm nóng laser 5–10 phút, đo trừ nền tối và lưu nguyên tệp CSV gốc. Các bộ đo ngày 24/11 ở những trang sau là đo sơ bộ.</div>
     </section>
 
     <!-- ===== SLIDE 29 ===== -->
@@ -1102,9 +1162,7 @@
           </ul>
         </div>
       </div>
-      <div class="callout" style="margin-top:18px;">Hệ quả thiết kế: nhóm không dùng ngưỡng cố định mà hiệu chuẩn lại ngưỡng
-        mỗi lần chạy (trung bình ánh sáng nền cộng 300 điểm ADC), và coi cải thiện phép đo phần cứng là việc ưu tiên
-        tiếp theo.</div>
+      <div class="callout" style="margin-top:18px;">Hệ quả thiết kế: chuyển từ một ngưỡng chung (trung bình nền cộng 300 điểm ADC) sang hiệu chuẩn hai chiều với ngưỡng riêng cho từng góc Bob, và kiểm chứng lại bằng TN1.</div>
     </section>
 
     <!-- ===== SLIDE 36 ===== -->
@@ -1213,88 +1271,65 @@
         </div>
       </div>
 
-      <table class="spec-table">
-        <tr>
-          <td>Baudrate Serial</td>
-          <td>115200</td>
-        </tr>
-        <tr>
-          <td>Cổng TCP</td>
-          <td>5050</td>
-        </tr>
-        <tr>
-          <td>Buffer nhận dữ liệu</td>
-          <td>4096 byte</td>
-        </tr>
-        <tr>
-          <td>Số bit khoá thô mỗi phiên</td>
-          <td>512 bit</td>
-        </tr>
-        <tr>
-          <td>Ngưỡng QBER an toàn</td>
-          <td>11%</td>
-        </tr>
-        <tr>
-          <td>Góc servo hợp lệ</td>
-          <td>0° / 45° / 90° / 135°</td>
-        </tr>
+      <table class="spec-table spec-3">
+        <thead><tr><th scope="col">Thông số</th><th scope="col">Giá trị</th><th scope="col">Ý nghĩa</th></tr></thead>
+        <tbody>
+          <tr><td>Baudrate Serial</td><td>115200</td><td>Tốc độ trao đổi giữa máy tính và ESP32 qua USB</td></tr>
+          <tr><td>Cổng TCP</td><td>5050</td><td>Kênh kết nối hai trạm Alice và Bob trong mạng LAN</td></tr>
+          <tr><td>Buffer nhận dữ liệu</td><td>4096 byte</td><td>Lượng dữ liệu tối đa đọc trong mỗi lần nhận</td></tr>
+          <tr><td>Số bit khoá thô mỗi phiên</td><td>512 bit</td><td>Chuỗi bit ban đầu, còn khoảng một nửa sau sifting</td></tr>
+          <tr><td>Ngưỡng QBER an toàn</td><td>11%</td><td>Vượt ngưỡng thì huỷ khoá</td></tr>
+          <tr><td>Góc servo hợp lệ</td><td>0° / 45° / 90° / 135°</td><td>Bốn trạng thái ứng với hai basis và hai giá trị bit</td></tr>
+        </tbody>
       </table>
     </section>
 
     <!-- ===== SLIDE 42 ===== -->
     <section class="slide" data-section="Đóng góp & tác động">
       <div class="eyebrow">Kế thừa & đóng góp mới</div>
-      <h2 class="slide-title">Nhóm dùng lại gì, và <em>tự phát triển gì</em></h2>
+      <h2 class="slide-title">Nhóm dùng lại gì, và <em>phát triển gì</em></h2>
       <div class="grid-2">
         <div class="card">
           <h3>Phần kế thừa (có nguồn)</h3>
           <ul class="numlist">
-            <li>Giao thức BB84 (Bennett &amp; Brassard, 1984) và ngưỡng lỗi khoảng 11% (Shor &amp; Preskill, 2000).</li>
-            <li>Định luật Malus và định lý không nhân bản (Wootters &amp; Zurek, 1982).</li>
-            <li>Thư viện có sẵn: PyQt6, OpenCV, NumPy, PySerial, ESP32Servo.</li>
-            <li>Linh kiện thương mại: ESP32-C3, servo MG996, LDR.</li>
+            <li>Giao thức BB84 (Bennett &amp; Brassard, 1984) và định luật Malus.</li>
+            <li>Cách minh hoạ bằng ánh sáng cổ điển: Thorlabs EDU-QCRY1, bộ thực hành Arduino của IQC, Đại học Waterloo.</li>
+            <li>ESP32-C3 và thư viện mã nguồn mở: PyQt6, PySerial, thư viện mã hoá.</li>
           </ul>
         </div>
         <div class="card">
           <h3>Phần nhóm phát triển</h3>
           <ul class="numlist">
-            <li>Ánh xạ (basis, bit) thành bốn góc servo và đọc lại bằng LDR trên hai trạm độc lập.</li>
-            <li>Hiệu chuẩn ngưỡng LDR theo ánh sáng căn phòng ngay trước khi chạy.</li>
-            <li>Pipeline sifting, QBER, mã hoá XOR ảnh và truyền qua TCP.</li>
-            <li>Quy trình thu dữ liệu có nhật ký, đối chiếu với cos² lý thuyết.</li>
-            <li>Trang web mô phỏng tương tác để giải thích dự án.</li>
+            <li>Phần cứng hai trạm tự động trên khung nhôm 2040, bánh răng thân khai in 3D.</li>
+            <li>Quy trình tự hiệu chuẩn góc hai chiều.</li>
+            <li>Phân tích điểm mù 22,5°, quy tắc QBER và L, ba trạng thái kênh.</li>
+            <li>Ứng dụng hai máy truyền tệp thật, bộ dữ liệu gốc và phiếu thực hành (đang phát triển).</li>
           </ul>
         </div>
       </div>
-      <div class="callout" style="margin-top:18px;">Tính mới nằm ở cách đặt vấn đề: dùng linh kiện phổ thông để làm
-        <strong>nhìn thấy được</strong> từng bước của BB84, và công bố trung thực giới hạn của phép đo thay vì chỉ trình
-        bày kết quả đẹp.</div>
+      <div class="callout" style="margin-top:18px;">Việc dùng công cụ số và AI để hỗ trợ lập trình, dựng hình 3D hoặc rà soát được kê khai tại Phụ lục VI.</div>
     </section>
 
     <!-- ===== SLIDE 43 ===== -->
     <section class="slide" data-section="Đóng góp & tác động">
       <div class="eyebrow">Tác động & khả năng ứng dụng</div>
-      <h2 class="slide-title">Từ một sa bàn lớp học đến <em>nhận thức về an toàn thông tin</em></h2>
+      <h2 class="slide-title">Hai vai trò của <em>một nguyên mẫu</em></h2>
       <div class="grid-2">
         <div class="card">
-          <h3>Giáo dục</h3>
-          <p>Mô hình trực quan để dạy học sinh vì sao một phép đo trộm làm lộ kẻ nghe lén, kết nối vật lý phổ thông với
-            an toàn thông tin. Có thể dùng trong hoạt động trải nghiệm STEM.</p>
+          <h3>Trạm trao đổi khoá để bàn</h3>
+          <p>Hướng tới truyền tệp nội bộ an toàn hơn trước nghe lén sóng Wi-Fi và mã độc qua USB. Ở mức nguyên mẫu, không dùng cho bảo mật cấp cao.</p>
         </div>
         <div class="card">
-          <h3>Kỹ thuật</h3>
-          <p>Cung cấp khung thu thập và đối chiếu dữ liệu cho các mô hình QKD giá rẻ, từ đó có thể thay LDR bằng
-            photodiode hoặc thay laser thường bằng nguồn điều chế.</p>
+          <h3>Học cụ thực hành STEM</h3>
+          <p>Ba bài thực hành dự kiến: khảo sát định luật Malus, trao đổi khoá và truyền tệp, diễn tập can thiệp đường quang.</p>
         </div>
         <div class="card">
-          <h3>Kinh tế</h3>
-          <p>Toàn bộ dùng linh kiện phổ thông và phần mềm mã nguồn mở, nên chi phí thấp hơn rất nhiều so với thiết bị QKD
-            thương mại, phù hợp với trường học.</p>
+          <h3>Khả năng tái lập</h3>
+          <p>Sẵn sàng chia sẻ hồ sơ thiết kế để phòng thực hành khác dựng lại.</p>
         </div>
         <div class="card">
-          <h3>Xã hội</h3>
-          <p>Góp phần nâng nhận thức về nguy cơ từ máy tính lượng tử. Năm 2024, NIST đã công bố các tiêu chuẩn mật mã hậu
-            lượng tử đầu tiên, cho thấy vấn đề này đã là việc thực tế.</p>
+          <h3>Đánh giá người dùng</h3>
+          <p>Chưa khảo sát chính thức có phiếu đồng ý, nên chưa kết luận về hiệu quả học tập.</p>
         </div>
       </div>
     </section>
@@ -1312,7 +1347,7 @@
           duy nhất phân biệt đúng góc trùng và góc vuông ở mức 59–84% tuỳ lần đo.</li>
       </ul>
       <div class="callout" style="margin-top:18px;">Kết luận trung thực: mô hình đã chứng minh được logic BB84 ở tầng phần
-        mềm và đã xây dựng xong tầng phần cứng; việc làm phần cứng đủ tin cậy là bước kế tiếp.</div>
+        mềm và đã lắp tầng phần cứng; làm phần cứng đủ tin cậy và đo TN1–TN5 là bước kế tiếp.</div>
     </section>
 
     <!-- ===== SLIDE 45 ===== -->
@@ -1330,8 +1365,9 @@
           <ol class="numlist">
             <li>Ánh sáng môi trường làm độ lệch chuẩn thay đổi từ 35 đến 545 điểm ADC giữa ba lần đo.</li>
             <li>Chưa có số liệu đo cho kẻ nghe lén trên phần cứng, mới có mô phỏng phần mềm.</li>
-            <li>Một nguyên mẫu, sáu bộ dữ liệu; chưa kiểm định thống kê.</li>
+            <li>Một nguyên mẫu, sáu bộ đo sơ bộ; kiểm định mới mang tính tham khảo.</li>
             <li>Chiều biến thiên của đầu ra AO cần đối chiếu với tài liệu của module LM393.</li>
+            <li>Tốc độ sinh khoá chậm do servo và độ trễ LDR; kẻ tấn công tách một phần chùm có thể né phát hiện.</li>
           </ol>
         </div>
         <div class="card roadmap-card">
@@ -1342,10 +1378,10 @@
             </svg></div>
           <h3>Ý tưởng phát triển tiếp theo</h3>
           <ol class="numlist">
-            <li>Hộp che sáng và giá đỡ in 3D che dây, để giảm ánh sáng nền.</li>
+            <li>Mạch in PCB, hộp che kín có công tắc liên động ngắt nguồn laser.</li>
             <li>Điều chế laser theo tần số cố định và đọc đồng bộ, nhằm loại ánh sáng nền.</li>
             <li>Thay LDR bằng photodiode để đáp ứng nhanh và tuyến tính hơn.</li>
-            <li>Lặp lại ít nhất 10 bộ đo và phân tích thống kê.</li>
+            <li>Thử giảng dạy thực tế, có khảo sát đúng quy định.</li>
             <li>Thêm servo thứ ba đóng vai Eve chặn và gửi lại, đo QBER trên phần cứng.</li>
           </ol>
         </div>
@@ -1367,7 +1403,7 @@
       <div class="split">
         <div>
           <div class="eyebrow">Lời kết</div>
-          <h2 class="slide-title">Cảm ơn hội đồng đã <em>lắng nghe</em></h2>
+          <h2 class="slide-title">Cảm ơn hội đồng đã<br><em>lắng nghe phần trình bày</em></h2>
           <div class="callout" style="margin-bottom:20px;">Nhóm xin gửi lời cảm ơn chân thành tới hội đồng giám khảo,
             giáo viên hướng dẫn, và nhà trường đã đồng hành cùng dự án Hermex trong suốt quá trình nghiên cứu và chế
             tạo.</div>
@@ -1411,7 +1447,7 @@
   </div>
 
   <div class="bottom-bar">
-    <div class="slide-count" id="slideCount">SLIDE 01 / 49</div>
+    <div class="slide-count" id="slideCount">SLIDE 01 / 53</div>
     <div class="progress-track">
       <div class="progress-fill" id="progressFill" style="width: 2.0833%;"></div>
     </div>
@@ -1420,7 +1456,6 @@
       <button class="arrow-btn" id="nextBtn">&#8594;</button>
     </div>
   </div>
-  <div class="kbd-hint">&#8592; &#8594; hoặc Space để chuyển slide &nbsp;|&nbsp; F11 toàn màn hình &nbsp;|&nbsp; G mục lục</div>
 
   <div class="agenda" id="agenda" role="dialog" aria-modal="true" aria-label="Mục lục">
     <button class="agenda-close" id="agendaClose" aria-label="Đóng mục lục">&times;</button>

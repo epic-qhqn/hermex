@@ -127,3 +127,10 @@
     max-width: 100%;
   }
 }
+
+/* Hai cột rộng bằng nhau để chữ XOR nằm đúng giữa hai hình, ngang tâm hình */
+@media (min-width: 761px) {
+  .slide .xorcalc .cell { width: 270px; align-self: flex-start; }
+  .slide .xorcalc .xorcalc-arrow { align-self: flex-start; display: flex; align-items: center; height: 150px; }
+}
+@media (min-width: 761px) { .slide .xorcalc { column-gap: 8px; } .slide .xorcalc .xorcalc-controls { margin-left: 12px; } .slide .xorcalc .cell span { white-space: nowrap; } }
