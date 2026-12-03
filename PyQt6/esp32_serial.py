@@ -42,11 +42,13 @@ Hoặc dùng với context manager (tự động connect/disconnect):
         ...
 """
 
+import logging
 import queue
+import statistics
 import threading
 import time
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import serial
 import serial.tools.list_ports
@@ -99,9 +101,10 @@ class SerialManager:
     điều khiển Servo, và chạy luồng nền đọc liên tục dữ liệu cảm biến LDR.
     """
 
-    # Danh sách góc Servo hợp lệ theo thiết kế phần cứng của đề tài.
-    # Đặt thành hằng số ở đây để dễ sửa/mở rộng và tránh "magic number" rải rác.
-    VALID_SERVO_ANGLES = (0, 45, 90, 135)
+    # Danh sách góc Servo hợp lệ (hỗ trợ toàn dải 0..180 độ, bước 15° cho quét Malus).
+    VALID_SERVO_ANGLES = tuple(range(0, 181, 15))
+    MIN_SERVO_ANGLE = 0
+    MAX_SERVO_ANGLE = 180
 
     def __init__(
         self,
@@ -222,9 +225,9 @@ class SerialManager:
             SerialConnectionError: nếu quá trình ghi dữ liệu thất bại do lỗi
                 phần cứng (vd rút cáp USB đúng lúc đang gửi lệnh).
         """
-        if angle not in self.VALID_SERVO_ANGLES:
+        if isinstance(angle, bool) or not isinstance(angle, int) or not (self.MIN_SERVO_ANGLE <= angle <= self.MAX_SERVO_ANGLE):
             raise ValueError(
-                f"Góc {angle} không hợp lệ. Chỉ chấp nhận một trong: {self.VALID_SERVO_ANGLES}"
+                f"Góc {angle} không hợp lệ. Chỉ chấp nhận số nguyên trong [0, 180]."
             )
 
         if not self.is_connected():
@@ -442,6 +445,184 @@ def list_available_ports() -> List[str]:
     """
     ports = serial.tools.list_ports.comports()
     return [p.device for p in ports]
+
+
+def probe_esp32_port(port_name: str, baudrate: int = 115200) -> Tuple[Optional[str], bool]:
+    """
+    Thử mở cổng COM và gửi '0\\n' để tự nhận diện board Alice ('OK:') hay Bob ('LDR:').
+    Trả về (role_or_none, supports_f1).
+    """
+    ser = None
+    try:
+        ser = serial.Serial(port_name, baudrate, timeout=0.8, write_timeout=1.0)
+        time.sleep(1.8)
+        ser.reset_input_buffer()
+        ser.write(b"0\n")
+        ser.flush()
+
+        role = None
+        deadline = time.monotonic() + 2.2
+        while time.monotonic() < deadline:
+            raw = ser.readline()
+            if not raw:
+                continue
+            line = raw.decode("utf-8", errors="ignore").strip()
+            if line.startswith("OK:"):
+                role = "alice"
+                break
+            if line.startswith("LDR:"):
+                role = "bob"
+                break
+
+        if role is None:
+            return None, False
+
+        supports_f1 = False
+        if role == "bob":
+            ser.reset_input_buffer()
+            ser.write(b"R\n")
+            ser.flush()
+            deadline = time.monotonic() + 1.0
+            while time.monotonic() < deadline:
+                line = ser.readline().decode("utf-8", errors="ignore").strip()
+                if line.startswith("LDR:"):
+                    supports_f1 = True
+                    break
+        else:
+            ser.reset_input_buffer()
+            ser.write(b"15\n")
+            ser.flush()
+            deadline = time.monotonic() + 1.0
+            while time.monotonic() < deadline:
+                line = ser.readline().decode("utf-8", errors="ignore").strip()
+                if line.startswith("OK:15"):
+                    supports_f1 = True
+                    break
+            ser.write(b"0\n")
+            ser.flush()
+            ser.readline()
+        return role, supports_f1
+    except Exception:
+        return None, False
+    finally:
+        if ser is not None:
+            try:
+                ser.close()
+            except Exception:
+                pass
+
+
+def auto_detect_esp32_ports(baudrate: int = 115200) -> Dict[str, object]:
+    """Quét toàn bộ cổng COM hiện có để tìm cổng Alice và Bob."""
+    result: Dict[str, object] = {"alice": None, "bob": None, "bob_f1": False, "ports": list_available_ports()}
+    for port in result["ports"]:  # type: ignore[union-attr]
+        role, f1 = probe_esp32_port(str(port), baudrate=baudrate)
+        if role == "alice" and result["alice"] is None:
+            result["alice"] = port
+        elif role == "bob" and result["bob"] is None:
+            result["bob"] = port
+            result["bob_f1"] = f1
+    return result
+
+
+class SyncESP32Board:
+    """
+    Kết nối đồng bộ dùng cho các phiên BB84 đồng bộ từng lượt giữa 2 máy LAN:
+    - Alice: send_alice_angle(angle) chờ 'OK:<angle>' rồi đợi cơ khí ổn định.
+    - Bob  : measure_bob_median(angle, wait_ms, n_samples) xoay servo + đọc LDR trung vị.
+    """
+
+    def __init__(self, port: str, baudrate: int = 115200):
+        self.port = port
+        self.baudrate = baudrate
+        self.ser: Optional[serial.Serial] = None
+        self.supports_f1 = False
+        self.last_angle: Optional[int] = None
+
+    def connect(self, detect_f1: bool = True) -> None:
+        try:
+            self.ser = serial.Serial(self.port, self.baudrate, timeout=1.0, write_timeout=1.0)
+            time.sleep(1.8)
+            self.ser.reset_input_buffer()
+            if detect_f1:
+                self.ser.write(b"R\n")
+                self.ser.flush()
+                deadline = time.monotonic() + 0.8
+                while time.monotonic() < deadline:
+                    line = self.ser.readline().decode("utf-8", errors="ignore").strip()
+                    if line.startswith("LDR:"):
+                        self.supports_f1 = True
+                        break
+                self.ser.reset_input_buffer()
+        except serial.SerialException as e:
+            raise SerialConnectionError(f"Không kết nối được ESP32 tại {self.port}: {e}") from e
+
+    def disconnect(self) -> None:
+        if self.ser is not None:
+            try:
+                if self.ser.is_open:
+                    self.ser.close()
+            except Exception:
+                pass
+            self.ser = None
+
+    def _read_prefix(self, prefix: str, timeout: float = 4.0) -> str:
+        if self.ser is None:
+            raise SerialNotConnectedError("ESP32 chưa kết nối.")
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            raw = self.ser.readline()
+            if not raw:
+                continue
+            line = raw.decode("utf-8", errors="ignore").strip()
+            if line.startswith("ERR:"):
+                raise SerialConnectionError(f"ESP32 ({self.port}) báo lỗi: {line}")
+            if line.startswith(prefix):
+                return line
+        raise SerialConnectionError(f"ESP32 ({self.port}) không phản hồi '{prefix}' trong {timeout}s.")
+
+    def send_alice_angle(self, angle: int, settle_s: float = 0.35) -> None:
+        if self.ser is None:
+            raise SerialNotConnectedError("Alice ESP32 chưa kết nối.")
+        self.ser.reset_input_buffer()
+        self.ser.write(f"{angle}\n".encode("ascii"))
+        self.ser.flush()
+        self._read_prefix("OK:", timeout=4.0)
+        if self.last_angle is None:
+            wait = settle_s
+        elif self.last_angle == angle:
+            wait = 0.03
+        else:
+            wait = max(0.18, min(settle_s, settle_s * (abs(angle - self.last_angle) / 135.0) + 0.10))
+        self.last_angle = angle
+        if wait > 0:
+            time.sleep(wait)
+
+    def read_bob_fast(self) -> int:
+        if self.ser is None:
+            raise SerialNotConnectedError("Bob ESP32 chưa kết nối.")
+        self.ser.reset_input_buffer()
+        cmd = "R\n" if self.supports_f1 else f"{self.last_angle or 0}\n"
+        self.ser.write(cmd.encode("ascii"))
+        self.ser.flush()
+        line = self._read_prefix("LDR:", timeout=3.0)
+        return int(line.split(":", 1)[1])
+
+    def measure_bob_median(self, angle: int, wait_ms: int = 200, n_samples: int = 5) -> int:
+        if self.ser is None:
+            raise SerialNotConnectedError("Bob ESP32 chưa kết nối.")
+        self.ser.reset_input_buffer()
+        cmd = f"{angle},{wait_ms}\n" if self.supports_f1 else f"{angle}\n"
+        self.ser.write(cmd.encode("ascii"))
+        self.ser.flush()
+        if not self.supports_f1 and wait_ms > 200:
+            time.sleep((wait_ms - 200) / 1000.0)
+        line = self._read_prefix("LDR:", timeout=max(3.0, wait_ms / 1000.0 + 2.5))
+        vals = [int(line.split(":", 1)[1])]
+        self.last_angle = angle
+        for _ in range(max(0, n_samples - 1)):
+            vals.append(self.read_bob_fast())
+        return int(round(statistics.median(vals)))
 
 
 # ======================================================================

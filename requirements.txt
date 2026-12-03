@@ -23,3 +23,9 @@ numpy>=2.3.2,<3.0
 
 # --- Giao tiep phan cung (ESP32) ---
 pyserial==3.5
+
+# --- Phan tich du lieu & ve do thi (300 DPI) ---
+matplotlib>=3.8.0
+
+# --- Ma hoa tep tin (AES-256-GCM) ---
+cryptography>=42.0.0

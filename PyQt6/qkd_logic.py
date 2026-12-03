@@ -2,13 +2,15 @@
 qkd_logic.py
 ============
 Module xu ly logic cot loi cua giao thuc BB84 cho du an Hermex:
-loc khoa (sifting) va tinh ty le loi bit luong tu (QBER).
-
-Module nay khong phu thuoc gi vao GUI, mang, hay phan cung - chi lam
-viec voi cac mang bit/basis thuan Python (list), nen co the goi truc
-tiep va kiem thu doc lap, khong can chay ca ung dung.
+1. Sifting (loc khoa theo basis trung khop).
+2. Tinh dong thoi 2 chi so: QBER va muc sang chuan hoa L (tren mau cong bo).
+3. Phan loai 3 trang thai kenh: Xanh (An toan), Vang (Vat can duc), Do (Bat thuong/Eve).
+4. Hau xu ly: Sua loi Parity check theo nhom bit + dan xuat khoa AES-256 bang SHA-256.
 """
+import hashlib
 import random
+import statistics
+from typing import Dict, List, Optional, Sequence, Tuple
 
 
 # ============================================================
@@ -123,6 +125,207 @@ def calculate_qber(alice_sifted, bob_sifted, sample_ratio=0.2):
     ]
 
     return qber_percent, final_secret_key
+
+
+# ============================================================
+# 3. TINH DONG THOI QBER VA MUC SANG CHUAN HOA L + PHAN LOAI 3 TRANG THAI
+# ============================================================
+def compute_public_metrics(
+    alice_sample_bits: Sequence[int],
+    bob_sample_bits: Sequence[int],
+    bob_sample_norm_l: Sequence[float],
+) -> Dict[str, float]:
+    """
+    Tinh dong thoi 2 chi so tren tap mau cong bo:
+      - QBER (%): ty le bit lech giua Alice va Bob tren mau cong bo.
+      - mean_L_bit0: trung binh muc sang chuan hoa L tren cac luot bit 0
+        trong mau cong bo (vi bit 0 la trang thai sang cuc dai khi cung co so).
+    """
+    n = len(alice_sample_bits)
+    if n == 0 or len(bob_sample_bits) != n or len(bob_sample_norm_l) != n:
+        return {"qber_percent": 0.0, "mean_L_bit0": 0.0, "sample_size": 0}
+
+    errors = sum(1 for a, b in zip(alice_sample_bits, bob_sample_bits) if int(a) != int(b))
+    qber_percent = (errors / n) * 100.0
+
+    # Chi lay cac luot Alice gui bit 0 trong mau cong bo de danh gia suy hao L
+    l_bit0 = [float(l) for a, l in zip(alice_sample_bits, bob_sample_norm_l) if int(a) == 0]
+    if not l_bit0:
+        # Du phong hiem gap neu mau ngau nhien toan bit 1
+        l_bit0 = [float(l) for l in bob_sample_norm_l]
+
+    mean_l = statistics.mean(l_bit0) if l_bit0 else 0.0
+    return {
+        "qber_percent": round(qber_percent, 2),
+        "mean_L_bit0": round(mean_l, 4),
+        "sample_size": n,
+    }
+
+
+def calculate_qber_and_L(
+    alice_sifted: Sequence[int],
+    bob_sifted: Sequence[int],
+    bob_norm_l_sifted: Sequence[float],
+    sample_indices: Optional[Sequence[int]] = None,
+    sample_ratio: float = 0.25,
+) -> Dict[str, object]:
+    """
+    Trich mau cong bo (hoac dung `sample_indices` da chot), tinh QBER + L,
+    va tra ve phan khoa con lai (khong thuoc mau cong bo) cho ca 2 ben.
+    """
+    n = len(alice_sifted)
+    if n == 0:
+        return {
+            "qber_percent": 0.0,
+            "mean_L_bit0": 0.0,
+            "sample_indices": [],
+            "alice_remaining": [],
+            "bob_remaining": [],
+        }
+
+    if sample_indices is None:
+        k = min(n, max(1, round(n * sample_ratio)))
+        chosen = sorted(random.sample(range(n), k))
+    else:
+        chosen = sorted(set(int(i) for i in sample_indices if 0 <= int(i) < n))
+
+    chosen_set = set(chosen)
+    metrics = compute_public_metrics(
+        [alice_sifted[i] for i in chosen],
+        [bob_sifted[i] for i in chosen],
+        [bob_norm_l_sifted[i] for i in chosen],
+    )
+
+    alice_rem = [int(alice_sifted[i]) for i in range(n) if i not in chosen_set]
+    bob_rem = [int(bob_sifted[i]) for i in range(n) if i not in chosen_set]
+    return {
+        "qber_percent": metrics["qber_percent"],
+        "mean_L_bit0": metrics["mean_L_bit0"],
+        "sample_indices": chosen,
+        "alice_remaining": alice_rem,
+        "bob_remaining": bob_rem,
+    }
+
+
+def classify_channel(
+    qber_percent: float,
+    mean_l_bit0: float,
+    blocked_ratio_all: float,
+    t_q: float = 11.0,
+    t_l: float = 0.80,
+    t_block_ratio: float = 0.50,
+    t_block_l: float = 0.20,
+) -> Tuple[str, str]:
+    """
+    Phan loai kenh thanh 3 trang thai theo Bao cao KHKT:
+      - YELLOW: Mat tin hieu / Vat can duc (nhieu luot bi chan sang hoac L < t_block_l).
+      - RED   : Bat thuong phan cuc (QBER > t_q hoac L < t_l) -> huy khoa, chan gui tep.
+      - GREEN : Kenh an toan (QBER <= t_q va L >= t_l) -> cho phep hau xu ly & gui tep.
+    """
+    if blocked_ratio_all >= t_block_ratio or mean_l_bit0 < t_block_l:
+        return "YELLOW", "VÀNG — Mất tín hiệu / Vật cản đục"
+    if qber_percent > t_q or mean_l_bit0 < t_l:
+        return "RED", "ĐỎ — Bất thường phân cực (nghi ngờ Eve) → Hủy khóa"
+    return "GREEN", "XANH — Kênh truyền an toàn"
+
+
+# ============================================================
+# 4. SUA LOI CHAN LE THEO NHOM BIT (PARITY CHECK) & SHA-256
+# ============================================================
+def parity_of(bits: Sequence[int]) -> int:
+    """Tinh bit chan le (0 neu so luong bit 1 chan, 1 neu le)."""
+    return sum(int(b) for b in bits) % 2
+
+
+def permute_indices(n_bits: int, pass_num: int) -> List[int]:
+    """
+    Tao thu tu chi so xac dinh cho moi luot Parity check:
+    - Luot 1: giu nguyen thu tu [0, 1, ..., n-1].
+    - Luot 2+: xao tron bang seed co dinh de tach 2 loi neu lo cung nam 1 khoi.
+    """
+    idxs = list(range(n_bits))
+    if pass_num > 1:
+        rng = random.Random(2026 + pass_num)
+        rng.shuffle(idxs)
+    return idxs
+
+
+def compute_block_parities(
+    bits: Sequence[int], order_indices: Sequence[int], block_size: int = 8
+) -> List[Tuple[int, int, int]]:
+    """
+    Chia chuoi bit (theo thu tu `order_indices`) thanh tung nhom `block_size` bit.
+    Tra ve danh sach (start, end, parity_bit) cho moi nhom ma KHONG gui bit khoa.
+    """
+    ordered = [int(bits[i]) for i in order_indices]
+    blocks = []
+    for start in range(0, len(ordered), block_size):
+        end = min(len(ordered), start + block_size)
+        blocks.append((start, end, parity_of(ordered[start:end])))
+    return blocks
+
+
+def parity_reconcile_local(
+    alice_bits: Sequence[int], bob_bits: Sequence[int], block_size: int = 8, passes: int = 2
+) -> Tuple[List[int], int, int]:
+    """
+    Mo phong quy trinh sua loi Parity check 2 chieu giua Alice va Bob:
+      1. Chia khoa thanh tung nhom `block_size` (mac dinh 8 bit).
+      2. So sanh bit chan le (parity) cua tung nhom — neu khac nhau nghia la
+         nhom do co so le bit loi (thuong la 1 bit loi).
+      3. Dung tim kiem nhi phan (chia doi khoang [l, r) theo parity nua trai)
+         de tim dung vi tri bit loi va dao bit do ben Bob.
+      4. Chay `passes=2` luot (luot 2 xao tron chi so) de bat luon truong hop
+         2 loi roi vao cung mot nhom o luot 1.
+
+    Tra ve: (bob_bits_da_sua, so_bit_da_sua, tong_so_bit_parity_da_trao_doi).
+    """
+    n = min(len(alice_bits), len(bob_bits))
+    alice = [int(x) for x in alice_bits[:n]]
+    bob = [int(x) for x in bob_bits[:n]]
+    total_fixed = 0
+    leaked_parity_bits = 0
+
+    for p in range(1, passes + 1):
+        order = permute_indices(n, p)
+        blocks = compute_block_parities(alice, order, block_size=block_size)
+        leaked_parity_bits += len(blocks)
+
+        for start, end, a_par in blocks:
+            b_par = parity_of([bob[i] for i in order[start:end]])
+            if a_par == b_par:
+                continue  # Khoi nay khong lech parity -> bo qua
+
+            # Tim kiem nhi phan de khoanh vung dung 1 vi tri loi
+            left, right = start, end
+            while right - left > 1:
+                mid = (left + right) // 2
+                a_left_par = parity_of([alice[i] for i in order[left:mid]])
+                b_left_par = parity_of([bob[i] for i in order[left:mid]])
+                leaked_parity_bits += 1
+                if a_left_par != b_left_par:
+                    right = mid
+                else:
+                    left = mid
+
+            # Dao bit loi tai vi tri tim duoc
+            err_idx = order[left]
+            bob[err_idx] = 1 - bob[err_idx]
+            total_fixed += 1
+
+    return bob, total_fixed, leaked_parity_bits
+
+
+def derive_aes256_key(key_bits: Sequence[int]) -> bytes:
+    """
+    Khuat tan & nen khoa bi mat sau Parity check bang ham bam SHA-256:
+    Dau vao: danh sach bit (0/1) co do dai bat ky.
+    Dau ra : dung 32 byte (256 bit) dung truc tiep cho ma hoa AES-256-GCM.
+    """
+    if not key_bits:
+        raise ValueError("Khong the dan xuat khoa AES-256 tu chuoi bit rong.")
+    bit_str = "".join("1" if int(b) else "0" for b in key_bits)
+    return hashlib.sha256(bit_str.encode("ascii")).digest()
 
 
 # ============================================================

@@ -10,14 +10,14 @@
   vi ve mat vat ly, ket qua do sang chi co y nghia SAU KHI kinh phan
   tich da o dung goc.
 
-  Luong hoat dong khi nhan 1 lenh goc tu may tinh:
-    1. Nhan so nguyen goc (dinh dang thuan tuy "<goc>\n", vi du "90\n",
-       giong het giao thuc ben May Ha - khong co tien to chu).
-    2. Xoay Servo den dung goc do.
-    3. Dung lai cho 200ms de anh sang/co hoc on dinh (servo vua quay
-       xong con rung nhe, can thoi gian de LDR khong doc phai gia tri
-       nhieu do dao dong co hoc).
-    4. Doc gia tri LDR, gui ve may tinh dinh dang "LDR:<gia_tri>\n".
+  Luong hoat dong khi nhan lenh tu may tinh:
+    1. Lenh cu "<goc>\n" (vi du "90\n"): xoay Servo (0..180 do), cho mac
+       dinh 200ms, doc LDR va gui "LDR:<gia_tri>\n" (tuong thich nguoc 100%).
+    2. Lenh mo rong "<goc>,<wait_ms>\n" (vi du "90,50\n"): xoay Servo,
+       cho dung `wait_ms` (0..5000ms), doc LDR va gui "LDR:<gia_tri>\n"
+       (dung cho TN2 do thoi gian on dinh LDR).
+    3. Lenh doc nhanh "R\n": khong xoay Servo, khong cho 200ms, doc ngay
+       gia tri LDR hien tai va gui "LDR:<gia_tri>\n" (lay trung vi nhanh).
 
   Board nay KHONG tu dong gui LDR dinh ky nhu ban truoc - chi gui
   DUNG 1 lan sau moi lenh goc nhan duoc, dong vai tro vua la xac nhan
@@ -60,26 +60,22 @@ const int LDR_PIN = 1;      // GPIO1 - kenh ADC1_CH1, doc gia tri sang tu LDR
 // 2. THOI GIAN CHO ON DINH SAU KHI XOAY SERVO
 // ============================================================
 const unsigned long SETTLE_DELAY_MS = 200;
+const unsigned long MAX_WAIT_MS = 5000;
 
 // ============================================================
-// 3. GOC HOP LE - PHAI khop VALID_SERVO_ANGLES ben phia Python va ben May Ha
+// 3. GOC HOP LE - ho tro toan dai 0..180 do (giu tuong thich 0/45/90/135)
 // ============================================================
-const int VALID_ANGLES[] = {0, 45, 90, 135};
-const int VALID_ANGLES_COUNT = 4;
+const int MIN_ANGLE = 0;
+const int MAX_ANGLE = 180;
 
 Servo myServo;
 String inputBuffer = "";   // gom ky tu Serial cho den khi gap '\n'
 
 // ============================================================
-// 4. KIEM TRA GOC CO HOP LE KHONG
+// 4. KIEM TRA GOC CO HOP LE KHONG (0..180)
 // ============================================================
 bool isValidAngle(int angle) {
-  for (int i = 0; i < VALID_ANGLES_COUNT; i++) {
-    if (VALID_ANGLES[i] == angle) {
-      return true;
-    }
-  }
-  return false;
+  return (angle >= MIN_ANGLE && angle <= MAX_ANGLE);
 }
 
 // ============================================================
@@ -96,19 +92,64 @@ bool isNumericString(const String &s) {
 }
 
 // ============================================================
-// 6. XU LY 1 LENH GOC DA NHAN TRON VEN
-//    Xoay Servo -> cho on dinh -> doc LDR -> gui ket qua.
+// 6. XU LY 1 LENH DA NHAN TRON VEN
+//    - "R"              -> doc nhanh LDR khong xoay/khong delay
+//    - "<goc>"          -> xoay Servo -> cho 200ms -> doc LDR
+//    - "<goc>,<wait_ms>"-> xoay Servo -> cho wait_ms -> doc LDR
 // ============================================================
 void handleAngleCommand(String line) {
   line.trim();
 
-  if (!isNumericString(line)) {
-    Serial.print("ERR:NOT_A_NUMBER:");
-    Serial.println(line);
+  // Lenh doc nhanh ADC phuc vu lay trung vi nhieu mau
+  if (line.equalsIgnoreCase("R")) {
+    int ldrValue = analogRead(LDR_PIN);
+    Serial.print("LDR:");
+    Serial.println(ldrValue);
     return;
   }
 
-  int angle = line.toInt();
+  int comma = line.indexOf(',');
+  int angle = 0;
+  unsigned long waitMs = SETTLE_DELAY_MS;
+
+  if (comma == -1) {
+    if (!isNumericString(line)) {
+      Serial.print("ERR:NOT_A_NUMBER:");
+      Serial.println(line);
+      return;
+    }
+    if (line.length() > 4) {
+      Serial.print("ERR:INVALID_ANGLE:");
+      Serial.println(line);
+      return;
+    }
+    angle = line.toInt();
+  } else {
+    String anglePart = line.substring(0, comma);
+    String waitPart = line.substring(comma + 1);
+    anglePart.trim();
+    waitPart.trim();
+
+    if (!isNumericString(anglePart) || !isNumericString(waitPart)) {
+      Serial.print("ERR:NOT_A_NUMBER:");
+      Serial.println(line);
+      return;
+    }
+    if (anglePart.length() > 4) {
+      Serial.print("ERR:INVALID_ANGLE:");
+      Serial.println(anglePart);
+      return;
+    }
+    angle = anglePart.toInt();
+
+    long parsedWait = waitPart.toInt();
+    if (waitPart.length() > 5 || parsedWait < 0 || (unsigned long)parsedWait > MAX_WAIT_MS) {
+      Serial.print("ERR:INVALID_WAIT:");
+      Serial.println(waitPart);
+      return;
+    }
+    waitMs = (unsigned long)parsedWait;
+  }
 
   if (!isValidAngle(angle)) {
     Serial.print("ERR:INVALID_ANGLE:");
@@ -118,10 +159,10 @@ void handleAngleCommand(String line) {
 
   myServo.write(angle);
 
-  // Dung dung 200ms truoc khi doc LDR - day la khoang cho co chu dich
-  // (gan voi thoi diem do), nen dung delay() truc tiep la hop ly va
-  // don gian nhat, khac voi vong lap nen can non-blocking o cho khac.
-  delay(SETTLE_DELAY_MS);
+  // Cho dung thoi gian on dinh yeu cau (mac dinh 200ms voi lenh "<goc>")
+  if (waitMs > 0) {
+    delay(waitMs);
+  }
 
   int ldrValue = analogRead(LDR_PIN);
   Serial.print("LDR:");

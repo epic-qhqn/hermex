@@ -8,7 +8,7 @@
   may tinh qua Serial USB (dinh dang thuan tuy "<goc>\n", vi du "90\n"
   - KHONG co tien to chu nao ca), chuyen doi va xoay Servo den dung
   goc do, roi phan hoi lai chuoi "OK:<goc>" de may tinh biet da quay
-  xong. Chi chap nhan dung 4 gia tri goc: 0, 45, 90, 135.
+  xong. Ho tro goc 0..180 do (giu tuong thich 100% voi 0, 45, 90, 135).
 
   Board: ESP32-C3 Super Mini
 
@@ -48,24 +48,19 @@
 const int SERVO_PIN = 4;   // GPIO4 - chan xuat tin hieu PWM cho Servo (an toan, khong phai chan strapping)
 
 // ============================================================
-// 2. GOC HOP LE - PHAI khop VALID_SERVO_ANGLES ben phia Python
+// 2. GOC HOP LE - ho tro toan dai 0..180 do (giu tuong thich 0/45/90/135)
 // ============================================================
-const int VALID_ANGLES[] = {0, 45, 90, 135};
-const int VALID_ANGLES_COUNT = 4;
+const int MIN_ANGLE = 0;
+const int MAX_ANGLE = 180;
 
 Servo myServo;
 String inputBuffer = "";   // gom ky tu Serial cho den khi gap '\n'
 
 // ============================================================
-// 3. KIEM TRA GOC CO NAM TRONG DANH SACH HOP LE KHONG
+// 3. KIEM TRA GOC CO NAM TRONG KHOANG HOP LE KHONG (0..180)
 // ============================================================
 bool isValidAngle(int angle) {
-  for (int i = 0; i < VALID_ANGLES_COUNT; i++) {
-    if (VALID_ANGLES[i] == angle) {
-      return true;
-    }
-  }
-  return false;
+  return (angle >= MIN_ANGLE && angle <= MAX_ANGLE);
 }
 
 // ============================================================
@@ -90,6 +85,12 @@ void handleCommand(String line) {
 
   if (!isNumericString(line)) {
     Serial.print("ERR:NOT_A_NUMBER:");
+    Serial.println(line);
+    return;
+  }
+
+  if (line.length() > 4) {
+    Serial.print("ERR:INVALID_ANGLE:");
     Serial.println(line);
     return;
   }
