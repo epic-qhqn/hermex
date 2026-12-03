@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Hermex - sa bàn mô phỏng phân phối khoá lượng tử BB84</title>
+  <title>Hermex - Sa bàn mô phỏng phân phối khoá lượng tử BB84</title>
   <meta name="description" content="Hermex: mô hình cơ - điện mô phỏng giao thức BB84 bằng ESP32, servo và cảm biến LDR, kèm dữ liệu thử nghiệm và phần mềm sifting, QBER, mã hoá ảnh XOR.">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="stylesheet" href="css/fonts.css">
@@ -23,6 +23,23 @@
   <link rel="stylesheet" href="css/polish.css">
   <link rel="stylesheet" href="css/theme.css">
   <link rel="stylesheet" href="css/mo-hinh.css">
+  <style>
+    /* Căn giữa tiêu đề và nội dung mọi bảng */
+    .slide.slide table :is(th, td){text-align:center !important; vertical-align:middle;}
+    .slide.slide .cmp-table.t-eval{table-layout:fixed; width:100%;}
+    .slide.slide .cmp-table.t-eval :is(th,td){padding:.55rem .9rem; font-size:.92rem; line-height:1.4;}
+    .slide.slide .cmp-table.t-eval :is(th,td):nth-child(1){width:7%;}
+    .slide.slide .cmp-table.t-eval :is(th,td):nth-child(2){width:21%;}
+    .slide.slide .cmp-table.t-eval :is(th,td):nth-child(3){width:30%;}
+    .slide.slide .cmp-table.t-eval :is(th,td):nth-child(4){width:42%;}
+    .slide.slide .cmp-table.t-equip{table-layout:fixed; width:100%;}
+    .slide.slide .cmp-table.t-equip :is(th,td){padding:.32rem .7rem; font-size:.84rem; line-height:1.3;}
+    .slide.slide .cmp-table.t-equip :is(th,td):nth-child(1){width:6%;}
+    .slide.slide .cmp-table.t-equip :is(th,td):nth-child(2){width:34%;}
+    .slide.slide .cmp-table.t-equip :is(th,td):nth-child(3){width:11%;}
+    .slide.slide .cmp-table.t-equip :is(th,td):nth-child(4){width:14%;}
+    .slide.slide .cmp-table.t-equip :is(th,td):nth-child(5){width:35%;}
+  </style>
 </head>
 
 <body>
@@ -41,7 +58,7 @@
   </div>
 
   <div class="deck" id="deck">
-    <!-- SLIDE 01 -->
+    <!-- ===== SLIDE 01 ===== -->
     <section class="slide slide-cover active" data-section="Mở đầu" data-cover>
       <div class="optics" aria-label="Mô phỏng định luật Malus: kính của Bob tự quay, bấm để dừng hoặc chạy tiếp">
         <canvas id="opticsCanvas"></canvas>
@@ -70,7 +87,7 @@
       <div class="cover-cta">→ Nhấn <kbd>Space</kbd> hoặc <kbd>→</kbd> để bắt đầu</div>
     </section>
 
-    <!-- SLIDE 02 -->
+    <!-- ===== SLIDE 02 ===== -->
     <section class="slide" data-section="Mở đầu">
       <div class="eyebrow">Tổng quan bài trình bày</div>
       <h2 class="slide-title">Hành trình của một bit, <em>từ góc quay đến khoá mật</em></h2>
@@ -104,7 +121,7 @@
         đến mức nào, và giới hạn của nó nằm ở đâu?</div>
     </section>
 
-    <!-- SLIDE 03 -->
+    <!-- ===== SLIDE 03 ===== -->
     <section class="slide" data-section="Mở đầu">
       <div class="eyebrow">Vấn đề thực tiễn & nhu cầu</div>
       <h2 class="slide-title">Chuyển tệp nhạy cảm và <em>học BB84</em> đều đang có khoảng trống</h2>
@@ -118,10 +135,10 @@
           <p>Bộ học cụ quang học nhập khẩu (như của Thorlabs) giá cao. Phần mềm mô phỏng bỏ qua sai số thật: rò sáng, độ trễ cảm biến, độ rơ cơ khí, ánh sáng phòng.</p>
         </div>
       </div>
-      <div class="callout" style="margin-top:18px;">Mục tiêu: một nguyên mẫu để bàn, chi phí dưới 1.000.000 đồng, hướng tới hai giá trị: <strong>trạm trao đổi khoá quang tầm ngắn</strong> giữa hai máy tính và <strong>học cụ thực hành STEM</strong>.</div>
+      <div class="callout" style="margin-top:18px;">Mục tiêu: một nguyên mẫu để bàn, chi phí dưới 1.000.000 đồng, hướng tới ba ứng dụng: <strong>trạm tạo khoá quang để bàn</strong> giữa hai máy tính, <strong>bộ thí nghiệm kỹ thuật giá rẻ</strong> đo sai số đường truyền ánh sáng tầm ngắn và <strong>học cụ thực hành STEM</strong>.</div>
     </section>
 
-    <!-- SLIDE 04 -->
+    <!-- ===== SLIDE 04 ===== -->
     <section class="slide" data-section="Mở đầu">
       <div class="eyebrow">Tiêu chí của giải pháp</div>
       <h2 class="slide-title">Sáu chỉ tiêu <em>đặt trước khi đo</em></h2>
@@ -141,7 +158,7 @@
       <div class="callout" style="margin-top:18px;">Câu hỏi kỹ thuật chính: tín hiệu LDR có đủ ổn định để phân biệt góc trùng với góc vuông hay không, và nếu chưa thì giới hạn nằm ở đâu?</div>
     </section>
 
-    <!-- SLIDE 05 -->
+    <!-- ===== SLIDE 05 ===== -->
     <section class="slide" data-section="Mở đầu">
       <div class="eyebrow">Ràng buộc kỹ thuật</div>
       <h2 class="slide-title">Bốn giới hạn <em>định hình thiết kế</em></h2>
@@ -166,7 +183,7 @@
       <div class="callout" style="margin-top:18px;">Phạm vi bảo vệ chỉ là <strong>khâu trao đổi khoá trên đường quang</strong>, không thay thế bảo mật hệ điều hành trên máy tính.</div>
     </section>
 
-    <!-- SLIDE 06 -->
+    <!-- ===== SLIDE 06 ===== -->
     <section class="slide" data-section="Mở đầu">
       <div class="eyebrow">Các phương án đã xem xét</div>
       <h2 class="slide-title">Ba hướng tiếp cận, <em>một phương án được chọn</em></h2>
@@ -220,7 +237,7 @@
       </div>
     </section>
 
-    <!-- SLIDE 07 -->
+    <!-- ===== SLIDE 07 ===== -->
     <section class="slide" data-section="Mở đầu">
       <div class="eyebrow">Phạm vi của mô hình</div>
       <h2 class="slide-title">Mô phỏng <em>logic</em> của BB84, không phải QKD đơn photon</h2>
@@ -242,7 +259,7 @@
         đo được và chạy lại được trong lớp học.</div>
     </section>
 
-    <!-- SLIDE 08 -->
+    <!-- ===== SLIDE 08 ===== -->
     <section class="slide" data-section="Cơ sở lý thuyết">
       <div class="eyebrow">Cơ sở lý thuyết - 1 / 4</div>
       <h2 class="slide-title">Chồng chất lượng tử <em>(superposition)</em></h2>
@@ -260,7 +277,7 @@
       <div class="callout">Bản chất lượng tử: câu hỏi "photon đang phân cực theo hướng nào" chỉ có câu trả lời xác định sau khi phép đo thực tế diễn ra.</div>
     </section>
 
-    <!-- SLIDE 09 -->
+    <!-- ===== SLIDE 09 ===== -->
     <section class="slide" data-section="Cơ sở lý thuyết">
       <div class="eyebrow">Cơ sở lý thuyết - 2 / 4</div>
       <h2 class="slide-title">Đo lường làm <em>sụp đổ</em> trạng thái</h2>
@@ -276,7 +293,7 @@
         đáng tin cậy.</div>
     </section>
 
-    <!-- SLIDE 10 -->
+    <!-- ===== SLIDE 10 ===== -->
     <section class="slide" data-section="Cơ sở lý thuyết">
       <div class="side-glyph" style="--rot:-16deg;" aria-hidden="true"><svg viewBox="0 0 200 200" width="300"
           height="300">
@@ -307,7 +324,7 @@
       <div class="callout">Hệ quả cốt lõi: Trong thế giới lượng tử, <strong>kẻ nghe lén không thể tàng hình</strong> - mọi nỗ lực trộm thông tin đều tự động để lại dấu vết sai số QBER.</div>
     </section>
 
-    <!-- SLIDE 11 -->
+    <!-- ===== SLIDE 11 ===== -->
     <section class="slide" data-section="Cơ sở lý thuyết">
       <div class="eyebrow">Cơ sở lý thuyết - 4 / 4</div>
       <h2 class="slide-title">Bốn góc, <em>bốn trạng thái</em> phân cực</h2>
@@ -335,7 +352,7 @@
         không phải con số tuỳ ý, mà là ánh xạ trực tiếp từ bốn trạng thái phân cực mà giao thức BB84 gốc sử dụng.</div>
     </section>
 
-    <!-- SLIDE 12 -->
+    <!-- ===== SLIDE 12 ===== -->
     <section class="slide" data-section="Sơ đồ kỹ thuật">
       <div class="eyebrow">Sơ đồ kỹ thuật - tổng thể dự án</div>
       <h2 class="slide-title">Từ một <em>định luật vật lý</em> đến một tấm ảnh được bảo vệ</h2>
@@ -368,7 +385,7 @@
       </div>
     </section>
 
-    <!-- SLIDE 13 -->
+    <!-- ===== SLIDE 13 ===== -->
     <section class="slide" data-section="Sơ đồ kỹ thuật">
       <div class="eyebrow">Sơ đồ kỹ thuật 1 / 5</div>
       <h2 class="slide-title">Nguyên lý quang học & <em>định luật Malus</em></h2>
@@ -414,7 +431,7 @@
         liên tục theo hàm cos², không phải nhảy đột ngột từ 100% xuống 0%.</div>
     </section>
 
-    <!-- SLIDE 14 -->
+    <!-- ===== SLIDE 14 ===== -->
     <section class="slide" data-section="Sơ đồ kỹ thuật">
       <div class="eyebrow">Sơ đồ kỹ thuật 2 / 5</div>
       <h2 class="slide-title">Ánh sáng phân cực theo <em>một hướng nhất định</em></h2>
@@ -462,7 +479,7 @@
       </div>
     </section>
 
-    <!-- SLIDE 15 -->
+    <!-- ===== SLIDE 15 ===== -->
     <section class="slide layout-graph" data-section="Sơ đồ kỹ thuật">
       <div class="eyebrow">Sơ đồ kỹ thuật 3 / 5</div>
       <h2 class="slide-title">Đồ thị Malus và <em>giới hạn cảm biến LDR</em></h2>
@@ -512,7 +529,7 @@
       </div>
     </section>
 
-    <!-- SLIDE 16 -->
+    <!-- ===== SLIDE 16 ===== -->
     <section class="slide" data-section="Sơ đồ kỹ thuật">
       <div class="eyebrow">Sơ đồ kỹ thuật 4 / 5</div>
       <h2 class="slide-title">Giám sát kênh: <em>ba trạng thái</em></h2>
@@ -549,7 +566,7 @@
       <div class="callout" style="margin-top:18px;">Ở 22,5° ánh sáng chỉ giảm khoảng 27% nên Bob vẫn đọc đúng bit. Vì vậy hệ thống cần thêm L: độ sáng đã trừ nền tối chia cho cực đại đã hiệu chuẩn, tính trên các lượt bit 0 trong mẫu công bố. Con số 25% ở đây khác cơ chế với tấn công chặn và gửi lại.</div>
     </section>
 
-    <!-- SLIDE 17 -->
+    <!-- ===== SLIDE 17 ===== -->
     <section class="slide" data-section="Sơ đồ kỹ thuật">
       <div class="eyebrow">Sơ đồ kỹ thuật 5 / 5</div>
       <h2 class="slide-title">Kiến trúc hệ thống: <em>hai trạm, ba kênh</em></h2>
@@ -597,7 +614,7 @@
         nào, không thể bị "hack" theo nghĩa mạng máy tính thông thường.</div>
     </section>
 
-    <!-- SLIDE 18 -->
+    <!-- ===== SLIDE 18 ===== -->
     <section class="slide" data-section="Giao thức BB84">
       <div class="side-glyph" style="top:8%; right:8%;" aria-hidden="true"><span
           style="font-family:var(--font-display); font-weight:700; font-size:17rem; color:var(--accent); line-height:1;">1</span>
@@ -611,7 +628,7 @@
         một phần khoá mà không cần đo trực tiếp.</div>
     </section>
 
-    <!-- SLIDE 19 -->
+    <!-- ===== SLIDE 19 ===== -->
     <section class="slide" data-section="Giao thức BB84">
       <div class="side-glyph" style="top:8%; right:8%;" aria-hidden="true"><span
           style="font-family:var(--font-display); font-weight:700; font-size:17rem; color:var(--accent); line-height:1;">2</span>
@@ -640,7 +657,7 @@
       </div>
     </section>
 
-    <!-- SLIDE 20 -->
+    <!-- ===== SLIDE 20 ===== -->
     <section class="slide" data-section="Giao thức BB84">
       <div class="side-glyph" style="top:8%; right:8%;" aria-hidden="true"><span
           style="font-family:var(--font-display); font-weight:700; font-size:17rem; color:var(--accent); line-height:1;">3</span>
@@ -654,7 +671,7 @@
         cấu vi chỉnh 3 ốc thay vì gắn cố định.</div>
     </section>
 
-    <!-- SLIDE 21 -->
+    <!-- ===== SLIDE 21 ===== -->
     <section class="slide" data-section="Giao thức BB84">
       <div class="side-glyph" style="top:8%; right:8%;" aria-hidden="true"><span
           style="font-family:var(--font-display); font-weight:700; font-size:17rem; color:var(--accent); line-height:1;">4</span>
@@ -672,7 +689,7 @@
       </ul>
     </section>
 
-    <!-- SLIDE 22 -->
+    <!-- ===== SLIDE 22 ===== -->
     <section class="slide" data-section="Giao thức BB84">
       <div class="side-glyph" style="top:8%; right:8%;" aria-hidden="true"><span
           style="font-family:var(--font-display); font-weight:700; font-size:17rem; color:var(--accent); line-height:1;">5</span>
@@ -688,7 +705,7 @@
           style="font-family:var(--font-mono); color:var(--accent-deep);">qkd_logic.py</code>.</div>
     </section>
 
-    <!-- SLIDE 23 -->
+    <!-- ===== SLIDE 23 ===== -->
     <section class="slide layout-sim" data-section="Giao thức BB84">
       <div class="eyebrow">Mô phỏng trực tiếp</div>
       <h2 class="slide-title">Chạy thử một <em>phiên trao đổi khoá</em></h2>
@@ -787,7 +804,7 @@
       </p>
     </section>
 
-    <!-- SLIDE 24 -->
+    <!-- ===== SLIDE 24 ===== -->
     <section class="slide" data-section="Giao thức BB84">
       <div class="eyebrow">Vì sao sai số lại tố cáo kẻ nghe lén</div>
       <h2 class="slide-title">QBER: <em>tỷ lệ lỗi bit lượng tử</em></h2>
@@ -817,7 +834,7 @@
       </div>
     </section>
 
-    <!-- SLIDE 25 -->
+    <!-- ===== SLIDE 25 ===== -->
     <section class="slide" data-section="Giao thức BB84">
       <div class="side-glyph" style="top:8%; right:8%;" aria-hidden="true"><span
           style="font-family:var(--font-display); font-weight:700; font-size:17rem; color:var(--accent); line-height:1;">6</span>
@@ -866,7 +883,7 @@
       <div class="callout" style="margin-top:18px;">Trên mạng LAN không truyền góc quay hay bit thô. QKD không tự xác thực kênh công khai, nên khi mở rộng cần thêm bước xác thực.</div>
     </section>
 
-    <!-- SLIDE 26 -->
+    <!-- ===== SLIDE 26 ===== -->
     <section class="slide" data-section="Chế tạo & thử nghiệm">
       <div class="eyebrow">Chế tạo nguyên mẫu</div>
       <h2 class="slide-title">Hai trạm, mỗi trạm một <em>ESP32-C3</em> và một servo</h2>
@@ -898,8 +915,43 @@
       </table>
       <p class="fig-caption" style="margin-top:12px;">Thông số lấy từ mã nguồn firmware và sơ đồ đấu nối của nhóm.</p>
     </section>
+    <section class="slide" data-section="Chế tạo &amp; thử nghiệm">
+      <div class="eyebrow">Thiết kế cơ khí</div>
+      <h2 class="slide-title">Khung nhôm 2040 và <em>các cụm khoá trên rãnh</em></h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Khung và kích thước</h3>
+          <ul class="numlist">
+            <li>Thanh nhôm định hình 2040 dài 400 mm, thiết kế trên FreeCAD, in 3D nhựa PETG hai màu đen mờ và đỏ.</li>
+            <li>Khoảng cách từ đầu nguồn sáng đến cảm biến là 308 mm.</li>
+            <li>Tâm tia cao 74 mm tính từ mặt trên thanh nhôm.</li>
+            <li>Hai chân chống lật phía trước, hai khay gá mạch có rãnh buộc dây rút phía sau, kẹp đi dây dọc thanh nhôm.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Các cụm chi tiết</h3>
+          <ul class="numlist">
+            <li>Bệ giữ nguồn sáng có 3 vít vi chỉnh cách nhau 120° để căn tia đúng tâm cảm biến.</li>
+            <li>Hai trạm xoay Alice và Bob: servo MG996R ở độ cao 33,7 mm, cách tâm tia 40,30 mm, truyền động qua cặp bánh răng 1:1 (m = 2,0, 20 răng, dày 8-13 mm) tới vòng rỗng kẹp phim bằng phe đàn hồi.</li>
+            <li>Trạm giữa cố định có khe thả tấm thử nghiệm vuông góc trục tia (tấm phân cực ở góc cố định hoặc tấm nhựa trong suốt đối chứng).</li>
+            <li>Đầu thu: đế giữ module LDR gắn phễu chắn sáng hình nón bằng PETG đen mờ, chặn gọn tia laser cuối đường truyền.</li>
+          </ul>
+        </div>
+      </div>
+      <div class="callout" style="margin-top:18px;">An toàn: laser đỏ Class 2 đặt ngang ở độ cao thấp, không đặt vật kim loại phản xạ trên đường tia, quay lần lượt từng servo và đo thông mạch trước khi cấp nguồn.</div>
+    </section>
+<section class="slide" data-section="Chế tạo &amp; thử nghiệm">
+      <div class="eyebrow">Phần mềm máy tính</div>
+      <h2 class="slide-title">Giao diện PyQt6 trên <em>hai máy tính nối mạng cục bộ</em></h2>
+      <div class="grid-3">
+        <div class="card"><h3>1. Hiệu chuẩn và đo quang học</h3><p>Nhận cổng COM, quét đặc tuyến Malus, lưu bảng ngưỡng theo góc.</p></div>
+        <div class="card"><h3>2. Trao đổi khoá và truyền tệp</h3><p>Chọn tệp cần gửi, hai chế độ tốc độ (trình diễn nhanh và thực nghiệm dài), hiển thị trạng thái kênh Xanh, Vàng, Đỏ và nhật ký gói tin để kiểm chứng không truyền bit khoá hay tệp gốc chưa mã hoá qua Wi-Fi.</p></div>
+        <div class="card"><h3>3. Chạy thực nghiệm</h3><p>Chạy các bài thí nghiệm và tự động lưu dữ liệu gốc dạng tệp CSV.</p></div>
+      </div>
+      <div class="callout" style="margin-top:18px;">Trạng thái: phần giao diện ba chức năng nêu trong báo cáo vẫn đang hoàn thiện; các phần đã có trong mã nguồn được liệt kê ở trang "Từ khoá thô đến tệp được mã hoá".</div>
+    </section>
 
-    <!-- SLIDE 27 -->
+    <!-- ===== SLIDE 27 ===== -->
     <section class="slide slide-wiring" data-section="Chế tạo &amp; thử nghiệm">
       <div class="eyebrow">Sơ đồ đấu nối</div>
       <h2 class="slide-title">Hàn dây trực tiếp, <em>chia nguồn và lọc nhiễu</em></h2>
@@ -913,7 +965,7 @@
       </div>
     </section>
 
-    <!-- MÔ HÌNH 3D -->
+    <!-- ===== MÔ HÌNH 3D ===== -->
     <section class="slide slide-3d" data-section="Chế tạo &amp; thử nghiệm">
       <div class="eyebrow">Bản thiết kế</div>
       <h2 class="slide-title">Mô hình <em>3D</em> của sa bàn</h2>
@@ -921,9 +973,48 @@
       <p class="fig-caption">Hình dựng từ mã FreeCAD của nhóm, chưa phải ảnh chụp sa bàn đã lắp.</p>
     </section>
 
-    <!-- SLIDE 28 -->
+    <!-- ===== SLIDE 28 ===== -->
     <section class="slide slide-stub" data-section="Chế tạo & thử nghiệm">
       <h2 class="slide-title">Ảnh nguyên mẫu Hermex</h2>
+    </section>
+    <section class="slide" data-section="Chế tạo &amp; thử nghiệm">
+      <div class="eyebrow">Bảng kê linh kiện</div>
+      <h2 class="slide-title">Trang thiết bị và <em>kinh phí dự trù</em></h2>
+      <div class="cmp-wrap">
+        <table class="cmp-table t-equip">
+          <thead><tr><th scope="col">STT</th><th scope="col">Tên linh kiện (mua Shopee/Lazada)</th><th scope="col">Số lượng</th><th scope="col">Giá ước tính (đồng)</th><th scope="col">Ghi chú (mục đích)</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">1</th><td>Mạch vi điều khiển ESP32 WROOM-32</td><td>02 cái</td><td>140.000</td><td>Làm tay sai vặn Servo cho laptop của Hà và Sơn.</td></tr>
+            <tr><th scope="row">2</th><td>Động cơ Servo MG996R (Bánh răng thép)</td><td>02 cái</td><td>140.000</td><td>Để vặn các tấm kính phân cực.</td></tr>
+            <tr><th scope="row">3</th><td>Mạch hạ áp LM2596 &amp; Nguồn sạc 12V</td><td>01 bộ</td><td>85.000</td><td>Nuôi Servo. Tránh cháy nổ mạch ESP32.</td></tr>
+            <tr><th scope="row">4</th><td>Bút Laser chiếu sao 303 (Xanh lá)</td><td>01 cái</td><td>90.000</td><td>Bắn ra "hạt photon". Chế lại dây điện.</td></tr>
+            <tr><th scope="row">5</th><td>Phim phân cực màn hình LCD (Không keo)</td><td>01 tấm</td><td>80.000</td><td>Làm "Khe nhét tiền" (Rào lọc ánh sáng).</td></tr>
+            <tr><th scope="row">6</th><td>Cảm biến ánh sáng Quang trở (Module LDR)</td><td>01 cái</td><td>15.000</td><td>Con mắt chấm điểm ánh sáng cho Trạm Thu.</td></tr>
+            <tr><th scope="row">7</th><td>Nhôm định hình 2020 (dài 1 mét) + Ốc chữ T</td><td>01 bộ</td><td>100.000</td><td>Làm "xương sống" sa bàn để không bị lệch.</td></tr>
+            <tr><th scope="row">8</th><td>Mạch phun sương siêu âm 5V</td><td>01 bộ</td><td>-</td><td>Để test kịch bản thời tiết (Suy hao tự nhiên).</td></tr>
+            <tr><th scope="row">9</th><td>Tiền thuê in 3D (Nhựa PETG/PLA Đen)</td><td>1 lần</td><td>~200.000</td><td>Gửi file .STL ra xưởng gia công.</td></tr>
+            <tr><th scope="row"></th><td><strong>Tổng - Kinh phí dự trù</strong></td><td></td><td><strong>~ 940.000</strong></td><td></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout" style="margin-top:12px;">Chỉ tiêu T1: tổng chi phí không quá 1.000.000 đồng. Kinh phí dự trù khoảng 940.000 đồng; giá chưa thay bằng hoá đơn thực tế.</div>
+    </section>
+<section class="slide" data-section="Chế tạo &amp; thử nghiệm">
+      <div class="eyebrow">Nghiệm thu phần cứng</div>
+      <h2 class="slide-title">Năm hạng mục kiểm tra <em>trước khi đo chính thức</em></h2>
+      <div class="cmp-wrap">
+        <table class="cmp-table ">
+          <thead><tr><th scope="col">Hạng mục</th><th scope="col">Yêu cầu kỹ thuật</th><th scope="col">Kết quả</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Thông mạch, cố định dây</th><td>Đúng sơ đồ, không chập nguồn, cố định chắc trên khay</td><td>Chưa có số liệu</td></tr>
+            <tr><th scope="row">Điện áp ra LM2596</th><td>5,0 V ± 0,2 V, không sụt áp làm ESP32 khởi động lại khi servo quay</td><td>Chưa có số liệu</td></tr>
+            <tr><th scope="row">Nguồn sáng đỏ 650 nm</th><td>Class 2 (≤ 1 mW), tia kết thúc gọn trong phễu đen</td><td>Chưa có số liệu</td></tr>
+            <tr><th scope="row">Độ đồng đều nguồn sáng theo góc Alice</th><td>Tia không bị tắt tại góc nào trong 0°-180°</td><td>Chưa có số liệu</td></tr>
+            <tr><th scope="row">Độ trơn, sai số lặp bánh răng 3D</th><td>Quay mượt, đo được sai lệch góc lặp qua nhiều chu kỳ</td><td>Chưa có số liệu</td></tr>
+            </tbody>
+        </table>
+      </div>
+      <div class="callout" style="margin-top:18px;">Kết quả, ngày đo và minh chứng sẽ bổ sung từ dữ liệu gốc; nhóm không điền số khi chưa có tệp CSV đối chiếu.</div>
     </section>
 
     <section class="slide" data-section="Chế tạo & thử nghiệm">
@@ -944,7 +1035,7 @@
       <div class="callout" style="margin-top:18px;">Mỗi phiên giữ cố định khoảng cách quang, làm nóng laser 5-10 phút, đo trừ nền tối và lưu nguyên tệp CSV gốc. Các bộ đo ngày 24/11 ở những trang sau là đo sơ bộ.</div>
     </section>
 
-    <!-- SLIDE 29 -->
+    <!-- ===== SLIDE 29 ===== -->
     <section class="slide slide-cal" data-section="Chế tạo &amp; thử nghiệm">
       <div class="eyebrow">Hiệu chuẩn</div>
       <h2 class="slide-title">Kết quả hiệu chuẩn <em>ngưỡng LDR</em></h2>
@@ -960,7 +1051,7 @@
       <p class="fig-caption">Ngưỡng là điểm giữa hai trung vị, được chọn và chấm trên cùng bộ số liệu; ADC không vượt ngưỡng được đọc là góc trùng. 3 mẫu lớn hơn 1900 được vẽ ở mép phải. Đồ thị do nhóm tạo bằng Python từ dữ liệu đo ngày 24/11/2026.</p>
     </section>
 
-    <!-- SLIDE 30 -->
+    <!-- ===== SLIDE 30 ===== -->
     <section class="slide" data-section="Chế tạo & thử nghiệm">
       <div class="eyebrow">Quy trình thử nghiệm & nhật ký</div>
       <h2 class="slide-title">Sáu bộ dữ liệu, <em>ba điều kiện</em>, ghi lại tự động</h2>
@@ -984,7 +1075,7 @@
         Dữ liệu gốc và nhật ký lưu trong thư mục data của kho mã nguồn, xuất trình được khi giám khảo yêu cầu.</div>
     </section>
 
-    <!-- SLIDE 31 -->
+    <!-- ===== SLIDE 31 ===== -->
     <section class="slide" data-section="Chế tạo & thử nghiệm">
       <div class="eyebrow">Kết quả phần cứng 1 / 2</div>
       <h2 class="slide-title">Tín hiệu LDR <em>thay đổi theo góc lệch</em>, nhưng yếu</h2>
@@ -1063,7 +1154,7 @@
       </div>
     </section>
 
-    <!-- SLIDE 32 -->
+    <!-- ===== SLIDE 32 ===== -->
     <section class="slide" data-section="Chế tạo & thử nghiệm">
       <div class="eyebrow">Kết quả phần cứng 2 / 2</div>
       <h2 class="slide-title">Cùng một cặp góc, <em>ba lần đo cho ba mức nhiễu</em></h2>
@@ -1109,7 +1200,7 @@
         khi vị trí hai servo không đổi. Nhiễu từ môi trường lớn hơn nhiều so với chênh lệch giữa các góc ở trang trước.</div>
     </section>
 
-    <!-- SLIDE 33 -->
+    <!-- ===== SLIDE 33 ===== -->
     <section class="slide" data-section="Chế tạo & thử nghiệm">
       <div class="eyebrow">Báo cáo số liệu đo</div>
       <h2 class="slide-title">Bảng ADC trung bình <em>theo từng cặp góc</em></h2>
@@ -1118,7 +1209,7 @@
       <div class="callout" style="margin-top:12px;">Nếu hệ hoạt động đúng như Malus, ô viền xanh lá phải thấp hơn ô viền đỏ trong cùng hàng. Lan2 đúng ở cả 4 hàng, nhưng hàng 135° chỉ chênh 17 điểm, nhỏ hơn nhiễu. Lan1 đúng ở 2 trong 4 hàng; bộ nền đúng ở 3 trong 4 hàng. Ô (90°, 0°) của lan2 có độ lệch chuẩn 459, là điểm nhiễu lớn nhất.</div>
     </section>
 
-    <!-- SLIDE 34 -->
+    <!-- ===== SLIDE 34 ===== -->
     <section class="slide" data-section="Chế tạo & thử nghiệm">
       <div class="eyebrow">Phân tích thống kê</div>
       <h2 class="slide-title">Góc vuông cho ADC cao hơn góc trùng, <em>nhưng bộ nền cũng vậy</em></h2>
@@ -1140,7 +1231,7 @@
         không độc lập, nên giá trị p chỉ mang tính tham khảo; cần lặp nhiều bộ đo ở cùng điều kiện để kết luận.</div>
     </section>
 
-    <!-- SLIDE 35 -->
+    <!-- ===== SLIDE 35 ===== -->
     <section class="slide" data-section="Chế tạo & thử nghiệm">
       <div class="eyebrow">Diễn giải kết quả & giới hạn</div>
       <h2 class="slide-title">Đọc đúng số liệu: <em>đã thấy gì, chưa kết luận được gì</em></h2>
@@ -1165,17 +1256,17 @@
       <div class="callout" style="margin-top:18px;">Hệ quả thiết kế: chuyển từ một ngưỡng chung (trung bình nền cộng 300 điểm ADC) sang hiệu chuẩn hai chiều với ngưỡng riêng cho từng góc Bob, và kiểm chứng lại bằng TN1.</div>
     </section>
 
-    <!-- SLIDE 36 -->
+    <!-- ===== SLIDE 36 ===== -->
     <section class="slide slide-stub" data-section="Chế tạo & thử nghiệm">
       <h2 class="slide-title">Chạy BB84 trọn vẹn trên phần cứng thật</h2>
     </section>
 
-    <!-- SLIDE 37 -->
+    <!-- ===== SLIDE 37 ===== -->
     <section class="slide slide-stub" data-section="Chế tạo & thử nghiệm">
       <h2 class="slide-title">Thử nghiệm kẻ nghe lén (Eve) trên phần cứng</h2>
     </section>
 
-    <!-- SLIDE 38 -->
+    <!-- ===== SLIDE 38 ===== -->
     <section class="slide" data-section="Kết quả & ứng dụng">
       <div class="eyebrow">Kết quả mô phỏng phần mềm</div>
       <h2 class="slide-title">QBER trong mô phỏng: kênh sạch và kênh có <em>Eve</em></h2>
@@ -1201,7 +1292,7 @@
       <div class="callout">Phần mềm phân biệt rõ kênh sạch (QBER xấp xỉ 0%) với kênh có Eve (xấp xỉ 25-27%, sát giá trị lý thuyết 25%). Đây là kết quả mô phỏng; trên phần cứng tín hiệu LDR còn nhiễu nên chưa thể kết luận tương tự (xem phần Chế tạo &amp; thử nghiệm).</div>
     </section>
 
-    <!-- SLIDE 39 -->
+    <!-- ===== SLIDE 39 ===== -->
     <section class="slide" data-section="Kết quả & ứng dụng">
       <div class="eyebrow">Ứng dụng thực tế</div>
       <h2 class="slide-title">Dùng khoá vừa tạo để <em>mã hoá một tấm ảnh</em></h2>
@@ -1216,7 +1307,7 @@
       </ul>
     </section>
 
-    <!-- SLIDE 40 -->
+    <!-- ===== SLIDE 40 ===== -->
     <section class="slide" data-section="Kết quả & ứng dụng">
       <div class="eyebrow">Ứng dụng thực tế</div>
       <h2 class="slide-title">Ảnh gốc → mã hoá → <em>giải mã</em></h2>
@@ -1244,7 +1335,7 @@
       </div>
     </section>
 
-    <!-- SLIDE 41 -->
+    <!-- ===== SLIDE 41 ===== -->
     <section class="slide" data-section="Kết quả & ứng dụng">
       <div class="eyebrow">Kiến trúc thiết bị thật</div>
       <h2 class="slide-title">Hai trạm độc lập, <em>một giao thức chung</em></h2>
@@ -1283,8 +1374,26 @@
         </tbody>
       </table>
     </section>
+    <section class="slide" data-section="Đóng góp &amp; tác động">
+      <div class="eyebrow">Đối chiếu tiêu chí</div>
+      <h2 class="slide-title">Kết quả hiện có so với <em>sáu tiêu chí T1-T6</em></h2>
+      <div class="cmp-wrap">
+        <table class="cmp-table t-eval">
+          <thead><tr><th scope="col">Mã</th><th scope="col">Tiêu chí</th><th scope="col">Chỉ tiêu</th><th scope="col">Kết quả hiện có</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">T1</th><td>Chi phí chế tạo</td><td>≤ 1.000.000 đồng</td><td>Dự trù khoảng 940.000 đồng; chưa có hoá đơn thực tế</td></tr>
+            <tr><th scope="row">T2</th><td>An toàn quang - điện</td><td>Class 2 tầm thấp, phễu chặn tia, 5 V riêng</td><td>Đã thiết kế theo chỉ tiêu; chưa có số đo nghiệm thu</td></tr>
+            <tr><th scope="row">T3</th><td>QBER nền</td><td>Thấp hơn ngưỡng đã chốt</td><td>Chưa có kết quả TN3</td></tr>
+            <tr><th scope="row">T4</th><td>Phân loại 3 trạng thái</td><td>Tỉ lệ đúng cao, báo nhầm thấp</td><td>Chưa có kết quả TN4, TN5; mô phỏng phân biệt được kênh sạch và kênh có Eve</td></tr>
+            <tr><th scope="row">T5</th><td>Tự động hoá và truyền tệp</td><td>Trọn chuỗi qua hai máy, chế độ demo dưới 1 phút</td><td>Chưa có kết quả TN5</td></tr>
+            <tr><th scope="row">T6</th><td>Ổn định vận hành</td><td>Không tự khởi động lại trong số phiên đã chốt</td><td>Chưa có kết quả TN3, TN5</td></tr>
+            </tbody>
+        </table>
+      </div>
+      <div class="callout" style="margin-top:18px;">Tiêu chí nào chưa đạt sẽ nêu nguyên nhân và hướng khắc phục ngay khi có số liệu.</div>
+    </section>
 
-    <!-- SLIDE 42 -->
+    <!-- ===== SLIDE 42 ===== -->
     <section class="slide" data-section="Đóng góp & tác động">
       <div class="eyebrow">Kế thừa & đóng góp mới</div>
       <h2 class="slide-title">Nhóm dùng lại gì, và <em>phát triển gì</em></h2>
@@ -1307,34 +1416,35 @@
           </ul>
         </div>
       </div>
-      <div class="callout" style="margin-top:18px;">Việc dùng AI để hỗ trợ lên ý tưởng, viết báo cáo, lập trình, dựng web và sơ đồ, dựng hình 3D, phân tích dữ liệu được kê khai tại Phụ lục VI.</div>
+      <div class="callout" style="margin-top:18px;">Việc dùng công cụ số và AI để hỗ trợ lập trình, dựng hình 3D hoặc rà soát được kê khai tại Phụ lục VI.</div>
     </section>
 
-    <!-- SLIDE 43 -->
+    <!-- ===== SLIDE 43 ===== -->
     <section class="slide" data-section="Đóng góp & tác động">
       <div class="eyebrow">Tác động & khả năng ứng dụng</div>
-      <h2 class="slide-title">Hai vai trò của <em>một nguyên mẫu</em></h2>
+      <h2 class="slide-title">Ba ứng dụng và <em>khả năng tái lập</em></h2>
       <div class="grid-2">
         <div class="card">
-          <h3>Trạm trao đổi khoá để bàn</h3>
-          <p>Hướng tới truyền tệp nội bộ an toàn hơn trước nghe lén sóng Wi-Fi và mã độc qua USB. Ở mức nguyên mẫu, không dùng cho bảo mật cấp cao.</p>
+          <h3>Đời sống và công việc</h3>
+          <p>Trạm tạo khoá quang để bàn, hướng tới truyền tệp nội bộ (đề kiểm tra, hồ sơ, hình ảnh) an toàn hơn trước nghe lén sóng Wi-Fi và mã độc qua USB. Ở mức nguyên mẫu, không dùng cho bảo mật cấp cao.</p>
         </div>
         <div class="card">
-          <h3>Học cụ thực hành STEM</h3>
-          <p>Ba bài thực hành dự kiến: khảo sát định luật Malus, trao đổi khoá và truyền tệp, diễn tập can thiệp đường quang.</p>
+          <h3>Kỹ thuật</h3>
+          <p>Bộ thí nghiệm giá rẻ đo sai số đường truyền ánh sáng tầm ngắn (rò sáng phim phân cực, độ trễ cảm biến, sai số góc, đèn phòng) và phân loại sự cố vật cản hay can thiệp phân cực.</p>
+        </div>
+        <div class="card">
+          <h3>Học tập STEM</h3>
+          <p>Ba phiếu bài thực hành mẫu: kiểm chứng định luật Malus, trao đổi khoá và truyền tệp, thử nghiệm can thiệp đường truyền ánh sáng.</p>
         </div>
         <div class="card">
           <h3>Khả năng tái lập</h3>
           <p>Sẵn sàng chia sẻ hồ sơ thiết kế để phòng thực hành khác dựng lại.</p>
         </div>
-        <div class="card">
-          <h3>Đánh giá người dùng</h3>
-          <p>Chưa khảo sát chính thức có phiếu đồng ý, nên chưa kết luận về hiệu quả học tập.</p>
-        </div>
       </div>
+      <div class="callout" style="margin-top:18px;">Chưa khảo sát chính thức có phiếu đồng ý, nên chưa kết luận về hiệu quả học tập.</div>
     </section>
 
-    <!-- SLIDE 44 -->
+    <!-- ===== SLIDE 44 ===== -->
     <section class="slide" data-section="Kết thúc">
       <div class="eyebrow">Kết luận</div>
       <h2 class="slide-title">Ba kết quả của <em>Hermex</em></h2>
@@ -1350,7 +1460,7 @@
         mềm và đã lắp tầng phần cứng; làm phần cứng đủ tin cậy và đo TN1-TN5 là bước kế tiếp.</div>
     </section>
 
-    <!-- SLIDE 45 -->
+    <!-- ===== SLIDE 45 ===== -->
     <section class="slide" data-section="Kết thúc">
       <div class="eyebrow">Giới hạn & ý tưởng tiếp theo</div>
       <h2 class="slide-title">Từ giới hạn đo được đến <em>các cải tiến cụ thể</em></h2>
@@ -1368,6 +1478,7 @@
             <li>Một nguyên mẫu, sáu bộ đo sơ bộ; kiểm định mới mang tính tham khảo.</li>
             <li>Chiều biến thiên của đầu ra AO cần đối chiếu với tài liệu của module LM393.</li>
             <li>Tốc độ sinh khoá chậm do servo và độ trễ LDR; kẻ tấn công tách một phần chùm có thể né phát hiện.</li>
+            <li>Khoá quang chỉ bảo vệ khâu trao đổi khoá, không thay thế bảo mật hệ điều hành trên hai máy; chưa khảo sát diện rộng trên học sinh nên kết luận chỉ dựa trên số liệu đo từ máy.</li>
           </ol>
         </div>
         <div class="card roadmap-card">
@@ -1388,35 +1499,70 @@
       </div>
     </section>
 
-    <!-- SLIDE 46 -->
+    <!-- ===== SLIDE 46 ===== -->
     <section class="slide slide-stub" data-section="Kết thúc">
       <h2 class="slide-title">Nhật ký nghiên cứu</h2>
     </section>
 
-    <!-- SLIDE 47 -->
+    <!-- ===== SLIDE 47 ===== -->
     <section class="slide" data-section="Kết thúc">
-      <div class="eyebrow">Liêm chính khoa học</div>
-      <h2 class="slide-title">Khai báo <em>công nghệ số và AI</em></h2>
+      <div class="eyebrow">Phụ lục VI - Khai báo công nghệ số và AI</div>
+      <h2 class="slide-title">Hai công cụ AI, <em>hỗ trợ chứ không làm thay</em></h2>
       <div class="cmp-wrap">
-        <table class="cmp-table">
-          <thead>
-            <tr><th scope="col">Công việc</th><th scope="col">Công cụ</th><th scope="col">Vai trò của AI</th><th scope="col">Vai trò của học sinh</th></tr>
-          </thead>
+        <table class="cmp-table ">
+          <thead><tr><th scope="col">Công cụ</th><th scope="col">Công việc sử dụng</th><th scope="col">Mức độ</th><th scope="col">Phần nhóm tự làm</th></tr></thead>
           <tbody>
-            <tr><td>Lên ý tưởng</td><td>Gemini</td><td><mark>[Gợi ý hướng đề tài]</mark></td><td>Chọn phương án, kiểm chứng thông tin</td></tr>
-            <tr><td>Viết báo cáo</td><td>Gemini</td><td><mark>[Hỗ trợ soạn bản nháp]</mark></td><td>Kiểm chứng thông tin</td></tr>
-            <tr><td>Lập trình Python, Arduino</td><td>Claude</td><td><mark>[Hỗ trợ viết và sửa mã]</mark></td><td>Hàn mạch; <mark>[chạy thử trên mạch thật]</mark></td></tr>
-            <tr><td>Web trình chiếu, sơ đồ</td><td>Claude</td><td><mark>[Viết phần lớn mã và nội dung trang]</mark></td><td>Kiểm chứng thông tin</td></tr>
-            <tr><td>Dựng hình 3D</td><td>Claude</td><td><mark>[Hỗ trợ thiết kế chi tiết in]</mark></td><td>Lắp khung</td></tr>
-            <tr><td>Phân tích dữ liệu đo</td><td>Claude</td><td><mark>[Hỗ trợ tính toán, thống kê]</mark></td><td>Đo dữ liệu</td></tr>
+            <tr><th scope="row">Google Gemini (bản web và Antigravity CLI)</th><td>Gợi ý code giao diện PyQt6, kết nối Serial và TCP, tạo ảnh mẫu đầu tiên của mô hình 3D, viết code vẽ biểu đồ từ CSV, soát lỗi diễn đạt trong báo cáo</td><td>Hỗ trợ viết code phụ, gỡ lỗi, rà soát trình bày</td><td>Tự đo kích thước linh kiện, lắp mạch, chạy thí nghiệm lấy số liệu thật, kiểm tra lại toàn bộ code</td></tr>
+            <tr><th scope="row">Anthropic Claude</th><td>Gỡ lỗi code Python, góp ý cách xử lý số liệu, kiểm tra chỗ thiếu sót trong bản nháp báo cáo</td><td>Hỗ trợ gỡ lỗi và góp ý chỉnh sửa</td><td>Tự đối chiếu với kết quả đo thực tế và yêu cầu cuộc thi để sửa lại</td></tr>
           </tbody>
         </table>
       </div>
-      <div class="callout" style="margin-top:18px;"><strong>Phần học sinh tự thực hiện:</strong> hàn mạch, lắp khung, đo dữ liệu, chọn phương án, kiểm chứng thông tin.</div>
-      <div class="callout" style="margin-top:12px;">Nhóm không tạo dữ liệu, kết quả hay nhật ký giả; không để AI làm thay nội dung nghiên cứu cốt lõi. Nhật ký câu lệnh được đính kèm Phụ lục VI.</div>
+      <div class="callout" style="margin-top:18px;">Cam đoan: không tạo dữ liệu, kết quả hay nhật ký giả; không dùng AI tạo bằng chứng không có thật; không để AI làm thay nội dung nghiên cứu cốt lõi; học sinh giải thích được kết quả và đối chiếu được với dữ liệu gốc.</div>
+    </section>
+    <section class="slide" data-section="Kết thúc">
+      <div class="eyebrow">Phụ lục VI - Minh chứng sử dụng AI</div>
+      <h2 class="slide-title">Bốn nhóm việc, <em>phần AI và phần nhóm tự làm</em></h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>1. Lập trình phần mềm (Python, PyQt6, ESP32)</h3>
+          <p><strong>AI hỗ trợ:</strong> tạo khung giao diện, luồng gửi nhận TCP và hàm gọi thư viện mã hoá.</p>
+          <p><strong>Nhóm tự làm:</strong> chỉnh dải góc servo, thời gian chờ LDR, tự viết bước hiệu chuẩn hai chiều, sửa lỗi đồng bộ trên hai máy thật.</p>
+        </div>
+        <div class="card">
+          <h3>2. Ảnh mô hình 3D giai đoạn đầu</h3>
+          <p><strong>AI hỗ trợ:</strong> tạo hình minh hoạ ban đầu từ kích thước nhóm đo bằng thước kẹp.</p>
+          <p><strong>Nhóm tự làm:</strong> tự học FreeCAD, thiết kế mô hình 3D, chỉnh nhiều lần khe trượt nhôm, độ rơ bánh răng, rãnh dây rút, chiều cao tâm rồi xuất STL để in.</p>
+        </div>
+        <div class="card">
+          <h3>3. Code chạy thí nghiệm và vẽ đồ thị</h3>
+          <p><strong>AI hỗ trợ:</strong> viết phần code đọc CSV và xuất ảnh biểu đồ bằng Matplotlib.</p>
+          <p><strong>Nhóm tự làm:</strong> tự chạy đo toàn bộ dữ liệu trên mô hình thật, kiểm tra lại trung bình, độ lệch chuẩn và đối chiếu với tệp gốc.</p>
+        </div>
+        <div class="card">
+          <h3>4. Soát lỗi báo cáo và hồ sơ</h3>
+          <p><strong>AI hỗ trợ:</strong> chỉ ra chỗ viết dài dòng, còn thiếu bảng đối chiếu.</p>
+          <p><strong>Nhóm tự làm:</strong> hai thành viên tự sửa, điền số liệu thật và kiểm tra theo các quy định.</p>
+        </div>
+      </div>
+      <div class="callout" style="margin-top:18px;">Nhóm làm việc qua nhiều cuộc hội thoại rời nhau trong hơn 2 tháng nên nhật ký được tóm tắt theo 4 nhóm việc, đã xoá thông tin cá nhân.</div>
+    </section>
+    <section class="slide" data-section="Kết thúc">
+      <div class="eyebrow">Thời gian thực hiện</div>
+      <h2 class="slide-title">Từ tìm hiểu tài liệu đến <em>đo thực nghiệm</em></h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Bắt đầu nghiên cứu: 01/10/2026</h3>
+          <p>Tìm hiểu tài liệu, thử nghiệm linh kiện, thiết kế và chỉnh sửa mô hình 3D qua nhiều vòng từ 01/10 đến 25/11/2026.</p>
+        </div>
+        <div class="card">
+          <h3>Lắp ráp và đo: từ 26/11/2026</h3>
+          <p>Lắp ráp, chạy đo lặp lại các bài TN1-TN5 và điều chỉnh hệ thống tại phòng thực hành STEM và tại nhà. Ngày kết thúc đo và ngày chốt tệp CSV cuối chưa chốt, chậm nhất 03/12/2026.</p>
+        </div>
+      </div>
+      <div class="callout" style="margin-top:18px;">Toàn bộ kết quả, biểu đồ và số liệu trong báo cáo hình thành trước ngày kết thúc nghiên cứu, có tệp dữ liệu gốc lưu kèm nhật ký nghiên cứu để đối chiếu.</div>
     </section>
 
-    <!-- SLIDE 48 -->
+    <!-- ===== SLIDE 48 ===== -->
     <section class="slide" data-section="Kết thúc">
       <div class="split">
         <div>
@@ -1465,7 +1611,7 @@
   </div>
 
   <div class="bottom-bar">
-    <div class="slide-count" id="slideCount">SLIDE 01 / 53</div>
+    <div class="slide-count" id="slideCount">SLIDE 01 / 60</div>
     <div class="progress-track">
       <div class="progress-fill" id="progressFill" style="width: 2.0833%;"></div>
     </div>

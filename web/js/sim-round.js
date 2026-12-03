@@ -1,3 +1,25 @@
+/* ============================================================
+   js/sim-round.js
+   Drives the live BB84 round simulator on Slide 19
+   ("Chạy thử một phiên trao đổi khoá").
+
+   Model:
+     - Alice picks a random bit (0/1) and random basis (rect/diag),
+       which together set a servo angle (0/45/90/135°).
+     - If Eve is enabled, she intercepts: measures with her own
+       random basis (reading correctly only if her basis matches
+       Alice's), then resends a photon prepared in her own
+       basis/bit — this is the standard intercept-resend attack.
+     - Bob measures with his own random basis. If his basis
+       matches whatever was actually sent (Alice's, or Eve's
+       resend), he reads the correct bit; otherwise the result
+       collapses randomly (no-cloning theorem).
+     - A round is "sifted" (kept) only when Alice's and Bob's
+       basis match. QBER is computed by comparing Alice's
+       original bit against Bob's measured bit across all sifted
+       rounds (a simplification made explicit in the on-slide note).
+   ============================================================ */
+
 (function () {
   "use strict";
 
@@ -27,9 +49,10 @@
   var railSteps = document.querySelectorAll("#simRail .rail-step");
 
   var MAX_QBER_DISPLAY = 50; // bar's visual full-scale, in percent
-  var MIN_SAMPLE = 8;
-
-  var CONFIDENT_SAMPLE = 16;
+  var MIN_SAMPLE = 8; // minimum sifted bits before verdict is meaningful — kept low because
+  // "Chạy 24 vòng tự động" only yields ~12 sifted bits on average (sift rate ~50%);
+  // a higher threshold would routinely leave a single run showing no QBER at all.
+  var CONFIDENT_SAMPLE = 16; // below this, flag that the estimate is still noisy
 
   var roundCount = 0;
   var aliceBits = [];
@@ -82,6 +105,7 @@
   function runRound() {
     var eveEnabled = eveToggle.checked;
 
+    // 1-2. Alice sinh bit + basis, servo xoay góc
     var aliceBit = randomBit();
     var aliceBasis = randomBasis();
     var aliceAngle = angleFor(aliceBasis, aliceBit);
@@ -91,11 +115,13 @@
     aliceReadout.textContent =
       "Bit " + aliceBit + " · Basis " + basisSymbol(aliceBasis);
 
+    // photon in flight (cosmetic)
     photon.setAttribute("opacity", "1");
     setTimeout(function () {
       photon.setAttribute("opacity", "0");
     }, 450);
 
+    // 3. Truyền qua kênh quang — Eve có thể chặn ở đây
     var sentBasis = aliceBasis;
     var sentBit = aliceBit;
     var sentAngle = aliceAngle;
@@ -111,6 +137,7 @@
       eveBadge.classList.remove("active");
     }
 
+    // 4. Bob đo bằng LDR với basis ngẫu nhiên của riêng mình
     var bobBasis = randomBasis();
     var bobBit;
     if (bobBasis === sentBasis) {
@@ -128,12 +155,14 @@
     bobReadout.textContent =
       "Bit đo " + bobBit + " · Basis " + basisSymbol(bobBasis);
 
+    // 5. So sánh basis (sifting)
     var match = aliceBasis === bobBasis;
     if (match) {
       aliceBits.push(aliceBit);
       bobBits.push(bobBit);
     }
 
+    // 6. Cập nhật log + QBER
     roundCount++;
     appendLogRow(roundCount, aliceBit, bobBit, aliceBasis, bobBasis, match);
     updateMetrics();
@@ -166,18 +195,18 @@
     if (countEl) countEl.textContent = n + " bit";
 
     if (n === 0) {
-      keyBitsEl.textContent = "-";
+      keyBitsEl.textContent = "—";
     } else {
       keyBitsEl.textContent = bobBits.join("");
-      keyBitsEl.scrollTop = keyBitsEl.scrollHeight;
+      keyBitsEl.scrollTop = keyBitsEl.scrollHeight; /* khung cố định, luôn thấy các bit mới nhất */
     }
 
     if (n < MIN_SAMPLE) {
-      qberValueEl.textContent = "-";
+      qberValueEl.textContent = "—";
       qberFillEl.style.width = "0%";
       verdictEl.className = "verdict idle";
       verdictEl.textContent =
-        "Chưa đủ dữ liệu - chạy vài vòng để ước lượng QBER.";
+        "Chưa đủ dữ liệu — chạy vài vòng để ước lượng QBER.";
       return;
     }
 
@@ -200,12 +229,12 @@
     if (qber <= 11) {
       verdictEl.className = "verdict safe";
       verdictEl.textContent =
-        "An toàn - QBER trong ngưỡng cho phép, không phát hiện dấu hiệu nghe lén." +
+        "An toàn — QBER trong ngưỡng cho phép, không phát hiện dấu hiệu nghe lén." +
         caveat;
     } else {
       verdictEl.className = "verdict danger";
       verdictEl.textContent =
-        "Cảnh báo - QBER vượt ngưỡng 11%, nghi ngờ có nghe lén!" + caveat;
+        "Cảnh báo — QBER vượt ngưỡng 11%, nghi ngờ có nghe lén!" + caveat;
     }
   }
 
@@ -226,19 +255,19 @@
     bobBits = [];
 
     logBody.innerHTML = "";
-    keyBitsEl.textContent = "-";
+    keyBitsEl.textContent = "—";
     var countEl = document.getElementById("simKeyCount");
     if (countEl) countEl.textContent = "0 bit";
-    qberValueEl.textContent = "-";
+    qberValueEl.textContent = "—";
     qberFillEl.style.width = "0%";
     verdictEl.className = "verdict idle";
-    verdictEl.textContent = "Chưa đủ dữ liệu - chạy vài vòng để ước lượng QBER.";
+    verdictEl.textContent = "Chưa đủ dữ liệu — chạy vài vòng để ước lượng QBER.";
 
     aliceNeedle.style.transform = "rotate(0deg)";
-    aliceTag.textContent = "-";
+    aliceTag.textContent = "—";
     aliceReadout.textContent = "Sẵn sàng";
     bobLdrFill.setAttribute("width", "0");
-    bobTag.textContent = "-";
+    bobTag.textContent = "—";
     bobReadout.textContent = "Sẵn sàng";
     eveBadge.classList.remove("active");
     photon.setAttribute("opacity", "0");
