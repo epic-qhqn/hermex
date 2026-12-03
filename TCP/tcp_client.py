@@ -1,20 +1,4 @@
-"""
-tcp_client.py
-=============
-Kich ban DOC LAP de kiem tra hai laptop co ket noi mang duoc voi nhau
-qua TCP Socket hay khong, khi cung bat chung mot mang Wi-Fi Hotspot
-di dong - chay tren MAY SON.
-
-Day CHI la cong cu kiem thu/chan doan truoc khi chay ung dung Hermex
-that, KHONG lien quan va KHONG thay the cho src/network/tcp_client.py
-trong du an chinh.
-
-Cach dung:
-    python tcp_client.py
-
-Chuong trinh se hoi dia chi IP cua May Ha (xem bang cach go "ipconfig"
-tren May Ha, tim dong IPv4 cua card Wi-Fi) va cong TCP (mac dinh 5000).
-"""
+"""Kich ban DOC LAP de kiem tra hai laptop co ket noi mang duoc voi nhau qua TCP Socket hay khong, khi cung bat chung mot mang Wi-Fi Hotspot di dong - chay tren MAY SON."""
 import socket
 import sys
 import threading
@@ -23,17 +7,12 @@ DEFAULT_PORT = 5000
 CONNECT_TIMEOUT_SECONDS = 8
 
 
-# ============================================================
-# 1. NHAP VA KIEM TRA THONG TIN TU NGUOI DUNG
-# ============================================================
 def is_valid_ipv4(ip: str) -> bool:
     """Kiem tra chuoi co dung dinh dang dia chi IPv4 hop le khong (khong goi mang)."""
     try:
         socket.inet_aton(ip)
     except OSError:
         return False
-    # inet_aton cho qua mot so dinh dang rut gon khong chuan (vd "192.168.1"),
-    # nen kiem tra them phai co dung 4 nhom so cach nhau boi dau cham.
     return len(ip.split(".")) == 4
 
 
@@ -60,9 +39,6 @@ def prompt_server_address():
     return ip, port
 
 
-# ============================================================
-# 2. LUONG NHAN TIN NHAN (chay song song, KHONG chan luong go ban phim)
-# ============================================================
 def receive_loop(conn: socket.socket, stop_event: threading.Event):
     while not stop_event.is_set():
         try:
@@ -87,9 +63,6 @@ def receive_loop(conn: socket.socket, stop_event: threading.Event):
         print("Bạn: ", end="", flush=True)
 
 
-# ============================================================
-# 3. LUONG GUI TIN NHAN (doc ban phim tren luong chinh)
-# ============================================================
 def send_loop(conn: socket.socket, stop_event: threading.Event):
     while not stop_event.is_set():
         try:
@@ -108,14 +81,11 @@ def send_loop(conn: socket.socket, stop_event: threading.Event):
         try:
             conn.sendall(message.encode("utf-8"))
         except OSError:
-            print("\n[Lỗi gửi] Mất kết nối khi đang gửi tin nhắn — đối phương có thể đã ngắt.")
+            print("\n[Lỗi gửi] Mất kết nối khi đang gửi tin nhắn - đối phương có thể đã ngắt.")
             stop_event.set()
             break
 
 
-# ============================================================
-# MAIN
-# ============================================================
 def main():
     server_ip, port = prompt_server_address()
 
@@ -138,7 +108,7 @@ def main():
         print("Kiểm tra lại địa chỉ IP đã nhập có đúng không.")
         sys.exit(1)
 
-    client_sock.settimeout(None)  # bo timeout sau khi da ket noi, de recv() cho binh thuong khong bi ngat ngang
+    client_sock.settimeout(None)
     print(f"Đã kết nối với Máy Hà tại {server_ip}:{port}")
     print("Gõ tin nhắn rồi Enter để gửi. Gõ 'exit' để thoát.\n")
 

@@ -1,7 +1,4 @@
-"""
-bob_view.py — Giao dien danh cho may nhan (Bob): hien thi anh sau
-giai ma, hien thi QBER, log qua trinh nhan du lieu.
-"""
+"""bob_view.py - Giao dien danh cho may nhan (Bob): hien thi anh sau giai ma, hien thi QBER, log qua trinh nhan du lieu."""
 from PyQt6.QtWidgets import QWidget, QVBoxLayout, QLabel
 
 from src.gui.widgets.image_preview import ImagePreview
@@ -19,9 +16,6 @@ class BobView(QWidget):
         self.qber_label = QLabel("QBER: --")
         layout.addWidget(self.qber_label)
 
-        # Hien thi truc quan goc ma Bob "do" duoc (basis Bob dang dung
-        # de doc LDR) - cap nhat bang self.semaphore_indicator.set_angle(angle)
-        # moi khi nhan duoc du lieu goc tu SerialWorker/NetworkWorker.
         self.semaphore_indicator = SemaphoreIndicator()
         layout.addWidget(self.semaphore_indicator)
 

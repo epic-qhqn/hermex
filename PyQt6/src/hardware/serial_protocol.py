@@ -1,10 +1,4 @@
-"""
-serial_protocol.py — Dinh nghia khung lenh trao doi voi ESP32
-qua Serial (vd: lenh yeu cau sinh photon/basis, lenh doc trang thai...).
-
-Quy uoc de xuat: moi dong ket thuc bang '\n', dang text don gian
-"CMD:<ten_lenh>;<tham_so_1>,<tham_so_2>...".
-"""
+"""serial_protocol.py - Dinh nghia khung lenh trao doi voi ESP32 qua Serial (vd: lenh yeu cau sinh photon/basis, lenh doc trang thai...)."""
 
 CMD_REQUEST_BITS = "REQUEST_BITS"
 CMD_SET_BASIS = "SET_BASIS"

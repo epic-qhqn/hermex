@@ -1,16 +1,5 @@
 #!/usr/bin/env python3
-"""
-run_experiments.py
-==================
-Cong cu dong lenh dieu khien thu nghiem phan cung nhanh cho du an Hermex (TN0 - TN5).
-
-Tinh nang chinh:
-- Tu dong do cong COM cua Alice ("OK:0") va Bob ("LDR:..."), kiem tra giao thuc F1.
-- Do tru nen toi nhanh truoc moi phien va gan nhan dieu kien thi nghiem.
-- Tinh va in thoi gian du kien truoc khi chay tung bai.
-- Luu nguyen ban vao data/TN{x}_YYYYMMDD_HHMMSS/ (meta.json + raw.csv du 12 cot).
-- KHONG sinh du lieu gia vao thu muc data/.
-"""
+"""Cong cu dong lenh thu thap du lieu thi nghiem phan cung (TN0-TN5)."""
 
 import argparse
 import csv
@@ -62,9 +51,6 @@ BB84_ANGLE_TO_PAIR = {0: ("+", 0), 90: ("+", 1), 45: ("x", 0), 135: ("x", 1)}
 BB84_BOB_ANGLES = {"+": 0, "x": 45}
 
 
-# ============================================================
-# 1. GIAO TIEP SERIAL & TU DO CONG COM
-# ============================================================
 class BoardConn:
     """Ket noi dong bo toi 1 board ESP32-C3 (Alice hoac Bob)."""
 
@@ -310,9 +296,6 @@ def open_boards_auto(
     return alice, bob
 
 
-# ============================================================
-# 2. TIEN ICH CHUNG: NEN TOI, LUU CSV, HIEU CHUAN 2D
-# ============================================================
 def git_commit_short() -> Optional[str]:
     try:
         out = subprocess.run(
@@ -526,9 +509,6 @@ def decode_bob_measurement(
     return bob_bit, round(norm_L, 4), is_blocked
 
 
-# ============================================================
-# 3. CAC BAI DO TU TN0 DEN TN5 + KIEM TRA NHANH 1 PHUT
-# ============================================================
 def run_quick_check(alice: BoardConn, bob: BoardConn) -> None:
     """Kiem tra nhanh phan cung trong < 1 phut (khong ghi vao data/)."""
     print("\n" + "=" * 65)
@@ -536,7 +516,6 @@ def run_quick_check(alice: BoardConn, bob: BoardConn) -> None:
     print("=" * 65)
     print(f"Thoi gian du kien: ~15 giay")
 
-    # 1. Kiem tra lenh goc 0..180 va R/wait
     test_angles = [0, 15, 45, 90, 135, 180]
     alice_ok = True
     for ang in test_angles:
@@ -547,7 +526,6 @@ def run_quick_check(alice: BoardConn, bob: BoardConn) -> None:
             print(f"[CANH BAO] Alice loi o goc {ang}°: {e}")
     alice.send_alice_angle(0, settle_s=0.25)
 
-    # 2. Do 3 cap goc co ban (0/0, 0/45, 0/90)
     v0 = bob.measure_bob_median(0, wait_ms=250, n_samples=5)
     v45 = bob.measure_bob_median(45, wait_ms=250, n_samples=5)
     v90 = bob.measure_bob_median(90, wait_ms=250, n_samples=5)
@@ -1082,22 +1060,19 @@ def run_bb84_experiment(
     return dark
 
 
-# ============================================================
-# 4. MENU TUONG TAC VA CLI
-# ============================================================
 def interactive_menu(alice: BoardConn, bob: BoardConn) -> None:
     cached_dark: Optional[dict] = None
     while True:
         print("\n" + "=" * 65)
-        print("HERMEX — CHAY NHANH THI NGHIEM PHAN CUNG (TN0 - TN5)")
+        print("HERMEX - CHAY NHANH THI NGHIEM PHAN CUNG (TN0 - TN5)")
         print("=" * 65)
         print("  0. Kiem tra nhanh 1 phut (ket noi, goc 0-180, tuong phan quang)")
         print("  u. Nghiem thu do dong deu nguon sang theo goc Alice (TN0)")
-        print("  1. TN1 — Quet Malus 169 cap (0-180 buoc 15, lap 3) + Hieu chuan 2D")
-        print("  2. TN2 — Do thoi gian on dinh LDR o 4 muc cho (50/100/200/400 ms)")
-        print("  3. TN3 — Kenh sach (120 luot: den_tat / den_bat)")
-        print("  4. TN4 — Kenh bat thuong (120 luot: vat_can / nhua_trong / 5 goc Eve)")
-        print("  5. TN5 — Kiem thu thuc te & ngau nhien (BB84 + Parity + AES-256-GCM)")
+        print("  1. TN1 - Quet Malus 169 cap (0-180 buoc 15, lap 3) + Hieu chuan 2D")
+        print("  2. TN2 - Do thoi gian on dinh LDR o 4 muc cho (50/100/200/400 ms)")
+        print("  3. TN3 - Kenh sach (120 luot: den_tat / den_bat)")
+        print("  4. TN4 - Kenh bat thuong (120 luot: vat_can / nhua_trong / 5 goc Eve)")
+        print("  5. TN5 - Kiem thu thuc te & ngau nhien (BB84 + Parity + AES-256-GCM)")
         print("  q. Thoat")
         cmd = input("Chon bai do [0/u/1/2/3/4/5/q]: ").strip().lower()
 
@@ -1126,7 +1101,7 @@ def interactive_menu(alice: BoardConn, bob: BoardConn) -> None:
             else:
                 print("Lua chon khong hop le.")
         except KeyboardInterrupt:
-            print("\n[Da dung phien hien tai bang Ctrl+C — du lieu chua hoan tat khong duoc ghi.]")
+            print("\n[Da dung phien hien tai bang Ctrl+C - du lieu chua hoan tat khong duoc ghi.]")
         except Exception as exc:
             print(f"\n[LOI] {exc}")
 

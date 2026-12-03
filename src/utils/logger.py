@@ -1,7 +1,4 @@
-"""
-logger.py — Cau hinh logging dung chung cho toan bo ung dung
-(ghi ra console + file trong thu muc logs/).
-"""
+"""logger.py - Cau hinh logging dung chung cho toan bo ung dung (ghi ra console + file trong thu muc logs/)."""
 import logging
 import os
 

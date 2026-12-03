@@ -1,17 +1,4 @@
-"""
-serial_worker.py — Cau noi giua SerialManager (src/hardware/esp32_serial.py)
-va giao dien PyQt6, chay tren mot QThread rieng.
-
-SerialManager tu quan ly luong doc nen rieng (threading.Thread thuan,
-khong phu thuoc PyQt6) va mot hang doi thread-safe (queue.Queue). Lop
-SerialWorker o day chi lam nhiem vu "cau noi": lap lay du lieu tu
-SerialManager.get_latest_reading() va PHAT lai duoi dang tin hieu Qt
-(pyqtSignal) de widget GUI nhan va cap nhat an toan giua cac luong.
-
-Lenh GUI CHU DONG gui xuong ESP32 (vd nut bam goi send_servo_angle())
-KHONG can di qua worker nay - co the goi truc tiep tu luong chinh vi
-do la thao tac ghi nhanh, khong chan lau.
-"""
+"""serial_worker.py - Cau noi giua SerialManager (src/hardware/esp32_serial.py) va giao dien PyQt6, chay tren mot QThread rieng."""
 from PyQt6.QtCore import QThread, pyqtSignal
 
 from src.hardware.esp32_serial import SerialConnectionError, SerialNotConnectedError
@@ -40,9 +27,6 @@ class SerialWorker(QThread):
 
         while self._running:
             try:
-                # timeout=0.5: block toi da 0.5s tren CHINH luong nay (khong
-                # phai luong GUI), nen hoan toan an toan - day cung la chu ky
-                # de vong lap kiem tra co lenh dung (_running) hay chua.
                 reading = self.serial_manager.get_latest_reading(timeout=0.5)
                 if reading is not None:
                     self.reading_received.emit(reading)

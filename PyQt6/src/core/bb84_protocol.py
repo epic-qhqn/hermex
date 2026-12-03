@@ -1,7 +1,4 @@
-"""
-bb84_protocol.py — Sinh chuoi bit/basis ngau nhien mo phong BB84
-va cac ham dung chung cho ca Alice & Bob (khong phu thuoc GUI/mang).
-"""
+"""bb84_protocol.py - Sinh chuoi bit/basis ngau nhien mo phong BB84 va cac ham dung chung cho ca Alice & Bob (khong phu thuoc GUI/mang)."""
 import numpy as np
 
 

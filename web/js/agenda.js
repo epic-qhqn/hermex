@@ -1,7 +1,3 @@
-/**
- * AGENDA.JS — mục lục nhảy nhanh tới từng slide
- * Mở bằng nút "Mục lục", bấm vào tên đề mục trên thanh trên, hoặc phím G.
- */
 (function (window) {
   function build() {
     var overlay = document.getElementById('agenda');

@@ -10,22 +10,22 @@
 ![OpenCV](https://img.shields.io/badge/OpenCV-5C3EE8?style=for-the-badge&logo=opencv&logoColor=white)
 ![ESP32](https://img.shields.io/badge/ESP32-E7352C?style=for-the-badge&logo=espressif&logoColor=white)
 
-[🇻🇳 Tiếng Việt](#-tiếng-việt) • [🇬🇧 English](#-english)
+[Tiếng Việt](#tiếng-việt) • [English](#english)
 
 </div>
 
 ---
 
-<h2 id="tiếng-việt">🇻🇳 Tiếng Việt</h2>
+<h2 id="tiếng-việt">Tiếng Việt</h2>
 
-## 📌 Giới Thiệu Dự Án
+## Giới Thiệu Dự Án
 
 **Hermex** là một sa bàn quy mô nhỏ, được chế tạo để trình diễn cách một hệ thống **Quantum Key Distribution (QKD)** dựa trên giao thức **BB84** hoạt động trong thực tế. Dự án kết hợp đường truyền quang học mô phỏng với pipeline mã hóa ảnh thực tế, giúp ý tưởng truyền thông lượng tử trở nên trực quan và quan sát được trực tiếp trên hai trạm vật lý.
 
-> 🏆 Dự án này tham dự cuộc thi **Khoa học Kỹ thuật**.
+> Dự án này tham dự cuộc thi **Khoa học Kỹ thuật**.
 
 
-## 🔬 Nguyên Lý Hoạt Động (Giao Thức BB84)
+## Nguyên Lý Hoạt Động (Giao Thức BB84)
 
 Giao thức dựa trên việc hai bên (**Alice** và **Bob**) cùng thống nhất một khóa bí mật chung theo cách mà bất kỳ hành vi nghe lén nào cũng để lại dấu vết:
 
@@ -36,7 +36,7 @@ Giao thức dựa trên việc hai bên (**Alice** và **Bob**) cùng thống nh
 5. **Mã hóa dữ liệu:** Phần khóa an toàn còn lại làm keystream để mã hóa XOR một tấm ảnh thực tế.
 
 
-## 🖥️ Các Trạm Trong Hệ Thống
+## Các Trạm Trong Hệ Thống
 
 Hệ thống vận hành trên 2 máy tính độc lập trong cùng mạng LAN, nối với board ESP32 qua cổng USB:
 
@@ -46,7 +46,7 @@ Hệ thống vận hành trên 2 máy tính độc lập trong cùng mạng LAN,
 | **Máy Sơn** | **Bob** (nhận) | Lắng nghe TCP connection, đọc cảm biến LDR qua ESP32, tính $QBER$, giải mã ảnh và hiển thị kết quả. |
 
 
-## ✨ Tính Năng Chính
+## Tính Năng Chính
 
 * **Sinh khóa ngẫu nhiên:** Khởi tạo chuỗi bit và basis ngẫu nhiên chuẩn bị cho quá trình trao đổi BB84.
 * **Điều khiển phần cứng:** Chuyển đổi basis thành góc quay servo trên ESP32 mô phỏng bước phân cực quang học.
@@ -56,7 +56,7 @@ Hệ thống vận hành trên 2 máy tính độc lập trong cùng mạng LAN,
 * **Truyền dữ liệu mạng:** Di chuyển ảnh đã mã hóa cùng metadata giữa hai trạm qua TCP Socket.
 
 
-## 🛠️ Chi Tiết Kỹ Thuật
+## Chi Tiết Kỹ Thuật
 
 * **Serial Communication:** Tần số 115200 baud, truyền nhận dữ liệu qua hàng đợi an toàn thread-safe.
 * **Xử lý ngoại lệ:** Phân biệt rõ ràng lỗi mất kết nối cổng COM cứng với lỗi rớt mạng giữa chừng thông qua Custom Exception Hierarchy.
@@ -64,7 +64,7 @@ Hệ thống vận hành trên 2 máy tính độc lập trong cùng mạng LAN,
 * **Kiến trúc đồng nhất:** Hai trạm dùng chung codebase, cấu hình linh hoạt qua file `config_local.py`.
 
 
-## 📁 Cấu Trúc Thư Mục
+## Cấu Trúc Thư Mục
 
 ```text
 Hermex/
@@ -115,7 +115,7 @@ Hermex/
 ```
 
 
-## 🚀 Hướng Dẫn Cài Đặt & Vận Hành
+## Hướng Dẫn Cài Đặt & Vận Hành
 
 #### 1. Cài Đặt Môi Trường
 
@@ -137,15 +137,15 @@ Hermex/
 ```
 
 
-#### 2. Khởi Chạy Giao Diện Đồ Họa (PyQt6 GUI — Khuyên Dùng)
+#### 2. Khởi Chạy Giao Diện Đồ Họa (PyQt6 GUI - Khuyên Dùng)
 
 ```bash
     cd PyQt6
     python hermex_app.py
 ```
 
-- **Trạm Alice (Gửi):** Chọn vai trò `Alice (Máy Hà — gửi)`, chọn cổng COM kết nối ESP32 (hoặc `Không dùng phần cứng`), chọn ảnh gốc và nhấn **Bắt đầu truyền tin**.
-- **Trạm Bob (Nhận):** Chọn vai trò `Bob (Máy Sơn — nhận)`, nhập IP/Port của trạm Alice và nhấn **Bắt đầu truyền tin**.
+- **Trạm Alice (Gửi):** Chọn vai trò `Alice (Máy Hà - gửi)`, chọn cổng COM kết nối ESP32 (hoặc `Không dùng phần cứng`), chọn ảnh gốc và nhấn **Bắt đầu truyền tin**.
+- **Trạm Bob (Nhận):** Chọn vai trò `Bob (Máy Sơn - nhận)`, nhập IP/Port của trạm Alice và nhấn **Bắt đầu truyền tin**.
 
 
 #### 3. Khởi Chạy Giao Diện Dòng Lệnh (CLI Mode)
@@ -163,30 +163,30 @@ Hermex/
     python -m src.main
 ```
 
-## 👥 Nhóm Thực Hiện
+## Nhóm Thực Hiện
 - Dự án do Bảo Châu & Anh Khoa thực hiện cho kỳ thi Khoa học Kỹ thuật:
-   + Anh Khoa: phụ trách phần cơ khí và điện tử — chế tạo sa bàn vật lý, đấu nối các board ESP32, lắp servo và cảm biến LDR
-   + Bảo Châu: phụ trách phần mềm và thuật toán — logic BB84, sifting, mã hóa, mạng và giao diện PyQt6.
+   + Anh Khoa: phụ trách phần cơ khí và điện tử - chế tạo sa bàn vật lý, đấu nối các board ESP32, lắp servo và cảm biến LDR
+   + Bảo Châu: phụ trách phần mềm và thuật toán - logic BB84, sifting, mã hóa, mạng và giao diện PyQt6.
 
 - Giáo viên hướng dẫn: Huỳnh Thị Ngọc Dung
 
 - Trường: THPT Quốc Học Quy Nhơn
 
-## 📜 Giấy Phép
+## Giấy Phép
 Dự án được thực hiện phục vụ mục đích học tập và tham dự cuộc thi Khoa học Kỹ thuật, không nhằm mục đích thương mại. Phát hành theo giấy phép MIT, tùy theo quy định riêng của cuộc thi mà có thể điều chỉnh.
 
 ---
 
-<h2 id="english">🇬🇧 English</h2>
+<h2 id="english">English</h2>
 
-## 📌 Project Introduction
+## Project Introduction
 
 **Hermex** is a small-scale demo model built to demonstrate how a **Quantum Key Distribution (QKD)** system based on the **BB84** protocol works in practice. The project combines a simulated optical link with a real image-encryption pipeline, making the idea of quantum communication intuitive and directly observable across two physical stations.
 
-> 🏆 This project submitted for the **Science and Engineering Fair** competition.
+> This project submitted for the **Science and Engineering Fair** competition.
 
 
-## 🔬 Operating Principle (BB84 Protocol)
+## Operating Principle (BB84 Protocol)
 
 The protocol relies on two parties (**Alice** and **Bob**) agreeing on a shared secret key in a way that any eavesdropping leaves a detectable trace:
 
@@ -197,7 +197,7 @@ The protocol relies on two parties (**Alice** and **Bob**) agreeing on a shared 
 5. **Data encryption:** The remaining secure portion of the key is used as a keystream to XOR-encrypt a real image.
 
 
-## 🖥️ Stations in the System
+## Stations in the System
 
 The system runs on two independent computers on the same LAN, each connected to an ESP32 board via USB:
 
@@ -207,7 +207,7 @@ The system runs on two independent computers on the same LAN, each connected to 
 | **Sơn's Machine** | **Bob** (receiver) | Listens for the TCP connection, reads the LDR sensor via ESP32, computes $QBER$, decrypts the image, and displays the result. |
 
 
-## ✨ Key Features
+## Key Features
 
 * **Random key generation:** Initializes random bit and basis strings in preparation for the BB84 exchange.
 * **Hardware control:** Converts basis choices into servo rotation angles on the ESP32, simulating an optical polarization step.
@@ -217,7 +217,7 @@ The system runs on two independent computers on the same LAN, each connected to 
 * **Network data transfer:** Moves the encrypted image and its metadata between the two stations over a TCP socket.
 
 
-## 🛠️ Technical Details
+## Technical Details
 
 * **Serial Communication:** Baud rate 115200, with data sent/received through a thread-safe queue.
 * **Exception handling:** Clearly distinguishes hard COM-port disconnection errors from mid-session network drops using a custom exception hierarchy.
@@ -225,7 +225,7 @@ The system runs on two independent computers on the same LAN, each connected to 
 * **Unified architecture:** Both stations share the same codebase, configured flexibly via the `config_local.py` file.
 
 
-## 📁 Directory Structure
+## Directory Structure
 
 ```text
 Hermex/
@@ -276,7 +276,7 @@ Hermex/
 ```
 
 
-## 🚀 Installation & Operation Guide
+## Installation & Operation Guide
 
 #### 1. Environment Setup
 
@@ -298,15 +298,15 @@ Hermex/
 ```
 
 
-#### 2. Launching the Graphical Interface (PyQt6 GUI — Recommended)
+#### 2. Launching the Graphical Interface (PyQt6 GUI - Recommended)
 
 ```bash
     cd PyQt6
     python hermex_app.py
 ```
 
-- **Alice Station (Sender):** Select the role `Alice (Hà's Machine — sender)`, choose the COM port connected to the ESP32 (or `No hardware`), select the original image, and click **Start Transmission**.
-- **Bob Station (Receiver):** Select the role `Bob (Sơn's Machine — receiver)`, enter Alice station's IP/Port, and click **Start Transmission**.
+- **Alice Station (Sender):** Select the role `Alice (Hà's Machine - sender)`, choose the COM port connected to the ESP32 (or `No hardware`), select the original image, and click **Start Transmission**.
+- **Bob Station (Receiver):** Select the role `Bob (Sơn's Machine - receiver)`, enter Alice station's IP/Port, and click **Start Transmission**.
 
 ---
 
@@ -324,14 +324,14 @@ Hermex/
     python -m src.main
 ```
 
-## 👥 Project Team
+## Project Team
 - Project carried out by Bao Chau & Anh Khoa for the Science and Engineering Fair:
-   + Anh Khoa: mechanical and electronics lead — built the physical demo model, wired the ESP32 boards, mounted the servos and LDR sensors
-   + Bao Chau: software and algorithms lead — BB84 logic, sifting, encryption, networking, and the PyQt6 interface.
+   + Anh Khoa: mechanical and electronics lead - built the physical demo model, wired the ESP32 boards, mounted the servos and LDR sensors
+   + Bao Chau: software and algorithms lead - BB84 logic, sifting, encryption, networking, and the PyQt6 interface.
 
 - Supervising teacher: Huynh Thi Ngoc Dung
 
 - School: Quoc Hoc Quy Nhon High School
 
-## 📜 License
+## License
 This project was created for educational purposes and participation in the Science and Engineering Fair competition, not for commercial purposes. Released under the MIT license, subject to adjustment per the competition's own rules.

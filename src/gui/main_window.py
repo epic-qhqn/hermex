@@ -1,7 +1,4 @@
-"""
-main_window.py — QMainWindow trung tam. Dua vao role (ALICE/BOB)
-de nhung dung view (AliceView hoac BobView) vao trong.
-"""
+"""main_window.py - QMainWindow trung tam."""
 from PyQt6.QtWidgets import QMainWindow
 
 from config import Role

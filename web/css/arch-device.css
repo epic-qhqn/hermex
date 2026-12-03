@@ -1,13 +1,3 @@
-/* ============================================================
-   css/arch-device.css
-   Styles for the "Kiến trúc thiết bị thật" slide
-   ("Hai trạm độc lập, một giao thức chung"): two station boxes
-   (Alice/Bob), a stacked software-layer list, and a spec-value
-   table. Reuses the deck's existing CSS custom properties.
-   ============================================================ */
-
-/* ---------- Alice / Bob station boxes ---------- */
-
 .arch-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -64,8 +54,6 @@
   background: var(--accent);
 }
 
-/* ---------- software layer stack ---------- */
-
 .layers {
   display: flex;
   flex-direction: column;
@@ -99,8 +87,6 @@
   color: var(--ink-mute);
   text-align: right;
 }
-
-/* ---------- spec-value table ---------- */
 
 .spec-table {
   width: 100%;

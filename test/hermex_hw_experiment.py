@@ -1,28 +1,5 @@
 #!/usr/bin/env python3
-"""
-hermex_hw_experiment.py
-
-Thu thap du lieu thu nghiem phan cung cho Hermex khi CA HAI board ESP32
-(Alice va Bob) cung cam vao MOT laptop.
-
-Voi moi cap (goc Alice, goc Bob) script gui lenh goc cho tung board,
-doc gia tri LDR tu board Bob nhieu lan, roi luu:
-    raw.csv      moi lan do mot dong
-    summary.csv  trung binh, do lech chuan, min, max, ti le so voi muc cao nhat,
-                 va gia tri ly thuyet cos^2 de doi chieu
-    meta.json    tham so thi nghiem, cong COM, ngay gio, commit git, nguong LDR
-
-Chay thu khong can phan cung:
-    python hermex_hw_experiment.py --simulate --repeats 5
-
-Chay that:
-    python hermex_hw_experiment.py --alice-port COM5 --bob-port COM7 \
-        --condition laser_on --tag phong_hoc_den_tat --repeats 20
-
-Do nen ben trong (tat laser) de co baseline:
-    python hermex_hw_experiment.py --alice-port COM5 --bob-port COM7 \
-        --condition laser_off --tag nen --repeats 20
-"""
+"""Thu thap du lieu thu nghiem phan cung cho Hermex khi CA HAI board ESP32 (Alice va Bob) cung cam vao MOT laptop."""
 
 import argparse
 import csv

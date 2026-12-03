@@ -1,7 +1,4 @@
-"""
-image_cipher.py — Ma hoa / giai ma anh bang phep XOR, dung chung
-khoa lugng tu da sift lam key-stream. Dung NumPy + OpenCV.
-"""
+"""image_cipher.py - Ma hoa / giai ma anh bang phep XOR, dung chung khoa lugng tu da sift lam key-stream."""
 import cv2
 import numpy as np
 

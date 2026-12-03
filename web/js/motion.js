@@ -1,7 +1,3 @@
-/**
- * MOTION.JS — chuyển cảnh, hiện nội dung theo nhịp và mô phỏng quang học ở bìa.
- * Chỉ nghe sự kiện hermex:slide, không đổi logic của deck.
- */
 (function () {
   'use strict';
   var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -13,8 +9,6 @@
   sweep.setAttribute('aria-hidden', 'true');
   document.body.appendChild(sweep);
 
-  /* Trang nền xanh: bìa, trang mở mỗi mục, trang chỉ có tiêu đề và trang kết */
-  /* Màu nền xoay vòng: xanh, đỏ, vàng */
   slides.forEach(function (s, i) { s.classList.add(['c-blue', 'c-red', 'c-yellow'][i % 3]); });
 
   var seen = {};
@@ -28,7 +22,6 @@
     el.animate(frames, { duration: duration || 700, delay: delay, easing: OUT, fill: 'backwards' });
   }
 
-  /* Mỗi loại khối có một kiểu xuất hiện riêng; chạy một lần khi vào trang rồi đứng yên */
   function reveal(slide) {
     var items = [];
     Array.prototype.forEach.call(slide.children, function (el) {
@@ -39,21 +32,20 @@
     items.forEach(function (el, i) {
       var delay = 220 + Math.min(i * 90, 720);
       var group = el.parentElement !== slide;
-      if (el.matches('.slide-title')) { /* tiêu đề được tia sáng "viết" ra từ trái sang */
+      if (el.matches('.slide-title')) {
         play(el, [{ clipPath: 'inset(-20% 100% -20% 0)', translate: '-24px 0' }, { clipPath: 'inset(-20% -5% -20% 0)', translate: '0 0' }], delay, 800);
-      } else if (group) { /* thẻ: bay vào so le và nảy nhẹ */
+      } else if (group) {
         var side = i % 2 ? 60 : -60;
         play(el, [{ opacity: 0, translate: side + 'px 30px', scale: '.9' }, { opacity: 1, translate: '0 -6px', scale: '1.02', offset: .72 }, { opacity: 1, translate: '0 0', scale: '1' }], delay, 850);
-      } else if (el.matches('.callout,.warn-box,.safe-box')) { /* khung kết luận: trượt ngang */
+      } else if (el.matches('.callout,.warn-box,.safe-box')) {
         play(el, [{ opacity: 0, translate: '-70px 0' }, { opacity: 1, translate: '0 0' }], delay + 200, 700);
-      } else if (el.matches('.diagram-frame,.fig-group,.cal-fig,.formula-box,.mo-hinh')) { /* hình: phóng nhẹ */
+      } else if (el.matches('.diagram-frame,.fig-group,.cal-fig,.formula-box,.mo-hinh')) {
         play(el, [{ opacity: 0, scale: '.88' }, { opacity: 1, scale: '1' }], delay, 750);
       } else {
         play(el, [{ opacity: 0, translate: '0 34px' }, { opacity: 1, translate: '0 0' }], delay);
       }
     });
 
-    /* Bảng: các dòng hiện lần lượt (bỏ qua nhật ký mô phỏng) */
     slide.querySelectorAll('table:not(.heat)').forEach(function (t) {
       if (t.closest('.log')) return;
       Array.prototype.forEach.call(t.querySelectorAll('tbody tr'), function (tr, r) {
@@ -62,7 +54,7 @@
         });
       });
     });
-    /* Bản đồ nhiệt: ô hiện theo đường chéo; đồ thị chấm: chấm rơi vào chỗ */
+
     slide.querySelectorAll('.heat td').forEach(function (c) {
       play(c, [{ opacity: 0, scale: '.4' }, { opacity: 1, scale: '1' }], 450 + (c.cellIndex + c.parentElement.rowIndex) * 80, 450);
     });
@@ -70,14 +62,12 @@
       play(c, [{ opacity: 0, translate: '0 -18px' }, { opacity: 1, translate: '0 0' }], 500 + (i % 80) * 9, 450);
     });
 
-    /* Sơ đồ SVG: nét liền được vẽ dần */
     slide.querySelectorAll('.diagram-frame svg :is(line,path,polyline)').forEach(function (p, i) {
       if (p.closest('marker') || p.getAttribute('stroke-dasharray') || !p.getTotalLength) return;
       var len = p.getTotalLength();
       if (len > 20) play(p, [{ strokeDasharray: len, strokeDashoffset: len }, { strokeDasharray: len, strokeDashoffset: 0 }], 450 + Math.min(i * 40, 600), 1100);
     });
 
-    /* Số liệu đơn (ví dụ 84%, 45°) đếm từ 0 */
     slide.querySelectorAll('.stat .num').forEach(function (n) {
       var text = n.dataset.v || (n.dataset.v = n.textContent.trim());
       var m = text.match(/^(\d+)(%|°)?$/);
@@ -104,9 +94,9 @@
         leaveTimer = setTimeout(function () { old.classList.remove('leaving'); }, 800);
         var name = slide.getAttribute('data-section');
         var newSection = index > 0 && slides[index - 1].getAttribute('data-section') !== name && index > prev;
-        if (newSection) { /* sang phần mới: mở tròn từ giữa */
+        if (newSection) {
           play(slide, [{ clipPath: 'circle(0% at 50% 50%)' }, { clipPath: 'circle(125% at 50% 50%)' }], 0, 800);
-        } else { /* trong cùng phần: tia laser quét kéo theo trang mới */
+        } else {
           var forward = index > prev;
           play(slide, [{ clipPath: forward ? 'inset(0 0 0 100%)' : 'inset(0 100% 0 0)' }, { clipPath: 'inset(0 0 0 0)' }], 0, 750);
           sweep.animate([{ left: forward ? '100%' : '0%', opacity: 1 }, { left: forward ? '5%' : '95%', opacity: 1, offset: .95 }, { left: forward ? '0%' : '100%', opacity: 0 }], { duration: 750, easing: OUT });
@@ -118,14 +108,13 @@
   }
   document.addEventListener('hermex:slide', function (e) { onSlide(e.detail.index); });
 
-  /* ---------- Bìa: laser → kính Alice → kính Bob → LDR, theo định luật Malus ---------- */
   function optics() {
     var canvas = document.getElementById('opticsCanvas');
     if (!canvas) return;
     var box = canvas.parentElement, cover = box.closest('.slide'), ctx = canvas.getContext('2d');
     var out = { a: document.getElementById('opA'), b: document.getElementById('opB'), i: document.getElementById('opI') };
     var a = 45, b = 45, t = 0, last = 0;
-    /* tự quay liên tục; bấm vào khung (hoặc Enter) để dừng và chạy tiếp */
+
     var running = !reduce, tip = box.querySelector('.optics-tip');
     function label() { tip.textContent = running ? 'Bấm vào khung để dừng' : 'Bấm vào khung để cho kính quay'; }
     function toggle() { running = !running; label(); }
@@ -164,9 +153,9 @@
       ctx.setTransform(d, 0, 0, d, 0, 0); ctx.clearRect(0, 0, w, h);
 
       if (running) t += dt;
-      /* Bob quay đều 180° trong 6 giây; Alice đổi sang góc kế tiếp sau mỗi vòng đó */
+
       var aGoal = [45, 90, 135, 0][Math.floor(t / 6000) % 4];
-      var diff = ((aGoal - a) % 180 + 270) % 180 - 90; /* đi đường ngắn nhất */
+      var diff = ((aGoal - a) % 180 + 270) % 180 - 90;
       a = (a + diff * (1 - Math.exp(-dt / 170)) + 180) % 180;
       b = (45 + t * 0.03) % 180;
       var I = Math.pow(Math.cos((a - b) * Math.PI / 180), 2);

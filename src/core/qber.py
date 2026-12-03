@@ -1,7 +1,4 @@
-"""
-qber.py — Tinh Quantum Bit Error Rate (QBER) tu mot mau khoa
-duoc cong khai so sanh giua Alice va Bob.
-"""
+"""qber.py - Tinh Quantum Bit Error Rate (QBER) tu mot mau khoa duoc cong khai so sanh giua Alice va Bob."""
 
 
 def calculate_qber(sample_alice, sample_bob) -> float:

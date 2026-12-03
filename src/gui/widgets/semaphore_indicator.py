@@ -1,12 +1,4 @@
-"""
-semaphore_indicator.py — Widget hien thi anh (hoac GIF dong) "chu linh
-Semaphore" tuong ung voi goc dang duoc gui/nhan (0/45/90/135 do), dung
-lam minh hoa truc quan cho basis dang duoc su dung tai thoi diem do.
-
-Ho tro ca anh tinh (.png/.jpg) lan GIF dong (.gif) - PyQt6 can 2 co che
-khac nhau cho 2 loai file nay (QPixmap cho anh tinh, QMovie cho GIF
-dong), nen widget tu kiem tra duoi file de chon dung co che.
-"""
+"""semaphore_indicator.py - Widget hien thi anh (hoac GIF dong) "chu linh Semaphore" tuong ung voi goc dang duoc gui/nhan (0/45/90/135 do), dung lam minh hoa truc quan cho basis dang duoc su dung tai thoi diem do."""
 from typing import Optional
 
 from PyQt6.QtCore import Qt
@@ -25,18 +17,11 @@ class SemaphoreIndicator(QLabel):
         self.setMinimumSize(160, 160)
         self.setStyleSheet("border: 1px solid #888;")
 
-        # Giu tham chieu QMovie o day de GIF khong bi garbage-collected
-        # giua chung (neu khong giu lai, GIF se dung hoat hinh dot ngot).
         self._movie: Optional[QMovie] = None
 
         self.set_angle(0)  # trang thai mac dinh khi widget vua tao
 
     def set_angle(self, angle: int) -> None:
-        """
-        Doi hinh dang hien thi sang goc `angle`. Neu khong tim thay
-        file cau hinh cho goc do trong PATHS["SEMAPHORE_ICONS"], hien
-        chu bao loi thay vi crash - huu ich khi ban chua tai du 4 anh.
-        """
         icon_path = PATHS["SEMAPHORE_ICONS"].get(angle)
 
         if icon_path is None:
@@ -54,8 +39,6 @@ class SemaphoreIndicator(QLabel):
 
         pixmap = QPixmap(path)
         if pixmap.isNull():
-            # File khong ton tai hoac khong doc duoc - thuong gap khi
-            # ban chua tai anh ve dung duong dan trong config.py.
             self.setText(f"Không đọc được ảnh:\n{path}")
             return
 
@@ -81,8 +64,6 @@ class SemaphoreIndicator(QLabel):
         self._movie.start()
 
     def _stop_movie_if_any(self) -> None:
-        """Dung GIF dang phat (neu co) truoc khi chuyen sang hinh khac,
-        tranh truong hop 2 GIF chong len nhau ve mat bo nho/hien thi."""
         if self._movie is not None:
             self._movie.stop()
             self._movie = None

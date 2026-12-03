@@ -1,10 +1,4 @@
-"""
-protocol_utils.py — Dong goi / giai goi du lieu truyen qua TCP.
-
-Quy uoc khung goi tin don gian: 4 byte dau tien = do dai payload
-(big-endian), phan con lai la payload (vd: anh da ma hoa dang bytes,
-hoac JSON metadata).
-"""
+"""protocol_utils.py - Dong goi / giai goi du lieu truyen qua TCP."""
 import struct
 
 

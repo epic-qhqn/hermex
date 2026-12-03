@@ -1,6 +1,3 @@
-/* ==========================================================================
-   KHUNG SLIDE & HỆ THỐNG BỐ CỤC CHUẨN KEYNOTE (LAYOUT)
-   ========================================================================== */
 .deck {
   position: relative;
   width: 100vw;
@@ -43,7 +40,6 @@
   z-index: 5;
 }
 
-/* Container giới hạn bề rộng tiêu chuẩn để nội dung không bị bè ngang */
 .slide > * {
   width: 100%;
   max-width: 1200px;
@@ -51,7 +47,6 @@
   margin-right: auto;
 }
 
-/* ============================== LAYOUT HELPERS ============================== */
 .split {
   display: grid;
   grid-template-columns: 1.1fr 0.9fr;

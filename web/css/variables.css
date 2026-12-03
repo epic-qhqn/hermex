@@ -1,39 +1,31 @@
-/* ==========================================================================
-   HERMEX SLIDES — BẢNG MÀU SÁNG "BÀN QUANG HỌC"
-   ========================================================================== */
 :root {
-  /* Bảng màu xanh cobalt */
+
   --swatch-0:   #12307A;
   --swatch-1:   #1D47B8;
   --swatch-2:   #2456D6;
   --swatch-3:   #6F91E8;
   --swatch-4:   #A9BEF2;
 
-  /* Màu nền sáng */
   --bg:           #FFFFFF;
   --bg-deep:      #EEF0FA;
   --bg-card:      #FFFFFF;
   --bg-card-hover:#FFFFFF;
   --bg-glass:     #FFFFFF;
 
-  /* Màu chữ xanh mực */
   --ink:          #0B0F2E;
   --ink-soft:     #232A52;
   --ink-mute:     #555D85;
 
-  /* Điểm nhấn cobalt */
   --accent:       #2B2FE8;
   --accent-light: #2B2FE8;
   --accent-deep:  #2B2FE8;
   --accent-pale:  #E9EAFF;
   --accent-glow:  none;
 
-  /* Đường viền hairline tinh xảo */
   --line:         #C9CDEB;
   --line-subtle:  #E6EBF2;
   --line-focus:   #8D90F4;
 
-  /* Trạng thái An toàn (Emerald) & Cảnh báo (Rose) */
   --safe:         #0B7A53;
   --safe-light:   #0B7A53;
   --safe-bg:      #E6F5EE;
@@ -44,20 +36,16 @@
   --danger-bg:    #FCEBED;
   --danger-border:#F0B6BD;
 
-  /* Tia laser của sa bàn: chỉ dùng cho đường truyền và tiến trình */
   --laser:        #FF2E55;
 
-  /* Typography chuẩn quốc tế */
   --font-display: 'Be Vietnam Pro', sans-serif;
   --font-headline: 'Playfair Display', serif;
   --font-body:    'Be Vietnam Pro', sans-serif;
   --font-mono:    'JetBrains Mono', monospace;
 
-  /* Động lực học chuyển động (Apple Keynote Easing) */
   --ease:         cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in-out:  cubic-bezier(0.65, 0, 0.35, 1);
 
-  /* Đổ bóng tự nhiên */
   --shadow-sm:    none;
   --shadow-md:    none;
   --shadow-lg:    0 12px 32px -16px rgba(20, 33, 61, 0.18);

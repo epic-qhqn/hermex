@@ -1,10 +1,4 @@
-"""
-main.py — Diem khoi chay chinh cua Hermex.
-
-Doc ROLE tu config (ALICE hoac BOB) roi khoi tao dung giao dien +
-worker tuong ung. Day la file DUY NHAT khac nhau ve luong chay giua
-2 may, nhung ban than file nay khong chua logic nghiep vu.
-"""
+"""main.py - Diem khoi chay chinh cua Hermex."""
 import sys
 from PyQt6.QtWidgets import QApplication
 

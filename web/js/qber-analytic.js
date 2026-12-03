@@ -1,13 +1,3 @@
-/* ============================================================
-   js/qber-analytic.js
-   Drives the analytic QBER slider on Slide 20
-   ("QBER: tỷ lệ lỗi bit lượng tử").
-
-   Pure formula, no randomness: QBER ≈ 0.25 × (tỷ lệ photon bị
-   Eve chặn đọc). Independent of the live round simulator on the
-   previous slide.
-   ============================================================ */
-
 (function () {
   "use strict";
 
@@ -35,7 +25,7 @@
       "% bị chặn → QBER lý thuyết " +
       qber.toFixed(1) +
       "%, " +
-      (safe ? "an toàn." : "vượt ngưỡng — nghi ngờ nghe lén!");
+      (safe ? "an toàn." : "vượt ngưỡng - nghi ngờ nghe lén!");
   }
 
   slider.addEventListener("input", function () {

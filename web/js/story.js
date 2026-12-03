@@ -1,11 +1,9 @@
-/* Tương tác cho kham-pha.html. Không dùng thư viện ngoài. */
 (function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
   var all = function (q) { return Array.prototype.slice.call(document.querySelectorAll(q)); };
   var malus = function (d) { return Math.pow(Math.cos(d * Math.PI / 180), 2); };
 
-  /* Hiện dần khi cuộn tới */
   var io = new IntersectionObserver(function (es) {
     es.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } });
   }, { rootMargin: '0px 0px -8% 0px' });
@@ -16,7 +14,6 @@
     $('progress').style.transform = 'scaleX(' + (h ? scrollY / h : 0) + ')';
   }, { passive: true });
 
-  /* Tia dẫn đường: mỗi phần tự sáng dần theo vị trí cuộn */
   var secs = all('main section'), queued = false;
   function beam() {
     queued = false;
@@ -31,7 +28,6 @@
   addEventListener('resize', beam);
   beam();
 
-  /* Hero và bốn góc dùng chung góc của Alice */
   var alice = 45;
   function optics() {
     var b = +$('bob').value, d = Math.abs(b - alice), I = malus(d);
@@ -55,7 +51,6 @@
   all('.angle').forEach(function (x) { x.addEventListener('click', function () { pickAngle(+x.dataset.angle); }); });
   pickAngle(45);
 
-  /* Sáu bước: sân khấu đổi theo đoạn đang đọc */
   var steps = all('.step');
   var show = [['a', 'bit'], ['a', 'bit'], ['a', 'bit', 'beam', 'b'], ['a', 'bit', 'beam', 'b', 'bobbit'],
     ['a', 'bit', 'beam', 'b', 'bobbit', 'sift'], ['a', 'bit', 'beam', 'b', 'bobbit', 'sift', 'qber']];
@@ -72,7 +67,6 @@
   steps.forEach(function (s) { so.observe(s); });
   setStep(0);
 
-  /* Mô phỏng intercept-resend, cùng mô hình với js/sim-round.js */
   var sent = 0, kept = 0, errors = 0, recent = [];
   var coin = function () { return Math.random() < 0.5 ? 0 : 1; };
   function round() {
@@ -103,7 +97,6 @@
   $('reset').addEventListener('click', reset);
   $('eve').addEventListener('change', reset);
 
-  /* XOR trên ảnh 32x32 tự vẽ (hình mặt số bốn góc), khoá 64 bit lặp lại */
   var N = 32, img = [];
   for (var y = 0; y < N; y++) for (var x = 0; x < N; x++) {
     var dx = x - 15.5, dy = y - 15.5, r = Math.hypot(dx, dy);
@@ -131,7 +124,6 @@
   $('wrong').addEventListener('input', xor);
   xor();
 
-  /* Đánh dấu mục đang xem trên thanh điều hướng */
   var links = all('nav a[href^="#"]');
   var no = new IntersectionObserver(function (es) {
     es.forEach(function (e) {

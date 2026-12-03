@@ -1,8 +1,3 @@
-/* ==========================================================================
-   CÁC THÀNH PHẦN ĐẶC THÙ CHO TỪNG DẠNG SLIDE (KEYNOTE SHOWCASE)
-   ========================================================================== */
-
-/* ============================== SLIDE BÌA (COVER HERO SLIDE) ============================== */
 .slide-cover {
   align-items: center;
   text-align: center;
@@ -56,7 +51,7 @@
   box-shadow: 0 0 30px rgba(36, 86, 214, 0.25);
   opacity: 0;
   transition: transform 0.3s var(--ease), box-shadow 0.3s var(--ease);
-  /* ghi đè width:100% mặc định từ ".slide > *" để nút bo sát nội dung, không kéo giãn hết chiều ngang */
+
   width: fit-content;
   max-width: fit-content;
   margin-left: auto;
@@ -109,7 +104,6 @@
   margin-right: auto;
 }
 
-/* ============================== SLIDE HƯỚNG PHÁT TRIỂN ============================== */
 .roadmap-card {
   display: flex;
   flex-direction: column;
@@ -127,7 +121,6 @@
   border: 1px solid var(--line);
 }
 
-/* ============================== SLIDE LỜI CẢM ƠN ============================== */
 .thanks-badge {
   display: inline-flex;
   align-items: center;
@@ -191,7 +184,6 @@
   line-height: 1.5;
 }
 
-/* ============================== BẢNG ÁNH XẠ SO SÁNH ============================== */
 .map-table-card {
   background: var(--bg-card);
   border: 1px solid var(--line);
@@ -254,7 +246,6 @@
   font-weight: 600;
 }
 
-/* ============================== KHUNG ẢNH XOR THÍ NGHIỆM ============================== */
 .xor-frame {
   border-radius: 14px;
   overflow: hidden;
@@ -330,7 +321,6 @@
   border-radius: 999px;
 }
 
-/* ============================== KHUNG CHỨA SƠ ĐỒ VECTOR (DIAGRAM) ============================== */
 .diagram-frame {
   background: linear-gradient(180deg, rgba(11, 16, 28, 0.9) 0%, rgba(6, 9, 16, 0.95) 100%);
   border: 1px solid rgba(36, 86, 214, 0.18);
@@ -349,29 +339,23 @@
   display: block;
 }
 
-/* Căn giữa biểu tượng và tiêu đề của thẻ lộ trình; danh sách vẫn canh trái */
 .slide .roadmap-card .roadmap-icon{display:flex; justify-content:center; align-items:center; margin-left:auto; margin-right:auto;}
 .slide .roadmap-card > h3{text-align:center;}
 
-/* Căn giữa chú thích dưới biểu tượng ở slide lời cảm ơn */
 .slide .thanks-caption, .slide .thanks-caption-title, .slide .thanks-caption-sub{text-align:center;}
 
-/* Dòng chú thích phụ luôn nằm trên một hàng: chữ tự nhỏ lại theo bề rộng thẻ */
 .slide .thanks-caption{container-type:inline-size;}
 .slide .thanks-caption-sub{white-space:nowrap; font-size:min(.95rem, 3.5cqi);}
 
-/* Bảng thông số 3 cột */
 .slide.slide .spec-table.spec-3 th{padding:.5rem 1.1rem; text-align:left; font-size:.9rem; font-weight:700; background:#080B33; color:#fff; text-shadow:none;}
 .slide.slide .spec-table.spec-3 td:first-child{width:28%;}
 .slide.slide .spec-table.spec-3 td:nth-child(2){width:22%;}
 .slide.slide .spec-table.spec-3 td:last-child{width:50%;}
 @media (max-width:600px){.slide.slide .spec-table.spec-3 th{padding:.4rem .5rem; font-size:.8rem;}}
-/* Giá trị in đậm màu xanh, cột ý nghĩa là chữ thường */
+
 .slide.slide .spec-table.spec-3 td:nth-child(2){color:#1D2FC4; font-weight:700;}
 .slide.slide .spec-table.spec-3 td:last-child{color:var(--ink-soft); font-weight:400; font-family:var(--font-body, inherit);}
 
-/* Căn giữa nội dung mọi cột của bảng thông số */
 .slide.slide table.spec-table.spec-3 :is(th, td){text-align:center !important;}
 
-/* Chú thích hình ở slide bìa */
 .slide .optics .optics-cap{margin:8px 0 0; padding-top:8px; border-top:1px solid rgba(255,255,255,.18); font-size:.8rem; font-style:italic; line-height:1.45; color:#D5D9F5; text-align:left;}

@@ -1,15 +1,4 @@
-"""Hermex - hiệu chuẩn ngưỡng và chạy thử BB84 với sketch Alice/Bob của bạn.
-
-Giao thức Serial (khớp sketch của bạn):
-  Alice: gửi "<góc>\n"  -> trả "OK:<góc>"
-  Bob:   gửi "<góc>\n"  -> quay servo, trả "LDR:<giá trị>"
-
-Cài:  pip install pyserial
-Dùng:
-  python bb84_trial.py calibrate
-  python bb84_trial.py run --rounds 20
-Dữ liệu lưu trong thư mục logs/ (CSV).
-"""
+"""Hermex - hiệu chuẩn ngưỡng và chạy thử BB84 với sketch Alice/Bob của bạn."""
 import argparse, csv, json, os, random, statistics, time
 from datetime import datetime
 

@@ -1,4 +1,3 @@
-/* Khung xem 3D cho sa bàn, WebGL thuần, chạy được khi mở file trực tiếp. */
 (function () {
   'use strict';
   var NHOM = [
@@ -77,7 +76,7 @@
       var cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
       var T = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -185, 0, -(30 + 35 * tach), 1];
       var Rz = [cy, sy, 0, 0, -sy, cy, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-      /* đưa trục Z của FreeCAD lên trên, rồi nghiêng theo pitch */
+
       var Rx = [1, 0, 0, 0, 0, sp, -cp, 0, 0, cp, sp, 0, 0, 0, -dist, 1];
       var near = 10, far = 6000;
       var P = [f / asp, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0];
@@ -111,7 +110,7 @@
     cv.addEventListener('keydown', function (e) {
       var k = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, 0.1], ArrowDown: [0, -0.1] }[e.key];
       if (k) xoay(k[0], k[1]); else if (e.key === '+' || e.key === '=') phong(1.2); else if (e.key === '-') phong(1 / 1.2); else return;
-      e.preventDefault(); e.stopPropagation(); /* không để phím mũi tên chuyển slide */
+      e.preventDefault(); e.stopPropagation();
     });
     box.addEventListener('click', function (e) {
       var b = e.target.closest('button'); if (!b) return;

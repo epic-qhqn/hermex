@@ -1,7 +1,4 @@
-"""
-sifting.py — Thuat toan loc khoa (Key Sifting): so sanh basis giua
-Alice va Bob, giu lai cac bit ma basis trung khop.
-"""
+"""sifting.py - Thuat toan loc khoa (Key Sifting): so sanh basis giua Alice va Bob, giu lai cac bit ma basis trung khop."""
 import numpy as np
 
 

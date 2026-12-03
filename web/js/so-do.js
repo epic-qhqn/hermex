@@ -1,4 +1,3 @@
-/* Sơ đồ hàn: xem từng vùng phóng to. Phím mũi tên hoặc bút trình chiếu đi qua từng vùng rồi mới sang slide. */
 (function () {
   var box = document.querySelector('[data-wiring]');
   if (!box) return;
@@ -18,7 +17,7 @@
     box.classList.toggle('is-full', on);
     full.setAttribute('aria-pressed', on ? 'true' : 'false');
     full.textContent = on ? 'Thu nhỏ (Esc)' : 'Toàn màn hình';
-    /* zoom và transform của slide sẽ làm lệch lớp phủ nên tạm gỡ */
+
     slide.classList.toggle('wv-open', on);
     if (!on && window.hermexFitSlide) window.hermexFitSlide(slide);
     else slide.style.zoom = '';

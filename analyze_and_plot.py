@@ -1,14 +1,5 @@
 #!/usr/bin/env python3
-"""
-analyze_and_plot.py
-===================
-Doc truc tiep du lieu CSV that trong thu muc `data/` (TN0 - TN5):
-- In toan bo bang so lieu dung thu tu dien vao Bao cao IIIa ra terminal.
-- Xuat 2 bieu do do phan giai cao (300 DPI, nen trang, chu tieng Viet ro dep,
-  KHONG chua duong dan ca nhan hay ten nguoi dung):
-    + figures/hinh_3_2_malus_ldr.png
-    + figures/hinh_3_3_tn4_qber_L.png
-"""
+"""Phan tich du lieu TN0-TN5 tu data/ va xuat 2 bieu do 300 DPI vao figures/."""
 
 import argparse
 import csv
@@ -39,9 +30,6 @@ plt.rcParams["figure.facecolor"] = "white"
 plt.rcParams["axes.facecolor"] = "white"
 
 
-# ============================================================
-# 1. DOC DU LIEU TU THU MUC data/
-# ============================================================
 def _load_session(folder: str) -> Optional[dict]:
     raw_path = os.path.join(folder, "raw.csv")
     meta_path = os.path.join(folder, "meta.json")
@@ -125,12 +113,9 @@ def _normalize_condition_key(cond: str) -> str:
     return c or "khac"
 
 
-# ============================================================
-# 2. PHAN TICH TUNG BAI THI NGHIEM (TN0 -> TN5)
-# ============================================================
 def analyze_tn0(sessions: List[dict]) -> None:
     print("\n" + "=" * 78)
-    print("PHU LUC (TN0) — NGHIEM THU DO DONG DEU NGUON SANG THEO GOC ALICE")
+    print("PHU LUC (TN0) - NGHIEM THU DO DONG DEU NGUON SANG THEO GOC ALICE")
     print("=" * 78)
     if not sessions:
         print("  [Chua co du lieu TN0_uniformity_* trong data/]")
@@ -155,7 +140,7 @@ def analyze_tn0(sessions: List[dict]) -> None:
 
 def analyze_tn1(sessions: List[dict]) -> Optional[dict]:
     print("\n" + "=" * 78)
-    print("BANG 3.1 (TN1) — QUET MALUS 2D, DO RO SANG & SO SANH NGUONG CO DINH VS 2D")
+    print("BANG 3.1 (TN1) - QUET MALUS 2D, DO RO SANG & SO SANH NGUONG CO DINH VS 2D")
     print("=" * 78)
     if not sessions:
         print("  [Chua co du lieu TN1_* trong data/]")
@@ -304,7 +289,7 @@ def analyze_tn1(sessions: List[dict]) -> Optional[dict]:
 
 def analyze_tn2(sessions: List[dict], tn1_info: Optional[dict]) -> Optional[dict]:
     print("\n" + "=" * 78)
-    print("BANG 3.2 (TN2) — DAP UNG THOI GIAN CHO LDR O 4 MUC WAIT_MS")
+    print("BANG 3.2 (TN2) - DAP UNG THOI GIAN CHO LDR O 4 MUC WAIT_MS")
     print("=" * 78)
     if not sessions:
         print("  [Chua co du lieu TN2_* trong data/]")
@@ -415,7 +400,7 @@ def _extract_session_metrics(sess: dict) -> dict:
 
 def analyze_tn3(sessions: List[dict]) -> List[dict]:
     print("\n" + "=" * 78)
-    print("BANG 3.3 (TN3) — KENH SACH (TAT DEN / BAT DEN)")
+    print("BANG 3.3 (TN3) - KENH SACH (TAT DEN / BAT DEN)")
     print("=" * 78)
     if not sessions:
         print("  [Chua co du lieu TN3_* trong data/]")
@@ -444,7 +429,7 @@ def analyze_tn3(sessions: List[dict]) -> List[dict]:
 
 def analyze_tn4(sessions: List[dict]) -> List[dict]:
     print("\n" + "=" * 78)
-    print("BANG 3.4 (TN4) — KENH BAT THUONG (5 GOC EVE + NHUA TRONG + VAT CAN DUC)")
+    print("BANG 3.4 (TN4) - KENH BAT THUONG (5 GOC EVE + NHUA TRONG + VAT CAN DUC)")
     print("=" * 78)
     if not sessions:
         print("  [Chua co du lieu TN4_* trong data/]")
@@ -485,7 +470,7 @@ def analyze_threshold_sweep(
     optimal_wait_ms: Optional[int] = None,
 ) -> Tuple[float, float]:
     print("\n" + "=" * 78)
-    print("BANG 3.5 — CHON CAP NGUONG TOI UU (t_Q, t_L) THEO TPR VA FPR")
+    print("BANG 3.5 - CHON CAP NGUONG TOI UU (t_Q, t_L) THEO TPR VA FPR")
     print("=" * 78)
 
     safe_sessions = list(tn3_items) + [x for x in tn4_items if x["cond_key"] == "nhua_trong"]
@@ -565,7 +550,7 @@ def analyze_threshold_sweep(
 
 def analyze_tn5(sessions: List[dict]) -> None:
     print("\n" + "=" * 78)
-    print("BANG 3.6 (TN5) — THONG KE KIEM THU THUC TE & NGAU NHIEN KHONG BAO TRUOC")
+    print("BANG 3.6 (TN5) - THONG KE KIEM THU THUC TE & NGAU NHIEN KHONG BAO TRUOC")
     print("=" * 78)
     if not sessions:
         print("  [Chua co du lieu TN5_* trong data/]")
@@ -625,9 +610,6 @@ def analyze_tn5(sessions: List[dict]) -> None:
         print(f"  - So bit sua bang Parity check (TB/phien)  : {statistics.mean(parity_counts):.2f} bit")
 
 
-# ============================================================
-# 3. VE BIEU DO 300 DPI (AN DANH TUYET DOI, NEN TRANG)
-# ============================================================
 def plot_hinh_3_2(tn1_info: Optional[dict], tn2_info: Optional[dict], fig_dir: str) -> Optional[str]:
     if not tn1_info and not tn2_info:
         print("\n[Ve hinh 3.2] Bo qua vi chua co du lieu that TN1 va TN2 trong data/.")
@@ -683,7 +665,7 @@ def plot_hinh_3_2(tn1_info: Optional[dict], tn2_info: Optional[dict], fig_dir: s
         ax1.text(0.5, 0.5, "Chưa có dữ liệu đo TN1", ha="center", va="center", transform=ax1.transAxes)
 
     ax1.set_title("(a) Đường cong Malus thực nghiệm vs Lý thuyết", fontsize=11.5, fontweight="bold", pad=10)
-    ax1.set_xlabel("Độ lệch góc phân cực Δθ = |θ_Alice − θ_Bob| (độ)", fontsize=10)
+    ax1.set_xlabel("Độ lệch góc phân cực Δθ = |θ_Alice - θ_Bob| (độ)", fontsize=10)
     ax1.set_ylabel("Cường độ chuẩn hóa I_norm", fontsize=10)
     ax1.set_xlim(-5, 185)
     ax1.set_ylim(-0.08, 1.15)
@@ -876,9 +858,6 @@ def plot_hinh_3_3(
     return out_path
 
 
-# ============================================================
-# 4. DIEM CHAY CHINH
-# ============================================================
 def main() -> None:
     parser = argparse.ArgumentParser(description="Phan tich du lieu TN0-TN5 va xuat do thi 300 DPI")
     parser.add_argument("--data-dir", default=os.path.join(ROOT_DIR, "data"), help="Thu muc chua du lieu TN*")

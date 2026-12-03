@@ -1,8 +1,3 @@
-/* ==========================================================================
-   HERMEX WEB — MASTER STYLESHEET
-   Tổng hợp toàn bộ các modules giao diện theo thứ tự ưu tiên chuẩn
-   ========================================================================== */
-
 @import "variables.css";
 @import "base.css";
 @import "layout.css";

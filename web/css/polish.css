@@ -1,20 +1,13 @@
-/* ==========================================================================
-   POLISH — căn chỉnh bố cục, khả năng đọc, mục lục, in PDF
-   Nạp sau cùng để ghi đè mà không phụ thuộc thứ tự slide.
-   ========================================================================== */
-
-/* ---------- Phông chữ dự phòng khi không có mạng (phòng thi thường không ổn định) ---------- */
 :root {
   --font-display: 'Be Vietnam Pro', 'Segoe UI', system-ui, -apple-system, Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-body: 'Be Vietnam Pro', 'Segoe UI', system-ui, -apple-system, Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', Consolas, 'Courier New', monospace;
 }
 
-/* ---------- Cột nội dung thống nhất: tiêu đề, đoạn dẫn và khối đều thẳng lề trái ---------- */
 .slide {
   padding: 78px 5vw 66px;
   justify-content: center;
-  justify-content: safe center; /* nội dung dài hơn khung sẽ bắt đầu từ trên, không bị cắt phần đầu */
+  justify-content: safe center;
 }
 
 .slide > .callout, .slide > .grid-2, .slide > .grid-3, .slide > .grid-4, .slide > .keylist,
@@ -58,16 +51,13 @@ p.lead {
 .card h3 { font-size: 1.18rem; margin-bottom: 8px; }
 .card p, .card li { font-size: 1.02rem; line-height: 1.58; }
 
-/* Slide bìa và slide kết giữ bố cục căn giữa */
 .slide-cover > *,
 .slide-cover p.lead,
 .slide-cover .eyebrow { margin-left: auto; margin-right: auto; }
 
-/* ---------- Gợi ý phím tắt: tự mờ đi để không che nội dung ---------- */
 .kbd-hint { transition: opacity .6s ease; bottom: 68px; }
 .kbd-hint.hide { opacity: 0; pointer-events: none; }
 
-/* ---------- Chú thích nguồn dưới mỗi hình (tiêu chí hình thức) ---------- */
 .fig-caption {
   font-family: var(--font-mono);
   font-size: .8rem;
@@ -78,7 +68,6 @@ p.lead {
   margin: -8px auto 14px;
 }
 
-/* ---------- Bảng so sánh phương án & bảng nhật ký ---------- */
 .cmp-wrap { width: 100%; overflow-x: auto; }
 .cmp-table {
   width: 100%;
@@ -124,12 +113,10 @@ p.lead {
 .pill.no { color: var(--danger-light); background: var(--danger-bg); border-color: var(--danger-border); }
 .pill.mid { color: var(--accent-light); background: var(--accent-pale); border-color: var(--line-focus); }
 
-/* ---------- Thẻ số liệu nhỏ ---------- */
 .stat.compact .num { font-size: 1.9rem; }
 .stat.compact .label { font-size: .95rem; color: var(--ink-soft); }
 .stat.compact .sub { font-size: .85rem; color: var(--ink-mute); margin-top: 8px; line-height: 1.45; }
 
-/* ---------- Danh sách có đánh số trong thẻ ---------- */
 .numlist { list-style: none; counter-reset: n; display: flex; flex-direction: column; gap: 8px; }
 .numlist li { counter-increment: n; position: relative; padding-left: 34px; font-size: 1.02rem; line-height: 1.5; color: var(--ink); }
 .numlist li::before {
@@ -141,7 +128,6 @@ p.lead {
   display: grid; place-items: center;
 }
 
-/* ---------- Dòng thời gian ---------- */
 .timeline { list-style: none; display: grid; gap: 0; border-left: 2px solid var(--line-focus); margin-left: 8px; }
 .timeline li { position: relative; padding: 0 0 14px 22px; font-size: 1.02rem; line-height: 1.5; }
 .timeline li::before {
@@ -150,7 +136,6 @@ p.lead {
 }
 .timeline .when { font-family: var(--font-mono); font-size: .82rem; color: var(--accent-deep); display: block; }
 
-/* ---------- Tài liệu tham khảo ---------- */
 .refs { list-style: none; counter-reset: r; display: grid; gap: 10px; width: 100%; }
 .refs li {
   counter-increment: r; position: relative; padding: 12px 16px 12px 54px;
@@ -162,7 +147,6 @@ p.lead {
   font-family: var(--font-mono); font-weight: 700; color: var(--accent-deep);
 }
 
-/* ---------- Mục lục (agenda) ---------- */
 .agenda {
   position: fixed; inset: 0; z-index: 300; display: none;
   background: rgba(246, 248, 251, .97); backdrop-filter: blur(10px);
@@ -190,14 +174,12 @@ p.lead {
 .section-hint { cursor: pointer; }
 .section-hint:hover { border-color: var(--line-focus); }
 
-/* ---------- Truy cập bàn phím & chuyển động ---------- */
 :focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) {
   .slide, .slide.active { transition: opacity .2s linear; transform: none; }
   .photon-field { display: none; }
 }
 
-/* ---------- Màn hình hẹp ---------- */
 @media (max-width: 768px) {
   .slide { padding: 70px 5vw 62px; }
   .cmp-table { font-size: .88rem; }
@@ -205,7 +187,6 @@ p.lead {
   .kbd-hint { display: none; }
 }
 
-/* ---------- In / xuất PDF: mỗi slide một trang 16:9 ---------- */
 @page { size: 1280px 720px; margin: 0; }
 @media print {
   html, body { height: auto; overflow: visible; background: #F6F8FB; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -224,7 +205,6 @@ p.lead {
   }
 }
 
-/* ---------- Bảng so sánh: cột đầu rộng hơn, nhãn tự xuống dòng ---------- */
 .cmp-table td:first-child { width: 25%; }
 .cmp-table td:last-child { width: 19%; }
 .cmp-table .pill { white-space: normal; line-height: 1.35; border-radius: 10px; }
@@ -232,7 +212,6 @@ p.lead {
 
 .spec-table td { padding: 9px 18px; }
 
-/* ---------- Bảng nhiệt số liệu đo ---------- */
 .heat-grid { gap: 16px; }
 .heat-card { background: var(--bg-card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 14px 10px; }
 .heat-card h4 { font-family: var(--font-mono); font-size: .8rem; letter-spacing: .08em; text-transform: uppercase; color: var(--accent-deep); margin-bottom: 8px; }
@@ -243,7 +222,6 @@ p.lead {
 .heat td.d0 { border-color: var(--safe); }
 .heat td.d90 { border-color: var(--danger); }
 
-/* Slide chỉ có tiêu đề (chưa có dữ liệu) */
 .slide.slide-stub{justify-content:center}
 .slide.slide-stub .slide-title{opacity:.9}
 .wiring-frame{max-width:100%;margin:8px auto 0;display:flex;justify-content:center;cursor:zoom-in}
@@ -252,7 +230,6 @@ p.lead {
 .cmp-table th{white-space:nowrap}
 .wiring-frame{margin-bottom:12px}.wiring-frame+.fig-caption{position:static;margin-top:6px}
 
-/* ---------- Tiêu đề từng trang căn giữa ---------- */
 .slide > h2.slide-title,
 .slide > p.lead,
 .slide > .eyebrow {

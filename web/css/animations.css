@@ -1,8 +1,3 @@
-/* ==========================================================================
-   HỆ THỐNG HIỆU ỨNG CHUYỂN ĐỘNG & HOẠT HOÁ TINH TẾ (ANIMATIONS)
-   ========================================================================== */
-
-/* ============================== NỀN HẠT SÁNG TRÔI (PHOTON AMBIENT DRIFT) ============================== */
 .photon-field {
   position: fixed;
   inset: 0;
@@ -43,7 +38,6 @@
   }
 }
 
-/* ============================== HIỆU ỨNG XUẤT HIỆN THEO NHỊP KEYNOTE ============================== */
 .slide .eyebrow,
 .slide h2.slide-title,
 .slide p.lead,
@@ -114,7 +108,6 @@
 .slide.active .stat:nth-child(3) { animation: popIn 0.5s var(--ease) forwards 0.50s; }
 .slide.active .stat:nth-child(4) { animation: popIn 0.5s var(--ease) forwards 0.60s; }
 
-/* Slide bìa: icon và cta */
 .slide.active .cover-icon {
   animation: popIn 0.8s var(--ease) forwards 0s;
 }
@@ -127,7 +120,6 @@
   animation: riseIn 0.65s var(--ease) forwards 0.65s;
 }
 
-/* Slide bìa: icon la bàn phát sáng nhấp nháy */
 .slide[data-cover] .eyebrow .dial {
   animation: pulseDial 2.6s ease-in-out infinite 0.8s;
 }

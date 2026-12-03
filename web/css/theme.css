@@ -1,8 +1,3 @@
-/* ==========================================================================
-   THEME KHỐI MÀU TƯƠNG PHẢN CAO — nạp sau cùng.
-   Trang mở mục: xanh cobalt. Trang nội dung: xanh đậm. Không dùng nền trắng.
-   Chuyển động nằm trong js/motion.js (chỉ dùng transform, opacity, clip-path).
-   ========================================================================== */
 :root { --blue: #2B2FE8; --night: #0B0F2E; --sun: #FFD43B; --out: cubic-bezier(.22, 1, .36, 1); }
 
 .deck { background: var(--night); }
@@ -16,13 +11,11 @@
 }
 h2.slide-title em, .logo, .stat .num { text-shadow: none; }
 
-/* ---------- Chữ ---------- */
 .eyebrow { background: none; border: 0; padding: 0; margin-bottom: 10px; font-family: var(--font-body);
   font-size: .98rem; letter-spacing: 0; text-transform: none; color: var(--blue); }
 h2.slide-title { font-weight: 800; letter-spacing: -.025em; font-size: clamp(2rem, 3.4vw, 3.1rem); }
 h2.slide-title em { color: var(--blue); }
 
-/* ---------- Khối ---------- */
 .card, .keylist li { background: #FFFFFF; border: 2px solid var(--night); border-radius: 14px; }
 .card, .keylist li { transition: translate .35s var(--out), box-shadow .35s var(--out); }
 .card:hover, .keylist li:hover { transform: none; translate: -4px -4px; box-shadow: 6px 6px 0 var(--blue); background: #FFFFFF; border-color: var(--night); }
@@ -38,7 +31,6 @@ h2.slide-title em { color: var(--blue); }
 .cmp-table { border: 2px solid var(--night); }
 .cmp-table thead th { background: var(--night); color: #FFFFFF; }
 
-/* ---------- Trang nền xanh ---------- */
 .slide.tone-blue {
   --ink: #FFFFFF; --ink-soft: #E7E9FF; --ink-mute: #C6C9FF; --accent-deep: #FFD43B;
   background: var(--blue); color: #FFFFFF;
@@ -52,7 +44,6 @@ h2.slide-title em { color: var(--blue); }
 }
 .tone-blue .stat.card { background: var(--night); border-color: var(--night); }
 
-/* ---------- Thanh trên / dưới ---------- */
 .top-bar, .bottom-bar { background: var(--night); border-color: var(--night); }
 .logo, .slide-count, .logo .dial { color: #FFFFFF; filter: none; }
 .logo .dial line { transform-origin: 10px 10px; transition: transform .8s var(--out); }
@@ -64,7 +55,6 @@ h2.slide-title em { color: var(--blue); }
 .progress-fill::after { width: 11px; height: 11px; background: var(--laser); box-shadow: 0 0 0 4px rgba(255,46,85,.3); animation: none; }
 .kbd-hint { background: var(--night); color: #FFFFFF; }
 
-/* ---------- Bìa ---------- */
 @media (min-width: 900px) {
   .slide.slide-cover { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); grid-template-rows: repeat(5, auto);
     align-content: center; column-gap: 3vw; justify-items: start; text-align: left; }
@@ -101,7 +91,6 @@ h2.slide-title em { color: var(--blue); }
 .slide-cover .eyebrow { letter-spacing: 0 !important; }
 @media (max-width: 899px) { .slide-cover > .optics { order: 1; flex: 0 0 auto; margin-top: 20px; } }
 
-/* ---------- Cỡ chữ cho phòng chiếu: lớn theo chiều cao màn hình ---------- */
 @media screen and (min-width: 900px) {
   html { font-size: clamp(16px, 2.15vh, 24px); }
   .slide { padding: 68px 4vw 74px; }
@@ -124,7 +113,7 @@ h2.slide-title em { color: var(--blue); }
 }
 
 @media screen and (min-width: 1100px) {
-  /* Đồ thị LDR: hình bên trái, giải thích bên phải */
+
   .slide.layout-graph { display: grid; grid-template-columns: 1.15fr 1fr; align-content: center; column-gap: 2rem; }
   .slide.layout-graph > * { margin: 0 0 .8rem !important; max-width: none !important; width: 100%; }
   .slide.layout-graph > :is(.eyebrow, h2) { grid-column: 1 / -1; text-align: center; }
@@ -133,7 +122,6 @@ h2.slide-title em { color: var(--blue); }
   .slide.layout-graph > .formula-box { grid-column: 2; grid-row: 3; }
   .slide.layout-graph > .warn-box { grid-column: 2; grid-row: 4 / span 2; }
 
-  /* Mô phỏng: trạm và nút bấm bên trái, nhật ký và QBER bên phải; bỏ đoạn dẫn để chữ đủ lớn */
   .slide.layout-sim { display: grid; grid-template-columns: 1fr 1fr; align-content: center; column-gap: 1.4rem; }
   .slide.layout-sim > * { margin: 0 0 .7rem !important; max-width: none !important; width: 100%; min-width: 0; }
   .slide.layout-sim > :is(.eyebrow, h2, .sim-rail, .sim-note) { grid-column: 1 / -1; text-align: center; }
@@ -149,14 +137,13 @@ h2.slide-title em { color: var(--blue); }
 }
 .slide.layout-graph > .eyebrow, .slide.layout-sim > .eyebrow { justify-self: center; justify-content: center; }
 
-/* ---------- Bỏ nền trắng: cùng bảng màu với trang kể chuyện ---------- */
 .deck { background: #0B0F3F; }
 .slide, .slide.active { background: #131C7A; --ink: #EEF0FF; --ink-soft: #D5DAFF; --ink-mute: #C0C7FA; --accent: #FFD43B; --accent-light: #FFD43B; --accent-deep: #FFD43B; --safe: #6FE3B4; --safe-light: #6FE3B4; --danger: #FF8DA0; --danger-light: #FF8DA0; color: var(--ink); }
 .slide.tone-blue, .slide.tone-blue.active { background: #1F2FBF; }
 .slide h2.slide-title { color: #EEF0FF; }
 .slide .eyebrow, .slide h2.slide-title em { color: #FFD43B; }
 .slide p.lead { color: var(--ink-soft); }
-/* Khung nội dung: nền xanh rất nhạt, chữ đậm */
+
 .slide :is(.card:not(.stat), .keylist li, .formula-box, .diagram-frame, .map-table-card, .warn-box, .safe-box, .xorcalc, .malus-demo, .qbercalc, .thanks-card, .arch-box, .spec-table, .layer, .refs li, .stations, .log, .metric, .cmp-table, .heat-card, .sim-rail .rail-step) {
   --ink: #0B0F3F; --ink-soft: #232A52; --ink-mute: #474E78; --accent: #1F2FBF; --accent-light: #1F2FBF; --accent-deep: #1F2FBF; --safe: #086040; --safe-light: #086040; --danger: #9E1730; --danger-light: #9E1730;
   color: var(--ink); background-color: #E9ECFF; border-color: #8F9BFF;
@@ -176,13 +163,12 @@ h2.slide-title em { color: var(--blue); }
 .slide .thanks-card svg line { stroke: #8F9BFF; }
 .slide .thanks-card svg line:nth-of-type(4), .slide .thanks-card svg > circle:last-of-type { stroke: #FFD43B; }
 .slide .thanks-card { background-color: #131C7A; }
-/* Bảng so sánh phương án: gọn lại để không phải cuộn trong khung */
+
 @media screen and (min-width: 900px) {
   .slide .cmp-table { font-size: .98rem; }
   .slide .cmp-table th, .slide .cmp-table td { padding: 7px 12px; line-height: 1.4; }
 }
 
-/* ---------- Nhiều màu: slide xoay giữa xanh, đỏ, vàng ---------- */
 .slide.slide.c-blue.c-blue { background: #1F2FBF; }
 .slide.slide.c-red.c-red { background: #C4123F; --ink-soft: #FFF0F2; --ink-mute: #FFE0E5; --accent: #FFE680; --accent-light: #FFE680; --accent-deep: #FFE680; --safe: #D5FFEE; --safe-light: #D5FFEE; --danger: #FFE0E5; --danger-light: #FFE0E5; }
 .slide.slide.c-red.c-red .eyebrow, .slide.slide.c-red.c-red h2.slide-title em { color: #FFE680; }
@@ -192,7 +178,6 @@ h2.slide-title em { color: var(--blue); }
 .slide.slide.c-yellow .eyebrow .step-indicator { background: #0B0F3F; color: #FFD43B; border-color: #0B0F3F; }
 .slide.slide.c-yellow .side-glyph { color: #0B0F3F; }
 
-/* ---------- Tương phản cao hơn và bóng đổ nhẹ ---------- */
 .slide.slide.slide { --ink: #FFFFFF; --ink-soft: #F2F4FF; --ink-mute: #E4E8FF; }
 .slide.slide.c-blue.c-blue { background: #1A27A8; }
 .slide.slide.c-red.c-red { background: #B00E37; --ink-soft: #FFF6F7; --ink-mute: #FFEBEE; }
@@ -200,7 +185,7 @@ h2.slide-title em { color: var(--blue); }
 .slide.slide.slide h2.slide-title { color: var(--ink); text-shadow: 0 2px 10px rgba(4,6,36,.28); }
 .slide.slide.slide.c-yellow h2.slide-title { text-shadow: none; }
 .slide p.lead { font-weight: 500; }
-/* chữ trong khung sáng luôn đậm */
+
 .slide.slide.slide :is(.card:not(.stat), .keylist li, .formula-box, .diagram-frame, .map-table-card, .warn-box, .safe-box, .xorcalc, .malus-demo, .qbercalc, .arch-box, .spec-table, .layer, .refs li, .stations, .log, .metric, .cmp-table, .heat-card, .sim-rail .rail-step) { --ink: #080B33; --ink-soft: #141A48; --ink-mute: #2A305C; }
 .slide.slide.slide :is(.card, .keylist li, .formula-box, .diagram-frame, .map-table-card, .warn-box, .safe-box, .xorcalc, .malus-demo, .qbercalc, .thanks-card, .arch-box, .spec-table, .stations, .log, .metric, .cmp-wrap, .heat-card, .callout, .optics) { box-shadow: 0 14px 30px -14px rgba(4,6,36,.55); }
 .slide.slide.slide :is(.card, .keylist li):hover { box-shadow: 0 20px 36px -14px rgba(4,6,36,.65); }
@@ -209,7 +194,6 @@ h2.slide-title em { color: var(--blue); }
 .slide-3d .fig-caption { margin-top: 12px; }
 .slide-3d h2.slide-title { margin-bottom: 10px; }
 
-/* ---------- Bảng vừa khung, không dùng thanh trượt ---------- */
 .slide .cmp-wrap { overflow: visible; max-height: none; min-height: 0; flex: 0 0 auto; }
 .slide .cmp-table { width: 100%; min-width: 0; }
 .slide .cmp-table th { white-space: normal; letter-spacing: 0; text-transform: none; vertical-align: bottom; }
@@ -227,7 +211,6 @@ h2.slide-title em { color: var(--blue); }
   .slide .cmp-table td.num { white-space: normal; font-family: var(--font-body); }
 }
 
-/* ---------- Chú thích đi liền ngay dưới hình ---------- */
 .fig-group { margin: 0 auto 12px; width: 100%; max-width: 600px; }
 .slide .fig-group > .diagram-frame { max-width: 100% !important; margin: 0 auto !important; }
 .slide .fig-caption { font-family: var(--font-body); font-size: .92rem; line-height: 1.45; font-weight: 500; text-align: center; margin: 8px auto 0; max-width: 62ch; text-wrap: balance; }
@@ -238,11 +221,9 @@ h2.slide-title em { color: var(--blue); }
 .slide .diagram-frame:has(+ .fig-caption) { margin-bottom: 0 !important; }
 .slide .diagram-frame + .fig-caption { margin-bottom: 14px !important; }
 
-/* ---------- Chú thích dưới hình và bảng: in nghiêng, cỡ nhỏ vừa đủ đọc ---------- */
 .slide.slide :is(.fig-caption, .sim-note, .qbercalc-note, .xorcalc-note, .fig-group .fig-caption) { font-family: var(--font-body); font-style: italic; font-weight: 400; font-size: max(.8rem, calc(12px / var(--z, 1))); line-height: 1.45; }
 @media screen and (max-width: 700px) { .slide.slide :is(.fig-caption, .sim-note, .qbercalc-note, .xorcalc-note) { font-size: .75rem; } }
 
-/* ---------- Mô phỏng: mọi khung giữ nguyên kích thước và vị trí khi chạy ---------- */
 .slide.slide.layout-sim .log { box-sizing: border-box; height: 15.6rem; overflow: hidden; padding: 0; }
 .slide.slide.layout-sim .log table { font-size: .9rem; table-layout: fixed; }
 .slide.slide.layout-sim .log :is(th, td) { height: 1.9rem; padding-top: 0; padding-bottom: 0; line-height: 1.2; white-space: nowrap; overflow: hidden; }
@@ -258,7 +239,6 @@ h2.slide-title em { color: var(--blue); }
 .slide.layout-sim .station .readout { min-height: 1.5em; white-space: nowrap; }
 .slide.slide.layout-sim #simAutoBtn { min-width: 16em; white-space: nowrap; font-size: .85rem; }
 
-/* ---------- Sơ đồ hàn: khung xem phóng to ---------- */
 .slide.slide.slide-wiring { justify-content: flex-start; }
 .slide.slide-wiring > * { flex-shrink: 0; }
 .slide.slide-wiring .slide-title { font-size: clamp(1.3rem, 3.6vh, 2rem); margin-bottom: .4rem; }
@@ -280,7 +260,6 @@ h2.slide-title em { color: var(--blue); }
 .slide .wv.is-full .fig-caption { color: #FFFFFF; }
 @media screen and (max-width: 899px) { .slide.slide-wiring > .wv { flex: 0 0 auto; } .wv-stage { flex: 0 0 62vh; } }
 
-/* ---------- Slide hiệu chuẩn ngưỡng LDR ---------- */
 .slide.slide-cal .cal-fig { margin: 0 auto; width: min(100%, 980px); box-sizing: border-box; background: #FFFFFF; color: #080B33; border-radius: 14px; padding: 10px 18px 8px; box-shadow: 0 14px 30px -14px rgba(4,6,36,.55); }
 .slide.slide-cal .cal-fig svg { display: block; width: 100%; height: auto; max-height: 28vh; fill: #080B33; }
 .slide.slide-cal .cal-key { display: flex; flex-wrap: wrap; justify-content: center; gap: .3rem 1.2rem; font-size: .8rem; font-weight: 600; }
@@ -293,17 +272,16 @@ h2.slide-title em { color: var(--blue); }
 .slide.slide-cal .slide-title { margin-bottom: .4rem; }
 .slide .optics { cursor: pointer; } .slide .optics:focus-visible { outline: 3px solid #4DE1FF; outline-offset: 3px; }
 
-/* ---------- Bảng: một cách giãn dòng và căn lề thống nhất ---------- */
 .slide.slide .cmp-table :is(th, td) { padding: .55rem .9rem; line-height: 1.4; vertical-align: middle; text-align: left; }
 .slide.slide .cmp-table th { font-family: var(--font-body); font-size: .9rem; font-weight: 700; text-wrap: balance; }
 .slide.slide .cmp-table td { font-size: .92rem; }
-/* cột số và cột đánh giá: tiêu đề và nội dung cùng căn giữa */
+
 .slide.slide :is(.t-cal, .t-stats) :is(th, td):not(:first-child),
 .slide.slide .t-runs :is(th, td):nth-child(n+4),
 .slide.slide .t-options :is(th, td):nth-child(n+2):nth-child(-n+4) { text-align: center; }
 .slide.slide :is(.t-cal, .t-stats, .t-runs) td:not(:first-child) { font-variant-numeric: tabular-nums; }
 .slide.slide .cmp-table :is(td.num, th.num) { width: auto; font-family: var(--font-body); white-space: nowrap; }
-/* độ rộng cột */
+
 .slide.slide .t-options, .slide.slide .t-scope, .slide.slide .t-cal, .slide.slide .t-stats { table-layout: fixed; }
 .slide.slide .t-options th:nth-child(1) { width: 24%; }
 .slide.slide .t-options th:nth-child(n+2) { width: 19%; }
@@ -318,7 +296,6 @@ h2.slide-title em { color: var(--blue); }
 .slide.slide .t-runs :is(th, td):nth-child(n+4) { white-space: nowrap; }
 .slide.slide.slide-cal .cmp-table :is(th, td) { padding-top: .4rem; padding-bottom: .4rem; }
 
-/* bảng thông số: nhãn và giá trị đứng sát nhau theo hai cột thẳng hàng */
 .slide.slide .spec-table td { padding: .45rem 1.1rem; line-height: 1.4; vertical-align: middle; font-size: .9rem; }
 .slide.slide .spec-table td:first-child { width: 34%; text-align: left; }
 .slide.slide .spec-table td:last-child { text-align: left; }
@@ -330,11 +307,9 @@ h2.slide-title em { color: var(--blue); }
   .slide.slide .spec-table td { padding: .4rem .5rem; font-size: .8rem; }
 }
 
-/* ---------- Nhật ký mô phỏng: các cột căn giữa thẳng hàng ---------- */
 .slide.slide.layout-sim .log :is(th, td) { text-align: center; }
 .slide.slide.layout-sim .log th:first-child { width: 14%; }
 
-/* ---------- Bảng ba kịch bản ---------- */
 .slide.slide .t-scen { table-layout: fixed; }
 .slide.slide .t-scen thead th:first-child { width: 28%; }
 .slide.slide .t-scen :is(th, td):not(:first-child) { text-align: center; }
@@ -346,24 +321,20 @@ h2.slide-title em { color: var(--blue); }
 .t-scen .tag.fog { background: #E9ECFF; color: #1F2FBF; }
 @media screen and (max-width: 700px) { .slide.slide .t-scen { table-layout: auto; } .slide.slide .t-scen tbody th { font-size: .75rem; padding: .4rem .35rem; } }
 
-/* ---------- Chú thích: cách bảng, hình và khung bên dưới đều nhau ---------- */
 .slide.slide.slide .fig-caption { margin-top: 16px !important; margin-bottom: 18px !important; max-width: 84ch; line-height: 1.6; }
 .slide.slide.slide > .fig-caption:last-child, .slide.slide.slide .wv > .fig-caption, .slide.slide.slide .fig-group > .fig-caption { margin-bottom: 0 !important; }
 .slide.slide.slide .wv > .fig-caption { margin-top: 4px !important; }
 
-/* ---------- Bóng chữ nhẹ cho mọi nền ---------- */
-/* nền xanh, đỏ: chữ sáng, bóng tối */
 .slide.slide.slide.slide { text-shadow: 0 1px 3px rgba(2,4,30,.45); }
 .slide.slide.slide.slide :is(h2.slide-title, h2.slide-title em, .eyebrow) { text-shadow: 0 3px 8px rgba(2,4,30,.45); }
-/* nền vàng: chữ tối, bóng mờ cùng tông */
+
 .slide.slide.slide.slide.c-yellow { text-shadow: 0 1px 2px rgba(8,11,51,.22); }
 .slide.slide.slide.slide.c-yellow :is(h2.slide-title, h2.slide-title em, .eyebrow) { text-shadow: 0 3px 6px rgba(8,11,51,.28); }
-/* chữ trong khung sáng: bóng rất nhẹ để không nhoè */
+
 .slide.slide.slide.slide :is(.card:not(.stat), .keylist li, .formula-box, .diagram-frame, .warn-box, .safe-box, .xorcalc, .malus-demo, .qbercalc, .arch-box, .spec-table, .layer, .refs li, .stations, .log, .metric, .cmp-table, .heat-card, .cal-fig, .rail-step) { text-shadow: 0 1px 2px rgba(8,11,51,.2); }
-/* chữ sáng trên khung tối */
+
 .slide.slide.slide.slide :is(.callout, .stat.card, .cmp-table thead th, .btn.primary, .optics) { text-shadow: 0 2px 4px rgba(0,0,0,.5); }
 .slide.slide.slide.slide .tag { text-shadow: none; }
 
-/* ---------- Tia laser quét khi chuyển trang ---------- */
 .laser-sweep { position: fixed; top: 0; bottom: 0; left: 0; width: 4px; margin-left: -2px; z-index: 50; opacity: 0; pointer-events: none; background: #FFFFFF; box-shadow: 0 0 12px 4px #FF2E55, 0 0 44px 14px rgba(255,46,85,.55); }
 @media print { .laser-sweep { display: none; } }

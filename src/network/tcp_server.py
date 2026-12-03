@@ -1,8 +1,4 @@
-"""
-tcp_server.py — (May Bob) Lang nghe ket noi TCP tu Alice, nhan du
-lieu (anh ma hoa + metadata sifting/QBER) theo dinh dang o
-protocol_utils.py.
-"""
+"""tcp_server.py - (May Bob) Lang nghe ket noi TCP tu Alice, nhan du lieu (anh ma hoa + metadata sifting/QBER) theo dinh dang o protocol_utils.py."""
 import socket
 
 from config import NETWORK_CONFIG

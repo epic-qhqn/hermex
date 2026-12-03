@@ -1,18 +1,4 @@
-"""
-hermex_app.py
-==============
-Phan mem giao dien do hoa PyQt6 cho he thong Hermex (BB84 tren 2 may mang LAN).
-
-Cap nhat chuan Bao cao KHKT:
-1. Tu do cong COM ESP32-C3 (Alice/Bob) + nap bang hieu chuan 2D `calib_2d.json`
-   va do nen toi truc tiep tren giao dien.
-2. Dong bo tung luot that qua phan cung ESP32-C3 + doc LDR that theo nguong 2D
-   (TUYET DOI khong gui goc/bit/khoa tho qua TCP, khong gia lap measure()).
-3. Tinh dong thoi QBER & muc sang chuan hoa L tren mau cong bo, phan loai
-   3 trang thai kenh: Xanh (An toan), Vang (Vat can duc), Do (Nghi ngo Eve -> Huy khoa).
-4. Hau xu ly: Parity check tuong tac qua TCP -> SHA-256 -> AES-256-GCM cho tep tin bat ky.
-5. Co khung Nhat ky goi tin mang rieng va nut xuat log TN5 (12 cot CSV).
-"""
+"""Giao dien PyQt6 cho he thong Hermex (BB84 dong bo phan cung that tren 2 may LAN)."""
 import hashlib
 import json
 import os
@@ -59,9 +45,6 @@ ALICE_ANGLE_MAP = {("+", 0): 0, ("+", 1): 90, ("x", 0): 45, ("x", 1): 135}
 BOB_ANGLE_MAP = {"+": 0, "x": 45}
 
 
-# ============================================================
-# HAM TIEN ICH AN TOAN & HIEU CHUAN 2D
-# ============================================================
 def find_calib_2d_path() -> Optional[str]:
     for candidate in (
         os.path.join(ROOT_DIR, "calib_2d.json"),
@@ -130,9 +113,6 @@ def bytes_to_noise_pixmap(data: bytes, width: int = 160, height: int = 160) -> Q
     return cv2_image_to_qpixmap(arr)
 
 
-# ============================================================
-# DONG GOI TCP SOCKET (4-BYTE DO DAI + JSON UTF-8)
-# ============================================================
 def _send_json(sock: socket.socket, payload: dict) -> None:
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     sock.sendall(struct.pack(">I", len(data)) + data)
@@ -155,9 +135,6 @@ def _recv_json(sock: socket.socket) -> dict:
     return json.loads(payload.decode("utf-8"))
 
 
-# ============================================================
-# CAC LUONG CHAY NEN (QThread)
-# ============================================================
 class NetworkWorker(QThread):
     connected = pyqtSignal(str)
     message_received = pyqtSignal(dict, int)  # payload, byte_len
@@ -329,13 +306,10 @@ class HardwareSessionWorker(QThread):
             board.disconnect()
 
 
-# ============================================================
-# CUA SO CHINH PYQT6
-# ============================================================
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Hermex — Hệ thống QKD BB84 (2 trạm LAN)")
+        self.setWindowTitle("Hermex - Hệ thống QKD BB84 (2 trạm LAN)")
         self.resize(1160, 800)
 
         self.calib_2d = load_calib_2d()
@@ -388,20 +362,17 @@ class MainWindow(QMainWindow):
         self.parity_active_ranges: List[List[int]] = []
         self.parity_corrected_count = 0
 
-        # Thong tin thong ke phien phuc vu luu TN5
         self.last_session_summary: Optional[dict] = None
         self.pending_alice_audit: Optional[dict] = None
         self._session_running = False
         self._hw_is_ready = False
         self._net_is_ready = False
 
-    # ---------------------------------------------------------------
     def _build_ui(self):
         central = QWidget()
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
 
-        # ---- 1. Bang dieu khien ----
         control_box = QGroupBox("Bảng điều khiển trạm & phần cứng ESP32-C3")
         control_layout = QVBoxLayout(control_box)
 
@@ -457,10 +428,9 @@ class MainWindow(QMainWindow):
         control_layout.addWidget(self.progress_bar)
         root.addWidget(control_box)
 
-        # ---- 2. Semaphore + Xem truoc tep / anh ----
         mid_row = QHBoxLayout()
 
-        self.semaphore_label = QLabel("— °")
+        self.semaphore_label = QLabel("- °")
         self.semaphore_label.setFixedSize(130, 150)
         self.semaphore_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.semaphore_label.setFont(QFont("Consolas", 20, QFont.Weight.Bold))
@@ -478,7 +448,7 @@ class MainWindow(QMainWindow):
         ]:
             box = QVBoxLayout()
             box.addWidget(QLabel(caption))
-            lbl = QLabel("—")
+            lbl = QLabel("-")
             lbl.setFixedSize(230, 150)
             lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lbl.setWordWrap(True)
@@ -489,14 +459,12 @@ class MainWindow(QMainWindow):
 
         root.addLayout(mid_row)
 
-        # ---- 3. Den 3 trang thai (Xanh / Vang / Do) ----
-        self.status_banner = QLabel("TRẠNG THÁI KÊNH: Chưa đo  |  QBER: — %  |  L (bit 0): —")
+        self.status_banner = QLabel("TRẠNG THÁI KÊNH: Chưa đo  |  QBER: - %  |  L (bit 0): -")
         self.status_banner.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.status_banner.setFont(QFont("Segoe UI", 16, QFont.Weight.Bold))
         self.status_banner.setStyleSheet("padding:10px; border:2px solid #888; background:#f4f6f7; color:#2c3e50;")
         root.addWidget(self.status_banner)
 
-        # ---- 4. Hai khung nhat ky: Tien trinh & Goi tin mang ----
         logs_row = QHBoxLayout()
 
         left_log_box = QVBoxLayout()
@@ -661,9 +629,6 @@ class MainWindow(QMainWindow):
         else:
             self.status_banner.setStyleSheet("padding:10px; border:2px solid #922b21; background:#4a0f0a; color:#f5b7b1;")
 
-    # ---------------------------------------------------------------
-    # KHOI DONG PHIEN QKD THAT QUA PHAN CUNG + TCP
-    # ---------------------------------------------------------------
     def _on_start_clicked(self):
         if self._session_running:
             return
@@ -695,12 +660,12 @@ class MainWindow(QMainWindow):
         self._refresh_calib_label()
         self.flash_timer.stop()
         self.panel_labels["encrypted"].setPixmap(QPixmap())
-        self.panel_labels["encrypted"].setText("—")
+        self.panel_labels["encrypted"].setText("-")
         self.panel_labels["decrypted"].setPixmap(QPixmap())
-        self.panel_labels["decrypted"].setText("—")
+        self.panel_labels["decrypted"].setText("-")
         if role == "Bob":
             self.panel_labels["original"].setPixmap(QPixmap())
-            self.panel_labels["original"].setText("—")
+            self.panel_labels["original"].setText("-")
         self.status_banner.setStyleSheet("padding:10px; border:2px solid #888; background:#f4f6f7; color:#2c3e50;")
         self.status_banner.setText("ĐANG CHẠY PHIÊN BB84 PHẦN CỨNG THẬT...")
         self.save_tn5_btn.setEnabled(False)
@@ -769,9 +734,6 @@ class MainWindow(QMainWindow):
             self.hw_worker.stop()
             self.hw_worker = None
 
-    # ---------------------------------------------------------------
-    # BO DIEU PHOI BAN TIN TCP (CHUẨN BB84 KHONG LO BIT/KHOA)
-    # ---------------------------------------------------------------
     def _on_message_received(self, msg: dict, nbytes: int):
         self.log_packet("<- RX", msg, nbytes)
         role = self._current_role()
@@ -813,7 +775,6 @@ class MainWindow(QMainWindow):
         elif role == "Bob" and mtype == "TN5_AUDIT_DATA":
             self._bob_write_tn5_csv(msg)
 
-    # ---- Dong bo tung luot that ----
     def _alice_start_next_round(self, r_idx: int):
         if r_idx >= self.n_rounds:
             self.log("[Alice] Đã phát xong toàn bộ lượt lượng tử. Đang chờ cơ sở của Bob...")
@@ -868,7 +829,6 @@ class MainWindow(QMainWindow):
                 "blocked_ratio": round(blocked_ratio, 4),
             })
 
-    # ---- Sifting + QBER + L + 3 trang thai ----
     def _alice_on_bob_bases(self, msg: dict):
         bob_bases = msg["bob_bases"]
         self.alice_sifted, _, self.matched_indices = sift_keys(
@@ -966,7 +926,6 @@ class MainWindow(QMainWindow):
         self.log(f"[Alice] Bắt đầu sửa lỗi Parity check theo nhóm 8 bit trên {len(self.alice_remaining)} bit...")
         self._alice_send_parity_blocks(pass_num=1)
 
-    # ---- Parity check tuong tac qua TCP ----
     def _alice_send_parity_blocks(self, pass_num: int):
         order = permute_indices(len(self.alice_remaining), pass_num)
         self.alice_perm_cache[pass_num] = order
@@ -1029,7 +988,6 @@ class MainWindow(QMainWindow):
         self.parity_active_ranges = next_ranges
         self._bob_advance_parity()
 
-    # ---- SHA-256 + AES-256-GCM ----
     def _alice_on_parity_done(self, msg: dict):
         fixed = int(msg.get("corrected_bits", 0))
         self.log(f"[Alice] Bob đã sửa xong {fixed} bit. Đang băm SHA-256 tạo khóa AES-256 & mã hóa '{os.path.basename(self.selected_file_path or '')}'...")
@@ -1096,7 +1054,6 @@ class MainWindow(QMainWindow):
         self.log(f"[Bob] Giải mã thành công '{safe_name}' ({len(dec_bytes)} B) | SHA-256 khớp: {sha_ok} | Lưu tại received_files/{safe_name}")
         self._finish_session_ui("[Bob] Hoàn tất phiên.")
 
-    # ---- Xuat CSV TN5 (12 cot chuan) ----
     def _on_save_tn5_clicked(self):
         if not self.last_session_summary:
             return

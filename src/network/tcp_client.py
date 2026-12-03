@@ -1,7 +1,4 @@
-"""
-tcp_client.py — (May Alice) Ket noi toi may Bob va gui du lieu
-(anh da XOR + metadata) qua TCP Socket.
-"""
+"""tcp_client.py - (May Alice) Ket noi toi may Bob va gui du lieu (anh da XOR + metadata) qua TCP Socket."""
 import socket
 
 from config import NETWORK_CONFIG

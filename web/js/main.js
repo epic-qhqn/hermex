@@ -1,9 +1,3 @@
-/**
- * ==========================================================================
- * MAIN.JS — ENTRY POINT KHỞI TẠO TOÀN BỘ ỨNG DỤNG HERMEX WEB
- * ==========================================================================
- */
-
 function startApp() {
   if (typeof window.initDeck === 'function') {
     window.initDeck();

@@ -1,7 +1,4 @@
-"""
-log_console.py — O log dang doc (QPlainTextEdit) de hien thi tien
-trinh sifting / QBER / trang thai ket noi cho nguoi dung theo doi.
-"""
+"""log_console.py - O log dang doc (QPlainTextEdit) de hien thi tien trinh sifting / QBER / trang thai ket noi cho nguoi dung theo doi."""
 from PyQt6.QtWidgets import QPlainTextEdit
 
 

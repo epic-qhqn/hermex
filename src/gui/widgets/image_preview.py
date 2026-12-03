@@ -1,7 +1,4 @@
-"""
-image_preview.py — Widget hien thi anh (QLabel + QPixmap), dung
-chung cho ca AliceView (anh goc) va BobView (anh sau giai ma).
-"""
+"""image_preview.py - Widget hien thi anh (QLabel + QPixmap), dung chung cho ca AliceView (anh goc) va BobView (anh sau giai ma)."""
 from PyQt6.QtWidgets import QLabel
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtCore import Qt

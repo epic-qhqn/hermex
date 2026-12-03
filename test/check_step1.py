@@ -1,14 +1,5 @@
 #!/usr/bin/env python3
-"""
-check_step1.py
-
-Kiem tra nhanh xem muc 1 (chuan bi moi truong) da xong chua.
-Dat file nay o thu muc goc repo hermex, bat venv, roi chay:
-
-    python check_step1.py
-
-Khong ghi gi vao repo. Phan thu mo phong ghi tam vao thu muc tam roi xoa.
-"""
+"""Kiem tra nhanh xem muc 1 (chuan bi moi truong) da xong chua."""
 
 import glob
 import importlib
