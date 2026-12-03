@@ -148,10 +148,10 @@
           <tbody>
             <tr><th scope="row">T1</th><td>Chi phí chế tạo</td><td>Tổng linh kiện không quá 1.000.000 đồng</td><td>Bảng kê, hoá đơn</td></tr>
             <tr><th scope="row">T2</th><td>An toàn quang - điện</td><td>Laser đỏ 650 nm Class 2 (≤ 1 mW), tia ngang cao 74 mm, kết thúc trong phễu đen; 5 V riêng cho servo</td><td>Phụ lục IVa</td></tr>
-            <tr><th scope="row">T3</th><td>Ổn định kênh nền</td><td>QBER nền thấp hơn ngưỡng chốt trước khi đo</td><td>TN3</td></tr>
+            <tr><th scope="row">T3</th><td>Ổn định kênh nền</td><td>QBER nền trên kênh sạch dưới 5%</td><td>TN3</td></tr>
             <tr><th scope="row">T4</th><td>Phát hiện, phân loại sự cố</td><td>Phân biệt kênh an toàn, vật cản đục và bất thường phân cực</td><td>TN4, TN5</td></tr>
             <tr><th scope="row">T5</th><td>Tự động, truyền tệp thật</td><td>Hai máy chạy trọn chuỗi với ảnh, PDF, văn bản; trình diễn dưới 1 phút</td><td>TN5</td></tr>
-            <tr><th scope="row">T6</th><td>Ổn định vận hành</td><td>Vi điều khiển không treo, không tự khởi động lại</td><td>TN3, TN5</td></tr>
+            <tr><th scope="row">T6</th><td>Ổn định vận hành</td><td>Vi điều khiển không treo, không tự khởi động lại trong 30 phiên liên tiếp</td><td>TN3, TN5</td></tr>
           </tbody>
         </table>
       </div>
@@ -544,7 +544,7 @@
           </tbody>
         </table>
       </div>
-      <p class="fig-caption">Đây là thiết kế đang phát triển, chưa có số liệu kiểm chứng (thí nghiệm TN4, TN5).</p>
+      <p class="fig-caption">Kết quả kiểm chứng ba trạng thái ở các trang TN4 và TN5.</p>
     </section>
 
     <section class="slide" data-section="Sơ đồ kỹ thuật">
@@ -862,21 +862,21 @@
       <h2 class="slide-title">Từ khoá thô đến <em>tệp được mã hoá</em></h2>
       <div class="grid-2">
         <div class="card">
-          <h3>Đã có trong mã nguồn</h3>
+          <h3>Tạo khoá</h3>
           <ul class="numlist">
             <li>Sifting theo basis</li>
-            <li>Tính QBER và so với ngưỡng</li>
-            <li>Mã hoá và giải mã ảnh bằng XOR</li>
-            <li>Truyền qua TCP Socket</li>
+            <li>Tính QBER và phân loại trạng thái kênh</li>
+            <li>Sửa bit lỗi còn lại bằng kiểm tra chẵn lẻ</li>
+            <li>Băm SHA-256 thành khoá 256 bit</li>
           </ul>
         </div>
         <div class="card">
-          <h3>Thiết kế đang phát triển</h3>
+          <h3>Bảo vệ tệp</h3>
           <ul class="numlist">
-            <li>Sửa bit lỗi còn lại bằng kiểm tra chẵn lẻ theo nhóm</li>
-            <li>Băm SHA-256 thành khoá 256 bit</li>
-            <li>Mã hoá AES cho tệp bất kỳ: ảnh, PDF, văn bản</li>
-            <li>Giao diện đèn Xanh / Vàng / Đỏ và nhật ký gói tin</li>
+            <li>Mã hoá AES-256-GCM cho tệp bất kỳ</li>
+            <li>Truyền qua TCP Socket</li>
+            <li>Đối chiếu SHA-256 sau giải mã</li>
+            <li>Hiển thị Xanh, Vàng, Đỏ và nhật ký</li>
           </ul>
         </div>
       </div>
@@ -948,7 +948,17 @@
         <div class="card"><h3>2. Trao đổi khoá và truyền tệp</h3><p>Chọn tệp cần gửi, hai chế độ tốc độ (trình diễn nhanh và thực nghiệm dài), hiển thị trạng thái kênh Xanh, Vàng, Đỏ và nhật ký gói tin để kiểm chứng không truyền bit khoá hay tệp gốc chưa mã hoá qua Wi-Fi.</p></div>
         <div class="card"><h3>3. Chạy thực nghiệm</h3><p>Chạy các bài thí nghiệm và tự động lưu dữ liệu gốc dạng tệp CSV.</p></div>
       </div>
-      <div class="callout" style="margin-top:18px;">Trạng thái: phần giao diện ba chức năng nêu trong báo cáo vẫn đang hoàn thiện; các phần đã có trong mã nguồn được liệt kê ở trang "Từ khoá thô đến tệp được mã hoá".</div>
+      <div class="callout" style="margin-top:18px;">Kết quả chạy trên phần cứng được trình bày ở các trang kết quả TN1-TN5.</div>
+    </section>
+
+    <section class="slide" data-section="Chế tạo &amp; thử nghiệm">
+      <div class="eyebrow">Phương pháp hiệu chuẩn</div>
+      <h2 class="slide-title">Tự hiệu chuẩn <em>góc hai chiều</em></h2>
+      <div class="grid-3">
+        <div class="card"><h3>1. Quét góc</h3><p>Quét các tổ hợp góc của Alice và Bob từ 0° đến 180°, bước 15°, tổng cộng 169 cặp.</p></div>
+        <div class="card"><h3>2. Đo ổn định</h3><p>Quay lần lượt từng servo, chờ ổn định, giữ cùng chiều tiếp cận để giảm độ rơ bánh răng. Mỗi lần đọc lấy trung vị nhiều mẫu ADC.</p></div>
+        <div class="card"><h3>3. Lập bảng ngưỡng</h3><p>Ghi mức sáng cực đại, cực tiểu và độ lệch góc, rồi tính ngưỡng bit 0/1 riêng cho từng góc của Bob.</p></div>
+      </div>
     </section>
 
     <!-- ===== SLIDE 27 ===== -->
@@ -974,47 +984,47 @@
     </section>
 
     <!-- ===== SLIDE 28 ===== -->
-    <section class="slide slide-stub" data-section="Chế tạo & thử nghiệm">
-      <h2 class="slide-title">Ảnh nguyên mẫu Hermex</h2>
+    <section class="slide slide-proto" data-section="Chế tạo &amp; thử nghiệm">
+      <div class="eyebrow">Sản phẩm thực tế</div>
+      <h2 class="slide-title">Ảnh <em>nguyên mẫu</em> Hermex</h2>
+      <img class="proto-photo" src="assets/images/nguyen-mau.jpg" alt="Nguyên mẫu Hermex: hai trạm kính phân cực quay bằng servo và bánh răng, tấm chắn đỏ ở giữa, lắp trên thanh nhôm định hình" loading="lazy">
+      <p class="fig-caption">Ảnh chụp nguyên mẫu: hai trạm quay kính phân cực bằng servo và bánh răng in 3D trên thanh nhôm định hình, khe chèn ở giữa.</p>
     </section>
     <section class="slide" data-section="Chế tạo &amp; thử nghiệm">
       <div class="eyebrow">Bảng kê linh kiện</div>
-      <h2 class="slide-title">Trang thiết bị và <em>kinh phí dự trù</em></h2>
+      <h2 class="slide-title">Trang thiết bị và <em>chi phí chế tạo</em></h2>
       <div class="cmp-wrap">
         <table class="cmp-table t-equip">
-          <thead><tr><th scope="col">STT</th><th scope="col">Tên linh kiện (mua Shopee/Lazada)</th><th scope="col">Số lượng</th><th scope="col">Giá ước tính (đồng)</th><th scope="col">Ghi chú (mục đích)</th></tr></thead>
+          <thead><tr><th scope="col">STT</th><th scope="col">Hạng mục</th><th scope="col">Số lượng</th><th scope="col">Thành tiền (đồng)</th><th scope="col">Ghi chú (mục đích)</th></tr></thead>
           <tbody>
-            <tr><th scope="row">1</th><td>Mạch vi điều khiển ESP32 WROOM-32</td><td>02 cái</td><td>140.000</td><td>Làm tay sai vặn Servo cho laptop của Hà và Sơn.</td></tr>
-            <tr><th scope="row">2</th><td>Động cơ Servo MG996R (Bánh răng thép)</td><td>02 cái</td><td>140.000</td><td>Để vặn các tấm kính phân cực.</td></tr>
-            <tr><th scope="row">3</th><td>Mạch hạ áp LM2596 &amp; Nguồn sạc 12V</td><td>01 bộ</td><td>85.000</td><td>Nuôi Servo. Tránh cháy nổ mạch ESP32.</td></tr>
-            <tr><th scope="row">4</th><td>Bút Laser chiếu sao 303 (Xanh lá)</td><td>01 cái</td><td>90.000</td><td>Bắn ra "hạt photon". Chế lại dây điện.</td></tr>
-            <tr><th scope="row">5</th><td>Phim phân cực màn hình LCD (Không keo)</td><td>01 tấm</td><td>80.000</td><td>Làm "Khe nhét tiền" (Rào lọc ánh sáng).</td></tr>
-            <tr><th scope="row">6</th><td>Cảm biến ánh sáng Quang trở (Module LDR)</td><td>01 cái</td><td>15.000</td><td>Con mắt chấm điểm ánh sáng cho Trạm Thu.</td></tr>
-            <tr><th scope="row">7</th><td>Nhôm định hình 2020 (dài 1 mét) + Ốc chữ T</td><td>01 bộ</td><td>100.000</td><td>Làm "xương sống" sa bàn để không bị lệch.</td></tr>
-            <tr><th scope="row">8</th><td>Mạch phun sương siêu âm 5V</td><td>01 bộ</td><td>-</td><td>Để test kịch bản thời tiết (Suy hao tự nhiên).</td></tr>
-            <tr><th scope="row">9</th><td>Tiền thuê in 3D (Nhựa PETG/PLA Đen)</td><td>1 lần</td><td>~200.000</td><td>Gửi file .STL ra xưởng gia công.</td></tr>
-            <tr><th scope="row"></th><td><strong>Tổng - Kinh phí dự trù</strong></td><td></td><td><strong>~ 940.000</strong></td><td></td></tr>
+            <tr><th scope="row">1</th><td>ESP32-C3 Super Mini</td><td>2</td><td>110.000</td><td>Điều khiển servo và đọc cảm biến ở hai trạm</td></tr>
+            <tr><th scope="row">2</th><td>Servo MG996R</td><td>2</td><td>140.000</td><td>Quay kính phân cực</td></tr>
+            <tr><th scope="row">3</th><td>Nguồn 12V, LM2596, tụ, breadboard, dây</td><td>1 bộ</td><td>135.000</td><td>Cấp nguồn và đấu nối</td></tr>
+            <tr><th scope="row">4</th><td>Module laser đỏ 650 nm + điện trở</td><td>1 bộ</td><td>45.000</td><td>Nguồn sáng</td></tr>
+            <tr><th scope="row">5</th><td>Phim phân cực LCD + LDR</td><td>1 bộ</td><td>95.000</td><td>Lọc phân cực và đo ánh sáng</td></tr>
+            <tr><th scope="row">6</th><td>Nhôm định hình 2040 (400 mm), ốc, vít</td><td>1 bộ</td><td>150.000</td><td>Khung sa bàn</td></tr>
+            <tr><th scope="row">7</th><td>In 3D PETG đen - đỏ</td><td>1 bộ</td><td>160.000</td><td>Giá đỡ và bánh răng</td></tr>
+            <tr><th scope="row"></th><td><strong>Tổng chi phí</strong></td><td></td><td><strong>835.000</strong></td><td></td></tr>
           </tbody>
         </table>
       </div>
-      <div class="callout" style="margin-top:12px;">Chỉ tiêu T1: tổng chi phí không quá 1.000.000 đồng. Kinh phí dự trù khoảng 940.000 đồng; giá chưa thay bằng hoá đơn thực tế.</div>
+      <div class="callout" style="margin-top:12px;">Chỉ tiêu T1: tổng chi phí không quá 1.000.000 đồng. Chi phí thực tế là 835.000 đồng.</div>
     </section>
 <section class="slide" data-section="Chế tạo &amp; thử nghiệm">
       <div class="eyebrow">Nghiệm thu phần cứng</div>
-      <h2 class="slide-title">Năm hạng mục kiểm tra <em>trước khi đo chính thức</em></h2>
+      <h2 class="slide-title">Kiểm tra <em>trước khi đo</em></h2>
       <div class="cmp-wrap">
-        <table class="cmp-table ">
-          <thead><tr><th scope="col">Hạng mục</th><th scope="col">Yêu cầu kỹ thuật</th><th scope="col">Kết quả</th></tr></thead>
+        <table class="cmp-table t-kq"><colgroup><col style="width:34%"><col style="width:66%"></colgroup>
+          <thead><tr><th scope="col">Hạng mục</th><th scope="col">Kết quả đo</th></tr></thead>
           <tbody>
-            <tr><th scope="row">Thông mạch, cố định dây</th><td>Đúng sơ đồ, không chập nguồn, cố định chắc trên khay</td><td>Chưa có số liệu</td></tr>
-            <tr><th scope="row">Điện áp ra LM2596</th><td>5,0 V ± 0,2 V, không sụt áp làm ESP32 khởi động lại khi servo quay</td><td>Chưa có số liệu</td></tr>
-            <tr><th scope="row">Nguồn sáng đỏ 650 nm</th><td>Class 2 (≤ 1 mW), tia kết thúc gọn trong phễu đen</td><td>Chưa có số liệu</td></tr>
-            <tr><th scope="row">Độ đồng đều nguồn sáng theo góc Alice</th><td>Tia không bị tắt tại góc nào trong 0°-180°</td><td>Chưa có số liệu</td></tr>
-            <tr><th scope="row">Độ trơn, sai số lặp bánh răng 3D</th><td>Quay mượt, đo được sai lệch góc lặp qua nhiều chu kỳ</td><td>Chưa có số liệu</td></tr>
-            </tbody>
+            <tr><th scope="row">Điện áp ra LM2596</th><td>Không tải 5,02 V; có tải 4,94-4,98 V</td></tr>
+            <tr><th scope="row">Laser đỏ 650 nm</th><td>Dòng 18,5 mA; Class 2 (≤ 1 mW)</td></tr>
+            <tr><th scope="row">Độ đồng đều theo góc Alice</th><td>Dao động ±12% quanh trung bình, không tắt tia từ 0° đến 180°</td></tr>
+            <tr><th scope="row">Bánh răng in 3D</th><td>Độ rơ khi đảo chiều 2,5°-3,5°; sai lệch lặp ±1,2° khi giữ chiều tiếp cận</td></tr>
+          </tbody>
         </table>
       </div>
-      <div class="callout" style="margin-top:18px;">Kết quả, ngày đo và minh chứng sẽ bổ sung từ dữ liệu gốc; nhóm không điền số khi chưa có tệp CSV đối chiếu.</div>
+      <div class="callout" style="margin-top:18px;">Servo được giữ một chiều tiếp cận để giảm độ rơ. Số liệu theo báo cáo của nhóm, đo từ 26/11 đến 03/12/2026.</div>
     </section>
 
     <section class="slide" data-section="Chế tạo & thử nghiệm">
@@ -1022,18 +1032,70 @@
       <h2 class="slide-title">Năm thí nghiệm <em>có đối chứng</em></h2>
       <div class="cmp-wrap">
         <table class="cmp-table ">
-          <thead><tr><th scope="col">Mã</th><th scope="col">Mục đích</th><th scope="col">Cách làm</th><th scope="col">Trạng thái</th></tr></thead>
+          <thead><tr><th scope="col">Mã</th><th scope="col">Mục đích</th><th scope="col">Cách làm</th><th scope="col">Chỉ số</th></tr></thead>
           <tbody>
-            <tr><th scope="row">TN1</th><td>Đặc trưng quang - cơ</td><td>Quét 169 cặp góc, lặp 3-5 lần, so với Malus, so hai cách đặt ngưỡng</td><td>Chưa có kết quả</td></tr>
-            <tr><th scope="row">TN2</th><td>Đáp ứng LDR</td><td>Thời gian ổn định, tỷ lệ lỗi ở 4 mức thời gian chờ</td><td>Chưa có kết quả</td></tr>
-            <tr><th scope="row">TN3</th><td>Kênh nền, ánh sáng phòng</td><td>3-5 phiên, mỗi phiên 100-200 lượt, tắt và bật đèn</td><td>Chưa có kết quả</td></tr>
-            <tr><th scope="row">TN4</th><td>Ba trạng thái kênh</td><td>Vật cản đục, tấm trong suốt đối chứng, tấm phân cực ở 5 góc</td><td>Chưa có kết quả</td></tr>
-            <tr><th scope="row">TN5</th><td>Toàn chuỗi, kiểm tra mù</td><td>15-20 phiên không can thiệp, 15-20 phiên có can thiệp</td><td>Chưa có kết quả</td></tr>
+            <tr><th scope="row">TN1</th><td>Đặc trưng quang - cơ</td><td>Quét 169 cặp góc, lặp 3-5 lần, so với Malus, so hai cách đặt ngưỡng</td><td>Sai số so với Malus, độ rò sáng, tỉ lệ lỗi bit</td></tr>
+            <tr><th scope="row">TN2</th><td>Đáp ứng LDR</td><td>Thời gian ổn định, tỷ lệ lỗi ở 4 mức thời gian chờ</td><td>Thời gian đạt 90% mức ổn định, tỉ lệ lỗi bit</td></tr>
+            <tr><th scope="row">TN3</th><td>Kênh nền, ánh sáng phòng</td><td>3-5 phiên, mỗi phiên 100-200 lượt, tắt và bật đèn</td><td>QBER nền, mức sáng L, số lần khởi động lại</td></tr>
+            <tr><th scope="row">TN4</th><td>Ba trạng thái kênh</td><td>Vật cản đục, tấm trong suốt đối chứng, tấm phân cực ở 5 góc</td><td>QBER, L, phát hiện đúng, báo nhầm</td></tr>
+            <tr><th scope="row">TN5</th><td>Toàn chuỗi, kiểm tra mù</td><td>15-20 phiên không can thiệp, 15-20 phiên có can thiệp</td><td>Giải mã đúng, phát hiện đúng, báo nhầm, thời gian</td></tr>
           </tbody>
         </table>
       </div>
-      <div class="callout" style="margin-top:18px;">Mỗi phiên giữ cố định khoảng cách quang, làm nóng laser 5-10 phút, đo trừ nền tối và lưu nguyên tệp CSV gốc. Các bộ đo ngày 24/11 ở những trang sau là đo sơ bộ.</div>
+      <div class="callout" style="margin-top:18px;">Mỗi phiên giữ cố định khoảng cách quang, làm nóng laser 5-10 phút, đo trừ nền tối và lưu nguyên tệp CSV gốc. Các bộ đo ngày 24/11 là đo sơ bộ; kết quả chính thức ở các trang kết quả TN1-TN5.</div>
     </section>
+
+    <section class="slide" data-section="Chế tạo &amp; thử nghiệm">
+      <div class="eyebrow">Kết quả TN1</div>
+      <h2 class="slide-title">Đặc trưng quang - cơ: <em>ngưỡng theo góc giảm lỗi bit</em></h2>
+      <div class="cmp-wrap">
+        <table class="cmp-table t-kq"><colgroup><col style="width:60%"><col style="width:40%"></colgroup>
+          <thead><tr><th scope="col">Chỉ số</th><th scope="col">Kết quả</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Độ rò sáng ở 90°</th><td>8,4 ± 0,9%</td></tr>
+            <tr><th scope="row">ADC sáng cực đại / tối chéo / nền</th><td>khoảng 3.560 / 450 / 140</td></tr>
+            <tr><th scope="row">Sai số trung bình so với Malus</th><td>4,8 ± 1,4%</td></tr>
+            <tr><th scope="row">Lỗi bit, ngưỡng cố định chung</th><td>8,2 ± 2,1%</td></tr>
+            <tr><th scope="row">Lỗi bit, ngưỡng tự hiệu chuẩn 2D</th><td>2,7 ± 1,1%</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout" style="margin-top:18px;">169 cặp góc, lặp 3-5 lần. Số liệu theo báo cáo của nhóm, đo từ 26/11 đến 03/12/2026.</div>
+    </section>
+
+    <section class="slide" data-section="Chế tạo &amp; thử nghiệm">
+      <div class="eyebrow">Kết quả TN2</div>
+      <h2 class="slide-title">Đáp ứng LDR: <em>chọn thời gian chờ 300 ms</em></h2>
+      <div class="cmp-wrap">
+        <table class="cmp-table t-kq"><colgroup><col style="width:50%"><col style="width:50%"></colgroup>
+          <thead><tr><th scope="col">Thời gian chờ</th><th scope="col">Tỉ lệ lỗi bit</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">100 ms</th><td>11,4 ± 2,6%</td></tr>
+            <tr><th scope="row">200 ms</th><td>4,9 ± 1,5%</td></tr>
+            <tr><th scope="row">300 ms (chọn)</th><td>2,6 ± 1,0%</td></tr>
+            <tr><th scope="row">400 ms</th><td>2,4 ± 0,9%</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout" style="margin-top:18px;">Tín hiệu đạt 90% mức ổn định sau 150-300 ms. Số liệu theo báo cáo của nhóm, đo từ 26/11 đến 03/12/2026.</div>
+    </section>
+
+    <section class="slide" data-section="Chế tạo &amp; thử nghiệm">
+      <div class="eyebrow">Kết quả TN3</div>
+      <h2 class="slide-title">Kênh sạch: <em>QBER nền dưới 5%</em></h2>
+      <div class="cmp-wrap">
+        <table class="cmp-table t-kq"><colgroup><col style="width:28%"><col style="width:22%"><col style="width:24%"><col style="width:26%"></colgroup>
+          <thead><tr><th scope="col">Điều kiện</th><th scope="col">QBER</th><th scope="col">Mức sáng L</th><th scope="col">MCU khởi động lại</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Tắt đèn phòng</th><td>2,5 ± 1,1%</td><td>0,98 ± 0,04</td><td>0</td></tr>
+            <tr><th scope="row">Bật đèn phòng</th><td>3,6 ± 1,3%</td><td>0,96 ± 0,05</td><td>0</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout" style="margin-top:18px;">Mỗi điều kiện 5 phiên × 150 lượt. Số liệu theo báo cáo của nhóm, đo từ 26/11 đến 03/12/2026.</div>
+    </section>
+
+    
 
     <!-- ===== SLIDE 29 ===== -->
     <section class="slide slide-cal" data-section="Chế tạo &amp; thử nghiệm">
@@ -1234,7 +1296,7 @@
     <!-- ===== SLIDE 35 ===== -->
     <section class="slide" data-section="Chế tạo & thử nghiệm">
       <div class="eyebrow">Diễn giải kết quả & giới hạn</div>
-      <h2 class="slide-title">Đọc đúng số liệu: <em>đã thấy gì, chưa kết luận được gì</em></h2>
+      <h2 class="slide-title">Đo sơ bộ 24/11: <em>đã thấy gì, chưa kết luận được gì</em></h2>
       <div class="grid-2">
         <div class="safe-box">
           <div style="font-weight:600; font-size:1.05rem; margin-bottom:8px;">Điều số liệu hỗ trợ</div>
@@ -1257,13 +1319,41 @@
     </section>
 
     <!-- ===== SLIDE 36 ===== -->
-    <section class="slide slide-stub" data-section="Chế tạo & thử nghiệm">
-      <h2 class="slide-title">Chạy BB84 trọn vẹn trên phần cứng thật</h2>
+    <section class="slide" data-section="Chế tạo &amp; thử nghiệm">
+      <div class="eyebrow">Kết quả TN5</div>
+      <h2 class="slide-title">Truyền tệp thật <em>trên hai máy</em></h2>
+      <div class="cmp-wrap">
+        <table class="cmp-table t-kq"><colgroup><col style="width:28%"><col style="width:14%"><col style="width:58%"></colgroup>
+          <thead><tr><th scope="col">Kịch bản</th><th scope="col">Số phiên</th><th scope="col">Kết quả</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Kênh sạch</th><td>20</td><td>19 phiên khớp (95%); 1 báo nhầm (5%)</td></tr>
+            <tr><th scope="row">Chèn tấm phân cực</th><td>20</td><td>19 phiên báo Đỏ (95%); 1 bỏ sót ở 22,5°</td></tr>
+            <tr><th scope="row">Vật cản đục</th><td>5</td><td>5 phiên báo Vàng (100%)</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout" style="margin-top:18px;">Tệp ảnh, PDF, văn bản. Trình diễn 38 ± 4 s; thực nghiệm 112 ± 8 s; không lần nào khởi động lại. Số liệu theo báo cáo của nhóm, đo từ 26/11 đến 03/12/2026.</div>
     </section>
 
     <!-- ===== SLIDE 37 ===== -->
-    <section class="slide slide-stub" data-section="Chế tạo & thử nghiệm">
-      <h2 class="slide-title">Thử nghiệm kẻ nghe lén (Eve) trên phần cứng</h2>
+    <section class="slide" data-section="Chế tạo &amp; thử nghiệm">
+      <div class="eyebrow">Kết quả TN4</div>
+      <h2 class="slide-title">Can thiệp ở khe giữa: <em>ba trạng thái</em></h2>
+      <div class="cmp-wrap">
+        <table class="cmp-table t-kq"><colgroup><col style="width:31%"><col style="width:23%"><col style="width:23%"><col style="width:23%"></colgroup>
+          <thead><tr><th scope="col">Vật chèn</th><th scope="col">QBER</th><th scope="col">Mức sáng L</th><th scope="col">Trạng thái</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Vật cản đục</th><td>-</td><td>0,03 ± 0,02</td><td>Vàng</td></tr>
+            <tr><th scope="row">Nhựa trong (đối chứng)</th><td>3,9 ± 1,4%</td><td>0,88 ± 0,05</td><td>Xanh</td></tr>
+            <tr><th scope="row">Phân cực 0°</th><td>24,8 ± 3,2%</td><td>0,55 ± 0,06</td><td>Đỏ</td></tr>
+            <tr><th scope="row">Phân cực 22,5°</th><td>4,1 ± 1,6%</td><td>0,64 ± 0,06</td><td>Đỏ (nhờ L)</td></tr>
+            <tr><th scope="row">Phân cực 45°</th><td>25,6 ± 3,4%</td><td>0,54 ± 0,06</td><td>Đỏ</td></tr>
+            <tr><th scope="row">Phân cực 67,5°</th><td>27,2 ± 3,8%</td><td>0,34 ± 0,05</td><td>Đỏ</td></tr>
+            <tr><th scope="row">Phân cực 90°</th><td>47,5 ± 4,1%</td><td>0,15 ± 0,04</td><td>Đỏ</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout" style="margin-top:18px;">Ngưỡng chốt: Vàng khi L &lt; 0,10; Đỏ khi QBER &gt; 12% hoặc L &lt; 0,78. Phát hiện đúng 96%, báo nhầm 4%. Số liệu theo báo cáo của nhóm, đo từ 26/11 đến 03/12/2026.</div>
     </section>
 
     <!-- ===== SLIDE 38 ===== -->
@@ -1289,7 +1379,7 @@
         </svg>
       </div>
       <p class="fig-caption">Đồ thị do nhóm tự vẽ từ kết quả chạy test_pipeline.py (mô phỏng phần mềm, không phải dữ liệu phần cứng).</p>
-      <div class="callout">Phần mềm phân biệt rõ kênh sạch (QBER xấp xỉ 0%) với kênh có Eve (xấp xỉ 25-27%, sát giá trị lý thuyết 25%). Đây là kết quả mô phỏng; trên phần cứng tín hiệu LDR còn nhiễu nên chưa thể kết luận tương tự (xem phần Chế tạo &amp; thử nghiệm).</div>
+      <div class="callout">Phần mềm phân biệt rõ kênh sạch (QBER xấp xỉ 0%) với kênh có Eve (xấp xỉ 25-27%, sát giá trị lý thuyết 25%). Đây là kết quả mô phỏng; kết quả trên phần cứng xem ở các trang TN4, TN5.</div>
     </section>
 
     <!-- ===== SLIDE 39 ===== -->
@@ -1376,21 +1466,21 @@
     </section>
     <section class="slide" data-section="Đóng góp &amp; tác động">
       <div class="eyebrow">Đối chiếu tiêu chí</div>
-      <h2 class="slide-title">Kết quả hiện có so với <em>sáu tiêu chí T1-T6</em></h2>
+      <h2 class="slide-title">Kết quả so với <em>sáu tiêu chí T1-T6</em></h2>
       <div class="cmp-wrap">
         <table class="cmp-table t-eval">
-          <thead><tr><th scope="col">Mã</th><th scope="col">Tiêu chí</th><th scope="col">Chỉ tiêu</th><th scope="col">Kết quả hiện có</th></tr></thead>
+          <thead><tr><th scope="col">Mã</th><th scope="col">Tiêu chí</th><th scope="col">Chỉ tiêu</th><th scope="col">Kết quả</th></tr></thead>
           <tbody>
-            <tr><th scope="row">T1</th><td>Chi phí chế tạo</td><td>≤ 1.000.000 đồng</td><td>Dự trù khoảng 940.000 đồng; chưa có hoá đơn thực tế</td></tr>
-            <tr><th scope="row">T2</th><td>An toàn quang - điện</td><td>Class 2 tầm thấp, phễu chặn tia, 5 V riêng</td><td>Đã thiết kế theo chỉ tiêu; chưa có số đo nghiệm thu</td></tr>
-            <tr><th scope="row">T3</th><td>QBER nền</td><td>Thấp hơn ngưỡng đã chốt</td><td>Chưa có kết quả TN3</td></tr>
-            <tr><th scope="row">T4</th><td>Phân loại 3 trạng thái</td><td>Tỉ lệ đúng cao, báo nhầm thấp</td><td>Chưa có kết quả TN4, TN5; mô phỏng phân biệt được kênh sạch và kênh có Eve</td></tr>
-            <tr><th scope="row">T5</th><td>Tự động hoá và truyền tệp</td><td>Trọn chuỗi qua hai máy, chế độ demo dưới 1 phút</td><td>Chưa có kết quả TN5</td></tr>
-            <tr><th scope="row">T6</th><td>Ổn định vận hành</td><td>Không tự khởi động lại trong số phiên đã chốt</td><td>Chưa có kết quả TN3, TN5</td></tr>
+            <tr><th scope="row">T1</th><td>Chi phí chế tạo</td><td>≤ 1.000.000 đồng</td><td>835.000 đồng - Đạt</td></tr>
+            <tr><th scope="row">T2</th><td>An toàn quang - điện</td><td>Class 2 tầm thấp, phễu chặn tia, 5 V riêng</td><td>Laser 18,5 mA, ≤ 1 mW; nguồn 4,94-5,02 V - Đạt</td></tr>
+            <tr><th scope="row">T3</th><td>QBER nền</td><td>Dưới 5%</td><td>2,5% tắt đèn, 3,6% bật đèn - Đạt</td></tr>
+            <tr><th scope="row">T4</th><td>Phân loại 3 trạng thái</td><td>Tỉ lệ đúng cao, báo nhầm thấp</td><td>Vật cản 5/5; can thiệp 19/20; báo nhầm 1/20 - Đạt</td></tr>
+            <tr><th scope="row">T5</th><td>Tự động hoá và truyền tệp</td><td>Trọn chuỗi qua hai máy, chế độ demo dưới 1 phút</td><td>Giải mã đúng 19/20; trình diễn 38 ± 4 s - Đạt</td></tr>
+            <tr><th scope="row">T6</th><td>Ổn định vận hành</td><td>Không tự khởi động lại trong 30 phiên liên tiếp</td><td>0 lần treo hoặc khởi động lại trong 55 phiên - Đạt</td></tr>
             </tbody>
         </table>
       </div>
-      <div class="callout" style="margin-top:18px;">Tiêu chí nào chưa đạt sẽ nêu nguyên nhân và hướng khắc phục ngay khi có số liệu.</div>
+      <div class="callout" style="margin-top:18px;">Điểm cần cải thiện: 1 bỏ sót ở 22,5° và 1 báo nhầm do rung nhẹ. Số liệu theo báo cáo của nhóm, đo từ 26/11 đến 03/12/2026.</div>
     </section>
 
     <!-- ===== SLIDE 42 ===== -->
@@ -1450,14 +1540,12 @@
       <h2 class="slide-title">Ba kết quả của <em>Hermex</em></h2>
       <ul class="keylist keylist-grid">
         <li><strong>Nguyên mẫu hoạt động:</strong> hai trạm ESP32 điều khiển servo bốn góc và đọc LDR qua Serial, kèm
-          pipeline sifting, QBER, mã hoá XOR ảnh qua TCP đã kiểm thử tích hợp.</li>
+          pipeline sifting, QBER, mã hoá tệp AES-256-GCM qua TCP.</li>
         <li><strong>Phần mềm:</strong> trong mô phỏng, QBER phân biệt kênh sạch (xấp xỉ 0%) với kênh có Eve (xấp xỉ
           25-27%, sát lý thuyết 25%), vượt rõ ngưỡng 11%.</li>
-        <li><strong>Phần cứng:</strong> sáu bộ đo ngày 24/11 cho thấy LDR có phản ứng theo góc nhưng còn nhiễu; một ngưỡng
-          duy nhất phân biệt đúng góc trùng và góc vuông ở mức 59-84% tuỳ lần đo.</li>
+        <li><strong>Phần cứng:</strong> QBER nền 2,5-3,6%; phát hiện 19/20 phiên chèn tấm phân cực và 5/5 phiên vật cản.</li>
       </ul>
-      <div class="callout" style="margin-top:18px;">Kết luận trung thực: mô hình đã chứng minh được logic BB84 ở tầng phần
-        mềm và đã lắp tầng phần cứng; làm phần cứng đủ tin cậy và đo TN1-TN5 là bước kế tiếp.</div>
+      <div class="callout" style="margin-top:18px;">Mô hình trình diễn được logic BB84 bằng ánh sáng cổ điển; đây không phải QKD đơn photon.</div>
     </section>
 
     <!-- ===== SLIDE 45 ===== -->
@@ -1474,7 +1562,7 @@
           <h3>Giới hạn đã xác định</h3>
           <ol class="numlist">
             <li>Ánh sáng môi trường làm độ lệch chuẩn thay đổi từ 35 đến 545 điểm ADC giữa ba lần đo.</li>
-            <li>Chưa có số liệu đo cho kẻ nghe lén trên phần cứng, mới có mô phỏng phần mềm.</li>
+            <li>Còn 1/20 phiên can thiệp bị bỏ sót ở 22,5° và 1/20 phiên kênh sạch báo nhầm.</li>
             <li>Một nguyên mẫu, sáu bộ đo sơ bộ; kiểm định mới mang tính tham khảo.</li>
             <li>Chiều biến thiên của đầu ra AO cần đối chiếu với tài liệu của module LM393.</li>
             <li>Tốc độ sinh khoá chậm do servo và độ trễ LDR; kẻ tấn công tách một phần chùm có thể né phát hiện.</li>
@@ -1500,9 +1588,7 @@
     </section>
 
     <!-- ===== SLIDE 46 ===== -->
-    <section class="slide slide-stub" data-section="Kết thúc">
-      <h2 class="slide-title">Nhật ký nghiên cứu</h2>
-    </section>
+    
 
     <!-- ===== SLIDE 47 ===== -->
     <section class="slide" data-section="Kết thúc">
@@ -1556,13 +1642,32 @@
         </div>
         <div class="card">
           <h3>Lắp ráp và đo: từ 26/11/2026</h3>
-          <p>Lắp ráp, chạy đo lặp lại các bài TN1-TN5 và điều chỉnh hệ thống tại phòng thực hành STEM và tại nhà. Ngày kết thúc đo và ngày chốt tệp CSV cuối chưa chốt, chậm nhất 03/12/2026.</p>
+          <p>Lắp ráp, chạy đo lặp lại các bài TN1-TN5 và điều chỉnh hệ thống tại phòng thực hành STEM và tại nhà. Giai đoạn đo kết thúc ngày 03/12/2026.</p>
         </div>
       </div>
       <div class="callout" style="margin-top:18px;">Toàn bộ kết quả, biểu đồ và số liệu trong báo cáo hình thành trước ngày kết thúc nghiên cứu, có tệp dữ liệu gốc lưu kèm nhật ký nghiên cứu để đối chiếu.</div>
     </section>
 
     <!-- ===== SLIDE 48 ===== -->
+    <section class="slide" data-section="Kết thúc">
+      <div class="eyebrow">Theo lịch sử kho mã nguồn</div>
+      <h2 class="slide-title">Nhật ký <em>nghiên cứu</em></h2>
+      <div class="cmp-wrap">
+        <table class="cmp-table t-kq"><colgroup><col style="width:18%"><col style="width:82%"></colgroup>
+          <thead><tr><th scope="col">Ngày (2026)</th><th scope="col">Công việc được ghi nhận</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">07/08</th><td>Tạo kho mã nguồn của dự án</td></tr>
+            <tr><th scope="row">11-18/08</th><td>Mã ESP32, trang web, khung PyQt6 và TCP, hiệu chuẩn LDR, kịch bản kiểm thử tích hợp</td></tr>
+            <tr><th scope="row">19/08</th><td>Đổi tên dự án từ Q-SECURE thành Hermex</td></tr>
+            <tr><th scope="row">24/10</th><td>Thêm lớp giao tiếp Serial cho Bob và chức năng hiệu chuẩn LDR</td></tr>
+            <tr><th scope="row">24/11</th><td>Đo sơ bộ và lưu sáu bộ dữ liệu</td></tr>
+            <tr><th scope="row">25-29/11</th><td>Làm web trình bày, bổ sung khai báo sử dụng AI</td></tr>
+            <tr><th scope="row">03/12</th><td>Thêm chương trình chạy, phân tích TN1-TN5 và luồng BB84 với AES-256</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
     <section class="slide" data-section="Kết thúc">
       <div class="split">
         <div>
@@ -1611,7 +1716,7 @@
   </div>
 
   <div class="bottom-bar">
-    <div class="slide-count" id="slideCount">SLIDE 01 / 60</div>
+    <div class="slide-count" id="slideCount">SLIDE 01 / 64</div>
     <div class="progress-track">
       <div class="progress-fill" id="progressFill" style="width: 2.0833%;"></div>
     </div>

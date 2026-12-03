@@ -6,6 +6,10 @@
     slides = Array.from(document.querySelectorAll('.slide'));
     if (slides.length === 0) return;
 
+    // Tong so slide tinh tu noi dung that, khong phu thuoc so ghi san trong HTML
+    const countEl = document.getElementById('slideCount');
+    if (countEl) countEl.textContent = 'SLIDE 01 / ' + slides.length;
+
     goTo(0, false); // Không phát âm thanh ở lần tải trang đầu tiên
 
     const nextBtn = document.getElementById('nextBtn');

@@ -240,3 +240,9 @@ p.lead {
 .slide > h2.slide-title,
 .slide > p.lead { max-width: 1200px; }
 .slide > .eyebrow { align-self: center; }
+
+.slide-proto .proto-photo{display:block;margin:0 auto;max-width:100%;max-height:58vh;width:auto;height:auto;border-radius:12px}
+
+.slide.slide.slide .cmp-table.t-kq{table-layout:fixed;width:100%}
+.slide.slide.slide .cmp-table.t-kq :is(th,td){width:auto;max-width:none;text-align:center;vertical-align:middle}
+.slide.slide.slide .cmp-table.t-kq tbody th{text-align:left;padding-left:18px}
