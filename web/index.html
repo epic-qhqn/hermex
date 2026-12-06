@@ -86,7 +86,7 @@
         <canvas id="opticsCanvas"></canvas>
         <p class="optics-read">Kính Alice <b id="opA">45°</b>, kính Bob <b id="opB">45°</b>, ánh sáng tới LDR <b id="opI">100%</b></p>
         <p class="optics-tip">Bấm vào khung để dừng</p>
-        <p class="optics-cap">Hình minh hoạ định luật Malus: tia laser đi qua kính Alice và kính Bob rồi tới cảm biến LDR; góc lệch giữa hai kính càng gần 90° thì ánh sáng tới LDR càng yếu. Đây là mô phỏng lý tưởng, không phải số đo.</p>
+        <p class="optics-cap">Minh hoạ định luật Malus: tia laser đi qua hai kính phân cực tới cảm biến LDR. Hai kính càng lệch gần 90°, ánh sáng tới cảm biến càng yếu.</p>
       </div>
       <div class="eyebrow" style="justify-content:center; font-size:1rem; letter-spacing:.2em;">Thiết kế, chế tạo hệ thống quang - điện tử tự động mô phỏng giao thức phân phối khoá lượng tử BB84</div>
       <h2 class="slide-title"
@@ -94,11 +94,10 @@
         HERMEX</h2>
       <p class="lead"
         style="font-size:clamp(1.55rem,2.7vw,2.3rem); color:var(--accent-deep); font-weight:600; text-align:center; max-width:100%; margin-bottom:16px;">
-        Một góc quay servo giữ bí mật của một bit.</p>
+        Một góc xoay giữ bí mật một bit.</p>
       <p class="lead"
         style="font-size:clamp(1.12rem,1.6vw,1.35rem); text-align:center; max-width:720px; margin-left:auto; margin-right:auto;">
-        Sa bàn mô phỏng giao thức phân phối khoá lượng tử BB84 bằng phần cứng thật - ESP32, Servo, cảm biến LDR - kết
-        hợp mạng TCP/IP và mã hoá tệp AES.</p>
+        Mô hình để bàn mô phỏng giao thức BB84 bằng ESP32, servo, cảm biến LDR - kết hợp mạng nội bộ và mã hoá tệp AES.</p>
       <div class="cover-tags">
         <span class="tag">BB84</span>
         <span class="tag">ESP32 + Servo + LDR</span>
@@ -114,29 +113,29 @@
       <div class="eyebrow">Tổng quan bài trình bày</div>
       <h2 class="slide-title">Năm phần, <em>từ chuyện ở trường đến kết quả</em></h2>
       <div class="grid-3">
-        <div class="card"><h3>1. Câu chuyện và phương án</h3><p>Nhu cầu chuyển tệp giữa hai máy, năm yêu cầu và các phương án đã loại.</p></div>
-        <div class="card"><h3>2. Cách bảo mật dữ liệu</h3><p>Ba lớp: tạo khoá bằng ánh sáng, phát hiện nghe lén, mã hoá tệp.</p></div>
-        <div class="card"><h3>3. Chế tạo và sửa lỗi</h3><p>Chi phí, các cụm máy, phần mềm, phân công và hai lỗi đã khắc phục.</p></div>
-        <div class="card"><h3>4. Demo trực tiếp</h3><p>Đường truyền sạch, vật cản che tia, tấm phân cực nghe lén.</p></div>
-        <div class="card"><h3>5. Kết quả và hướng đi</h3><p>Số liệu thử nghiệm, giới hạn và hướng phát triển.</p></div>
+        <div class="card"><h3>1. Chuyện ở trường &amp; phương án</h3><p>Vì sao cần chuyển tệp an toàn giữa hai máy, 5 yêu cầu và cách chọn linh kiện.</p></div>
+        <div class="card"><h3>2. Cách bảo mật dữ liệu</h3><p>Ba lớp nối tiếp: tạo khoá bằng ánh sáng, phát hiện nghe lén, mã hoá tệp.</p></div>
+        <div class="card"><h3>3. Chế tạo &amp; sửa lỗi</h3><p>Chi phí 837.000đ, sa bàn thực tế, phần mềm, phân công và 2 lỗi khi chạy thử.</p></div>
+        <div class="card"><h3>4. Demo trực tiếp</h3><p>Ba tình huống: đường sạch, tay che tia, chèn kính nghe lén.</p></div>
+        <div class="card"><h3>5. Kết quả &amp; hướng đi</h3><p>Số liệu đo thực tế, 4 hạn chế và 3 hướng nâng cấp.</p></div>
       </div>
     </section>
 
     <!-- ===== SLIDE 03 ===== -->
     <section class="slide" data-section="1. Câu chuyện &amp; phương án">
-      <div class="eyebrow">Vấn đề thực tiễn & nhu cầu</div>
-      <h2 class="slide-title">Chuyển tệp nhạy cảm và <em>học BB84</em> đều đang có khoảng trống</h2>
+      <div class="eyebrow">Vấn đề thực tiễn &amp; nhu cầu</div>
+      <h2 class="slide-title">Chuyển tệp nội bộ và <em>học BB84</em> đang gặp khó ở đâu?</h2>
       <div class="grid-2">
         <div class="card">
-          <h3>Trao đổi tệp giữa hai máy đặt gần nhau</h3>
-          <p>Đề kiểm tra, tài liệu nội bộ, hồ sơ hay ảnh riêng tư gửi qua Wi-Fi dùng chung có thể bị nghe lén gói tin; chép bằng USB lại dễ lây mã độc.</p>
+          <h3>Gửi tệp giữa hai máy đặt cạnh nhau</h3>
+          <p>Đề thi, bảng điểm hay hồ sơ nội bộ gửi qua Wi-Fi dùng chung dễ bị bắt gói tin; chép bằng USB lại dễ lây virus.</p>
         </div>
         <div class="card">
-          <h3>Học giao thức BB84</h3>
-          <p>Bộ học cụ quang học nhập khẩu (như của Thorlabs) giá cao. Phần mềm mô phỏng bỏ qua sai số thật: rò sáng, độ trễ cảm biến, độ rơ cơ khí, ánh sáng phòng.</p>
+          <h3>Tìm hiểu giao thức BB84</h3>
+          <p>Bộ thiết bị nước ngoài (như Thorlabs) quá đắt; giả lập trên máy tính lại không thấy được sai số ánh sáng và cơ khí ngoài đời.</p>
         </div>
       </div>
-      <div class="callout" style="margin-top:18px;">Mục tiêu: một nguyên mẫu để bàn, chi phí dưới 1.000.000 đồng, hướng tới ba ứng dụng: <strong>trạm tạo khoá quang để bàn</strong> giữa hai máy tính, <strong>bộ thí nghiệm kỹ thuật giá rẻ</strong> đo sai số đường truyền ánh sáng tầm ngắn và <strong>học cụ thực hành STEM</strong>.</div>
+      <div class="callout" style="margin-top:18px;">Mục tiêu: tự làm một máy để bàn dưới 1.000.000 đồng giúp hai máy tạo khoá bằng ánh sáng để truyền tệp nội bộ an toàn hơn, đồng thời làm bộ thí nghiệm trực quan.</div>
     </section>
 
     <!-- ===== SLIDE 04 ===== -->
@@ -155,20 +154,20 @@
           </tbody>
         </table>
       </div>
-      <div class="callout" style="margin-top:18px;">Máy dùng laser thường, không phát từng photon. Đây là mô hình mô phỏng cách bảo mật ở tầm gần, không thay thiết bị lượng tử chuyên dụng.</div>
+      <div class="callout" style="margin-top:18px;">Lưu ý nhỏ: máy dùng laser thường, không phải từng hạt photon, nên chỉ mô phỏng cách bảo mật tầm gần chứ không thay thiết bị lượng tử chuyên dụng.</div>
     </section>
 
     <!-- ===== SLIDE 05 ===== -->
     <section class="slide" data-section="1. Câu chuyện &amp; phương án">
       <div class="eyebrow">Lựa chọn linh kiện</div>
-      <h2 class="slide-title">So sánh phương án <em>ở mức linh kiện</em></h2>
+      <h2 class="slide-title">Chọn linh kiện <em>phù hợp nhất</em></h2>
       <div class="cmp-wrap">
         <table class="cmp-table ">
-          <thead><tr><th scope="col">Hạng mục</th><th scope="col">Đã xem xét</th><th scope="col">Lý do</th><th scope="col">Chọn</th></tr></thead>
+          <thead><tr><th scope="col">Hạng mục</th><th scope="col">Đã xem xét</th><th scope="col">Lý do chọn</th><th scope="col">Chốt phương án</th></tr></thead>
           <tbody>
-            <tr><th scope="row">Nguồn sáng</th><td>Laser xanh 303 / module đỏ Class 2</td><td>Laser xanh công suất lớn, có nguy cơ rò hồng ngoại</td><td>Đỏ 650 nm, ≤ 1 mW</td></tr>
-            <tr><th scope="row">Cơ cấu xoay</th><td>Gắn thẳng cánh servo / bánh răng 1:1</td><td>Gắn thẳng làm thân servo cản tia hoặc lệch tâm; vòng rỗng cho tia đi xuyên, dễ thay phim</td><td>Cặp bánh răng nhựa in 3D tỉ số 1:1</td></tr>
-            <tr><th scope="row">Cách đọc bit</th><td>Ngưỡng cố định / ngưỡng theo góc Bob</td><td>Phim rẻ và LDR phi tuyến làm ngưỡng cố định dễ đọc sai</td><td>LDR lấy trung vị, hiệu chuẩn hai chiều</td></tr>
+            <tr><th scope="row">Nguồn sáng</th><td>Laser xanh 303 / Laser đỏ Class 2</td><td>Laser xanh quá mạnh, hại mắt và dễ cháy phim</td><td>Laser đỏ 650 nm, dưới 1 mW</td></tr>
+            <tr><th scope="row">Cơ cấu xoay</th><td>Gắn thẳng động cơ / Bánh răng 1:1</td><td>Gắn thẳng bị thân động cơ che tia; vòng rỗng giúp tia đi xuyên gọn</td><td>Cặp bánh răng nhựa in 3D tỉ số 1:1</td></tr>
+            <tr><th scope="row">Cách đọc sáng tối</th><td>Đặt cứng 1 mốc / Tự quét theo góc</td><td>Phim LCD rẻ rò sáng, đèn phòng hay đổi nên mốc cứng dễ đọc sai</td><td>Đọc nhiều mẫu lấy giá trị giữa, tự quét 2 chiều</td></tr>
           </tbody>
         </table>
       </div>
@@ -178,34 +177,30 @@
     <section class="slide" data-section="2. Cơ sở lý thuyết">
       <div class="eyebrow theory-steps" aria-label="Cơ sở lý thuyết, bước 1 trên 4"><em class="ts-label">Cơ sở lý thuyết</em><ol><li class="on" aria-current="step"><b>1</b><span>Chồng chất</span></li><li><b>2</b><span>Đo lường</span></li><li><b>3</b><span>Không nhân bản</span></li><li><b>4</b><span>Bốn góc phân cực</span></li></ol></div>
       <h2 class="slide-title">Chồng chất lượng tử <em>(superposition)</em></h2>
-      <p class="lead">Một photon phân cực không tồn tại ở một hướng cố định cho tới khi bị đo. Trạng thái phân cực ban đầu là một chồng chập đồng thời của các trạng thái khả dĩ, được mô tả bằng biên độ xác suất xác định.</p>
+      <p class="lead">Trước khi bị đo, một photon phân cực chưa chốt hướng cố định mà mang sẵn nhiều khả năng cùng lúc.</p>
       <div class="grid-2" style="margin-bottom:18px;">
         <div class="card">
-          <h3>Trước thời điểm đo</h3>
-          <p>Photon tồn tại đồng thời ở cả hai trạng thái khả dĩ. Không một thiết bị nào có thể xác định trước hướng phân cực mà không can thiệp vào hệ thống.</p>
+          <h3>Trước lúc đo</h3>
+          <p>Chưa có hướng phân cực xác định; không thiết bị nào biết trước mà không chạm vào nó.</p>
         </div>
         <div class="card">
-          <h3>Khi thực hiện phép đo</h3>
-          <p>Hệ thống bị sụp đổ (wavefunction collapse) về một trạng thái phân cực duy nhất tương ứng với góc của kính lọc đo lường.</p>
+          <h3>Ngay khi đo</h3>
+          <p>Đi qua kính lọc nào, photon lập tức chốt về một kết quả theo góc của kính đó.</p>
         </div>
       </div>
-      <div class="callout">Bản chất lượng tử: câu hỏi "photon đang phân cực theo hướng nào" chỉ có câu trả lời xác định sau khi phép đo thực tế diễn ra.</div>
+      <div class="callout">Nói gọn: hướng phân cực chỉ thật sự rõ sau khi phép đo diễn ra.</div>
     </section>
 
     <!-- ===== SLIDE 07 ===== -->
     <section class="slide" data-section="2. Cơ sở lý thuyết">
       <div class="eyebrow theory-steps" aria-label="Cơ sở lý thuyết, bước 2 trên 4"><em class="ts-label">Cơ sở lý thuyết</em><ol><li><b>1</b><span>Chồng chất</span></li><li class="on" aria-current="step"><b>2</b><span>Đo lường</span></li><li><b>3</b><span>Không nhân bản</span></li><li><b>4</b><span>Bốn góc phân cực</span></li></ol></div>
-      <h2 class="slide-title">Đo lường làm <em>sụp đổ</em> trạng thái</h2>
-      <p class="lead">Khi đo một photon bằng một kính lọc phân cực (basis), trạng thái superposition sụp đổ (collapse)
-        về một trong hai kết quả khả dĩ của basis đó.</p>
+      <h2 class="slide-title">Đo lường làm <em>chốt lại</em> trạng thái</h2>
+      <p class="lead">Khi đo bằng một kính phân cực (basis), trạng thái ban đầu lập tức chốt về một kết quả.</p>
       <ul class="keylist keylist-grid">
-        <li><strong>Đo đúng basis:</strong> kết quả luôn khớp với giá trị Alice đã gửi.</li>
-        <li><strong>Đo sai basis</strong> (ví dụ Alice dùng basis ngang/dọc nhưng Bob đo bằng basis chéo): kết quả
-          collapse về một trong hai giá trị với xác suất 50/50, hoàn toàn độc lập với giá trị Alice đã chuẩn bị ban đầu.
-        </li>
+        <li><strong>Đo cùng hướng:</strong> luôn ra đúng bit bên gửi.</li>
+        <li><strong>Đo lệch hướng:</strong> kết quả ra 0 hay 1 hoàn toàn ngẫu nhiên (50/50), trạng thái cũ mất luôn.</li>
       </ul>
-      <div class="callout">Đây chính là cơ sở vật lý cho bước sifting: chỉ những lần basis trùng nhau mới cho kết quả
-        đáng tin cậy.</div>
+      <div class="callout">Vì vậy hai máy phải so lại hướng đo với nhau để chỉ giữ những lượt trùng hướng.</div>
     </section>
 
     <!-- ===== SLIDE 08 ===== -->
@@ -225,46 +220,44 @@
         </svg></div>
       <div class="eyebrow theory-steps" aria-label="Cơ sở lý thuyết, bước 3 trên 4"><em class="ts-label">Cơ sở lý thuyết</em><ol><li><b>1</b><span>Chồng chất</span></li><li><b>2</b><span>Đo lường</span></li><li class="on" aria-current="step"><b>3</b><span>Không nhân bản</span></li><li><b>4</b><span>Bốn góc phân cực</span></li></ol></div>
       <h2 class="slide-title">Định lý <em>không nhân bản</em> (No-Cloning)</h2>
-      <p class="lead">Nền tảng bảo mật của QKD bắt nguồn từ định lý No-Cloning (Wootters &amp; Zurek, 1982): không một quy luật vật lý nào cho phép sao chép hoàn hảo một trạng thái lượng tử chưa biết trước mà không phá huỷ bản gốc.</p>
+      <p class="lead">Không ai sao chép nguyên vẹn được một photon chưa biết trước mà không làm hỏng bản gốc (Wootters &amp; Zurek, 1982).</p>
       <div class="grid-2" style="margin-bottom:18px;">
         <div class="card">
-          <h3>Truyền tin cổ điển (Classical)</h3>
-          <p>Kẻ nghe lén (Eve) dễ dàng sao chép luồng bit 0/1 trên dây dẫn hoặc sóng vô tuyến mà không làm suy chuyển bản tin gốc. Người nhận hoàn toàn không thể phát hiện.</p>
+          <h3>Truyền tin thường</h3>
+          <p>Bit trên dây hay Wi-Fi có thể bị copy thoải mái mà người nhận không hề hay biết.</p>
         </div>
         <div class="card">
-          <h3>Kênh lượng tử (Quantum)</h3>
-          <p>Eve không thể "nhân bản" photon để giữ lại 1 bản rồi gửi tiếp 1 bản. Muốn biết thông tin, Eve buộc phải đo trực tiếp - và phép đo này sẽ làm thay đổi trạng thái photon tới Bob.</p>
+          <h3>Kênh lượng tử</h3>
+          <p>Kẻ nghe lén (Eve) không thể nhân bản photon; hễ đo trộm là làm đổi trạng thái gửi tới Bob.</p>
         </div>
       </div>
-      <div class="callout">Hệ quả cốt lõi: Trong thế giới lượng tử, <strong>kẻ nghe lén không thể tàng hình</strong> - mọi nỗ lực trộm thông tin đều tự động để lại dấu vết sai số QBER.</div>
+      <div class="callout">Chốt lại: kẻ nghe lén không thể giấu dấu vết - hễ xen vào đo trộm là tỷ lệ lỗi sẽ tăng lên.</div>
     </section>
 
     <!-- ===== SLIDE 09 ===== -->
     <section class="slide" data-section="2. Cơ sở lý thuyết">
       <div class="eyebrow theory-steps" aria-label="Cơ sở lý thuyết, bước 4 trên 4"><em class="ts-label">Cơ sở lý thuyết</em><ol><li><b>1</b><span>Chồng chất</span></li><li><b>2</b><span>Đo lường</span></li><li><b>3</b><span>Không nhân bản</span></li><li class="on" aria-current="step"><b>4</b><span>Bốn góc phân cực</span></li></ol></div>
       <h2 class="slide-title">Bốn góc, <em>bốn trạng thái</em> phân cực</h2>
-      <p class="lead">Trong BB84 nguyên bản, hai basis được dùng là basis ngang/dọc (0°/90°) và basis chéo (45°/135°) -
-        bốn hướng phân cực cụ thể mà một nguồn sáng phân cực tuyến tính có thể tạo ra.</p>
+      <p class="lead">BB84 gốc dùng hai nhóm góc: nhóm thẳng (0° / 90°) và nhóm chéo (45° / 135°).</p>
       <div class="grid-4">
         <div class="stat card">
           <div class="num">0°</div>
-          <div class="label">basis ngang/dọc - bit 0</div>
+          <div class="label">nhóm thẳng - bit 0</div>
         </div>
         <div class="stat card">
           <div class="num">45°</div>
-          <div class="label">basis chéo - bit 0</div>
+          <div class="label">nhóm chéo - bit 0</div>
         </div>
         <div class="stat card">
           <div class="num">90°</div>
-          <div class="label">basis ngang/dọc - bit 1</div>
+          <div class="label">nhóm thẳng - bit 1</div>
         </div>
         <div class="stat card">
           <div class="num">135°</div>
-          <div class="label">basis chéo - bit 1</div>
+          <div class="label">nhóm chéo - bit 1</div>
         </div>
       </div>
-      <div class="callout" style="margin-top:20px;">Đây chính là lý do Hermex chọn đúng bốn góc servo 0°/45°/90°/135°:
-        không phải con số tuỳ ý, mà là ánh xạ trực tiếp từ bốn trạng thái phân cực mà giao thức BB84 gốc sử dụng.</div>
+      <div class="callout" style="margin-top:20px;">Máy của nhóm xoay đúng 4 góc này và dùng định luật Malus để mô phỏng lại quy trình đó bằng ánh sáng thường.</div>
     </section>
 
     <!-- ===== SLIDE 10 ===== -->
@@ -272,9 +265,9 @@
       <div class="eyebrow">Cách hệ thống bảo mật dữ liệu</div>
       <h2 class="slide-title">Ba lớp bảo vệ <em>nối tiếp nhau</em></h2>
       <div class="grid-3">
-        <div class="card"><h3>Lớp 1: Tạo khoá bằng ánh sáng</h3><p>Hai trạm xoay phim phân cực theo định luật Malus và BB84. Bit giữ làm khoá không đi qua Wi-Fi hay USB.</p></div>
-        <div class="card"><h3>Lớp 2: Phát hiện nghe lén</h3><p>Theo dõi tỷ lệ lỗi bit và độ giảm sáng, báo bằng ba màu đèn.</p></div>
-        <div class="card"><h3>Lớp 3: Mã hoá tệp</h3><p>Khi đèn Xanh: sửa bit sai, mã hoá AES rồi gửi qua mạng nội bộ.</p></div>
+        <div class="card"><h3>Lớp 1: Tạo khoá bằng ánh sáng</h3><p>Hai trạm xoay phim phân cực để tự tạo mật khẩu chung, không đi qua Wi-Fi hay USB.</p></div>
+        <div class="card"><h3>Lớp 2: Phát hiện nghe lén</h3><p>Theo dõi cả tỷ lệ lỗi bit lẫn độ giảm sáng, báo rõ bằng 3 màu đèn.</p></div>
+        <div class="card"><h3>Lớp 3: Mã hoá tệp tin</h3><p>Khi đèn Xanh: sửa nốt bit sai, khoá tệp bằng AES rồi gửi qua mạng nội bộ.</p></div>
       </div>
     </section>
 
@@ -319,33 +312,30 @@
         </svg>
       </div>
       <p class="fig-caption">Hình do nhóm tự vẽ.</p>
-      <div class="callout">Đây là công thức duy nhất giải thích được <strong>tại sao</strong> góc lệch quyết định cường
-        độ ánh sáng còn lại, chứ không phải quy luật kiểu "bật/tắt" - góc lệch càng lớn, ánh sáng lọt qua càng giảm dần
-        liên tục theo hàm cos², không phải nhảy đột ngột từ 100% xuống 0%.</div>
+      <div class="callout">Cứ hình dung như hai khe hàng rào: song song thì sáng nhất (bit 0), vuông góc 90° thì tối nhất (bit 1), còn lệch góc ở giữa thì sáng yếu dần theo cos².</div>
     </section>
 
     <!-- ===== SLIDE 12 ===== -->
     <section class="slide" data-section="3. Ba lớp bảo mật">
       <div class="eyebrow">Lớp 1 - Mã hoá bit thành góc quay</div>
-      <h2 class="slide-title">Servo <em>mã hoá</em> cặp (basis, bit) thành một góc quay</h2>
-      <p class="lead">Cặp giá trị (basis, bit) vừa sinh được ánh xạ sang đúng một trong bốn góc servo cố định - đây là
-        bước duy nhất biến một bit trừu tượng thành một hành động cơ khí quan sát được bằng mắt thường.</p>
+      <h2 class="slide-title">Đổi cặp (nhóm góc, bit) thành <em>góc xoay servo</em></h2>
+      <p class="lead">Mỗi lượt, bên gửi chọn ngẫu nhiên nhóm góc và bit rồi xoay phim đúng 1 trong 4 góc cố định:</p>
       <div class="grid-4">
         <div class="stat card">
           <div class="num">0°</div>
-          <div class="label">basis + , bit 0</div>
+          <div class="label">nhóm + , bit 0</div>
         </div>
         <div class="stat card">
           <div class="num">90°</div>
-          <div class="label">basis + , bit 1</div>
+          <div class="label">nhóm + , bit 1</div>
         </div>
         <div class="stat card">
           <div class="num">45°</div>
-          <div class="label">basis × , bit 0</div>
+          <div class="label">nhóm × , bit 0</div>
         </div>
         <div class="stat card">
           <div class="num">135°</div>
-          <div class="label">basis × , bit 1</div>
+          <div class="label">nhóm × , bit 1</div>
         </div>
       </div>
     </section>
@@ -353,28 +343,24 @@
     <!-- ===== SLIDE 13 ===== -->
     <section class="slide" data-section="3. Ba lớp bảo mật">
       <div class="eyebrow">Lớp 1 - Lọc khoá</div>
-      <h2 class="slide-title">So sánh basis công khai - <em>lọc khoá (sifting)</em></h2>
-      <p class="lead">Qua mạng nội bộ, hai máy chỉ trao đổi tên nhóm góc đã chọn, một phần bit mẫu để kiểm tra lỗi (kiểm xong là bỏ) và thông tin sửa lỗi. Những bit giữ làm khoá <strong>không được gửi đi</strong>.
-      </p>
-      <div class="callout">Cả hai chỉ giữ lại đúng những vòng mà basis trùng nhau - theo lý thuyết xác suất, basis được
-        chọn độc lập ngẫu nhiên nên tỷ lệ trùng khớp trung bình xấp xỉ 50%.</div>
+      <h2 class="slide-title">So tên nhóm góc công khai - <em>lọc khoá (sifting)</em></h2>
+      <p class="lead">Qua mạng nội bộ, hai máy chỉ trao đổi tên nhóm góc, một phần bit mẫu để kiểm tra lỗi (kiểm xong là bỏ) và thông tin sửa lỗi. Bit giữ làm khoá <strong>tuyệt đối không gửi qua Wi-Fi</strong>.</p>
+      <div class="callout">Hai bên chỉ giữ lại những lượt trùng nhóm góc - do chọn ngẫu nhiên nên trung bình giữ lại khoảng một nửa số lượt.</div>
     </section>
 
     <!-- ===== SLIDE 14 ===== -->
     <section class="slide" data-section="3. Ba lớp bảo mật">
       <div class="eyebrow">Lớp 2 - Tỷ lệ lỗi bit (QBER)</div>
       <h2 class="slide-title">Tính <em>QBER</em> - quyết định giữ hay huỷ khoá</h2>
-      <p class="lead">Một phần khoá đã sift được trích ra để công khai so sánh giữa hai bên, tính tỷ lệ lỗi bit lượng tử
-        (QBER). Phần đã công khai so sánh bị loại bỏ vĩnh viễn - chỉ phần còn lại mới trở thành khoá bí mật cuối cùng.
-      </p>
+      <p class="lead">Hai máy công khai đối chiếu một phần bit mẫu để tính tỷ lệ lỗi (QBER), kiểm xong bỏ luôn phần mẫu này; phần còn lại mới giữ làm khoá.</p>
       <div class="grid-2">
         <div class="safe-box">
-          <div style="font-weight:600; font-size:1.02rem; margin-bottom:4px;">Tỷ lệ lỗi bit (QBER) thấp: Kênh an toàn</div>
-          <p style="margin:0; font-size:0.95rem; color:var(--safe);">Khi sai số nền ở mức thấp, hai bên giữ lại phần khoá còn lại để sửa lỗi, băm SHA-256 và mã hoá tệp gửi đi.</p>
+          <div style="font-weight:600; font-size:1.02rem; margin-bottom:4px;">Lỗi bit thấp: Kênh an toàn</div>
+          <p style="margin:0; font-size:0.95rem; color:var(--safe);">Giữ khoá để sửa lỗi, băm SHA-256 và mã hoá tệp gửi đi.</p>
         </div>
         <div class="warn-box">
-          <div class="warn-title">Tỷ lệ lỗi bit vọt cao (20% - 50%): Phát hiện nghe lén</div>
-          <p style="margin:0;">Nghi ngờ có sự can thiệp hoặc nghe lén từ Eve, toàn bộ phiên bị huỷ tức thì - không có dữ liệu nào được gửi đi.</p>
+          <div class="warn-title">Lỗi bit vọt cao (20% - 50%): Có can thiệp</div>
+          <p style="margin:0;">Nghi có người xen vào đường sáng - huỷ khoá ngay và không gửi tệp.</p>
         </div>
       </div>
     </section>
@@ -395,8 +381,8 @@
           </tbody>
         </table>
       </div>
-      <p class="fig-caption">Tính theo định luật Malus lý tưởng, ngưỡng bằng một nửa cường độ cực đại. Chưa phải số đo.</p>
-      <div class="callout" style="margin-top:18px;">Ở 22,5° ánh sáng chỉ giảm khoảng 27% nên Bob vẫn đọc đúng bit. Vì vậy hệ thống cần thêm L: độ sáng đã trừ nền tối chia cho cực đại đã hiệu chuẩn, tính trên các lượt bit 0 trong mẫu công bố. Con số 25% ở đây khác cơ chế với tấn công chặn và gửi lại.</div>
+      <p class="fig-caption">Tính theo Malus lý tưởng, chưa phải số đo thực tế.</p>
+      <div class="callout" style="margin-top:18px;">Ở đúng góc 22,5°, ánh sáng chỉ yếu đi khoảng một phần tư nên Bob vẫn đọc đúng bit, tỷ lệ lỗi không tăng. Vì vậy máy theo dõi thêm chỉ số L (độ sáng còn lại so với lúc hiệu chuẩn trên các lượt bit 0) để bắt trọn điểm mù này.</div>
     </section>
 
     <!-- ===== SLIDE 16 ===== -->
@@ -407,14 +393,14 @@
         <table class="cmp-table t-scen">
           <thead><tr><th scope="col">Dấu hiệu</th><th scope="col"><span class="tag ok">Xanh: an toàn</span></th><th scope="col"><span class="tag fog">Vàng: mất tín hiệu</span></th><th scope="col"><span class="tag bad">Đỏ: bất thường phân cực</span></th></tr></thead>
           <tbody>
-            <tr><th scope="row">Cường độ sáng</th><td>ổn định</td><td>tụt dưới 10% hoặc mất tia</td><td>vẫn thu được</td></tr>
-            <tr><th scope="row">QBER, mức sáng L</th><td>đạt ngưỡng</td><td>chưa dùng để kết luận</td><td>QBER vượt ngưỡng hoặc L giảm bất thường</td></tr>
-            <tr><th scope="row">Nguyên nhân ví dụ</th><td>không can thiệp</td><td>tay, giấy chắn, lệch tia</td><td>chèn tấm phân cực</td></tr>
-            <tr><th scope="row">Phản ứng</th><td>sửa lỗi, cấp khoá</td><td>tạm dừng, báo kiểm tra đường quang</td><td>huỷ khoá, chặn gửi tệp</td></tr>
+            <tr><th scope="row">Ánh sáng tới cảm biến</th><td>ổn định</td><td>tụt dưới 10% hoặc mất tia</td><td>vẫn thu được tia</td></tr>
+            <tr><th scope="row">QBER và mức sáng L</th><td>đạt ngưỡng an toàn</td><td>tạm dừng để kiểm tra</td><td>lỗi vọt cao hoặc độ sáng sụt bất thường</td></tr>
+            <tr><th scope="row">Ví dụ ngoài đời</th><td>đường truyền sạch</td><td>quơ tay, tờ giấy rơi ngang tia</td><td>chèn kính nghe lén (kể cả 22,5°)</td></tr>
+            <tr><th scope="row">Máy xử lý</th><td>sửa lỗi, cấp khoá gửi tệp</td><td>tạm dừng, không báo động nhầm</td><td>huỷ khoá, khoá luôn nút gửi tệp</td></tr>
           </tbody>
         </table>
       </div>
-      <p class="fig-caption">Kết quả kiểm chứng ba trạng thái ở phần 5.</p>
+      <p class="fig-caption">Ba trạng thái này được kiểm chứng trực tiếp ở phần demo và kết quả.</p>
     </section>
 
     <!-- ===== SLIDE 17 ===== -->
@@ -425,23 +411,23 @@
         <div class="card">
           <h3>Tạo khoá</h3>
           <ul class="numlist">
-            <li>Sifting theo basis</li>
-            <li>Tính QBER và phân loại trạng thái kênh</li>
-            <li>Sửa bit lỗi còn lại bằng kiểm tra chẵn lẻ</li>
-            <li>Băm SHA-256 thành khoá 256 bit</li>
+            <li>Lọc khoá theo nhóm góc</li>
+            <li>Tính QBER và kiểm tra mức sáng L</li>
+            <li>Sửa nốt vài bit sai bằng kiểm tra chẵn lẻ</li>
+            <li>Băm SHA-256 ra chìa khoá 256 bit</li>
           </ul>
         </div>
         <div class="card">
           <h3>Bảo vệ tệp</h3>
           <ul class="numlist">
-            <li>Mã hoá AES-256-GCM cho tệp bất kỳ</li>
-            <li>Truyền qua TCP Socket</li>
-            <li>Đối chiếu SHA-256 sau giải mã</li>
-            <li>Hiển thị Xanh, Vàng, Đỏ và nhật ký</li>
+            <li>Khoá tệp bất kỳ bằng chuẩn AES-256-GCM</li>
+            <li>Gửi bản mã qua mạng nội bộ (TCP)</li>
+            <li>Giải mã và đối chiếu SHA-256 bên nhận</li>
+            <li>Hiển thị 3 màu đèn kèm nhật ký gói tin</li>
           </ul>
         </div>
       </div>
-      <div class="callout" style="margin-top:18px;">Trên mạng LAN không truyền góc quay hay bit thô. Chế độ trình diễn chỉ khoảng 50 lượt nên khoá ngắn, chủ yếu minh hoạ quy trình; dùng thật cần gom đủ khoá 128 hoặc 256 bit. QKD không tự xác thực kênh công khai, nên khi mở rộng cần thêm bước xác thực.</div>
+      <div class="callout" style="margin-top:18px;">Chế độ trình diễn nhanh chạy khoảng 50 lượt để kịp dưới 1 phút nên khoá còn ngắn, chủ yếu minh hoạ trọn quy trình; dùng thực tế cần chạy nhiều lượt hơn để gom đủ khoá 128 hoặc 256 bit.</div>
     </section>
 
     <!-- ===== SLIDE 18 ===== -->
@@ -463,7 +449,7 @@
           </tbody>
         </table>
       </div>
-      <div class="callout" style="margin-top:12px;">Chỉ tiêu T1: tổng chi phí không quá 1.000.000 đồng. Chi phí thực tế là 837.000 đồng.</div>
+      <div class="callout" style="margin-top:12px;">Yêu cầu 1: tổng chi phí dưới 1.000.000 đồng - thực tế cả bộ hết đúng 837.000 đồng.</div>
     </section>
 
     <!-- ===== SLIDE 19 ===== -->
@@ -471,7 +457,7 @@
       <div class="eyebrow">Bản thiết kế</div>
       <h2 class="slide-title">Mô hình <em>3D</em> của sa bàn</h2>
       <div data-mo-hinh></div>
-      <p class="fig-caption">Hình dựng từ mã FreeCAD của nhóm, chưa phải ảnh chụp sa bàn đã lắp.</p>
+      <p class="fig-caption">Hình dựng từ bản vẽ FreeCAD của nhóm, chưa phải ảnh chụp máy đã lắp.</p>
     </section>
 
     <!-- ===== SLIDE 20 ===== -->
@@ -479,7 +465,7 @@
       <div class="eyebrow">Sản phẩm thực tế</div>
       <h2 class="slide-title">Ảnh <em>nguyên mẫu</em> Hermex</h2>
       <img class="proto-photo" src="assets/images/nguyen-mau.jpg" alt="Nguyên mẫu Hermex: hai trạm kính phân cực quay bằng servo và bánh răng, tấm chắn đỏ ở giữa, lắp trên thanh nhôm định hình" loading="lazy">
-      <p class="fig-caption">Ảnh chụp nguyên mẫu: khung nhôm 2040, hai trạm quay kính phân cực bằng servo và cặp bánh răng nhựa in 3D tỉ số 1:1, khe chèn ở giữa và phễu chắn sáng đen mờ.</p>
+      <p class="fig-caption">Nguyên mẫu đã lắp: thanh nhôm 2040 dài 40 cm, hai trạm xoay bằng cặp bánh răng nhựa in 3D tỉ số 1:1, khe chèn ở giữa và phễu đen chắn sáng.</p>
     </section>
 
     <!-- ===== SLIDE 21 ===== -->
@@ -487,10 +473,10 @@
       <div class="eyebrow">Phân công trong nhóm</div>
       <h2 class="slide-title">Hai thành viên, <em>hai mảng việc</em></h2>
       <div class="grid-2">
-        <div class="card"><h3>Lê Ngọc Bảo Châu (Nhóm trưởng)</h3><p>Đọc tài liệu gốc, đặt mua linh kiện, lắp khung, căn tia, viết phần mạng, lọc khoá, tính lỗi, chạy đo và tổng hợp báo cáo.</p></div>
-        <div class="card"><h3>Phan Anh Khoa</h3><p>Đo linh kiện, vẽ 3D trên FreeCAD và gửi in, lắp mạch và kiểm tra nguồn, viết code trên hai vi điều khiển và giao diện máy tính.</p></div>
+        <div class="card"><h3>Lê Ngọc Bảo Châu (Nhóm trưởng)</h3><p>Đọc tài liệu gốc, đặt mua linh kiện, lắp khung, căn tia sáng, viết phần mạng - lọc khoá - tính lỗi, trực tiếp chạy đo và tổng hợp báo cáo.</p></div>
+        <div class="card"><h3>Phan Anh Khoa</h3><p>Đo linh kiện, vẽ 3D trên FreeCAD rồi gửi in, lắp mạch và kiểm tra nguồn, viết code điều khiển hai mạch và giao diện trên máy tính.</p></div>
       </div>
-      <div class="callout" style="margin-top:18px;">Phần code có công cụ AI hỗ trợ, khai báo tại Phụ lục VI. Nhóm tự chạy thử, kiểm tra và hiệu chỉnh.</div>
+      <div class="callout" style="margin-top:18px;">Phần code và ảnh mẫu 3D ban đầu nhóm có dùng AI hỗ trợ và đã khai báo trong Phụ lục VI; nhóm tự chạy thử, kiểm tra và hiệu chỉnh trực tiếp trên hai máy tính thật.</div>
     </section>
 
     <!-- ===== SLIDE 22 ===== -->
@@ -498,11 +484,11 @@
       <div class="eyebrow">Phần mềm máy tính</div>
       <h2 class="slide-title">Ứng dụng Python trên <em>hai máy tính nối mạng cục bộ</em></h2>
       <div class="grid-3">
-        <div class="card"><h3>1. Hiệu chuẩn và đo quang học</h3><p>Nhận cổng COM, quét đặc tuyến Malus, lưu bảng ngưỡng theo góc.</p></div>
-        <div class="card"><h3>2. Trao đổi khoá và truyền tệp</h3><p>Chọn tệp cần gửi, hai chế độ tốc độ (trình diễn nhanh và thực nghiệm dài), hiển thị trạng thái kênh Xanh, Vàng, Đỏ và nhật ký gói tin để kiểm chứng không truyền bit khoá hay tệp gốc chưa mã hoá qua Wi-Fi.</p></div>
-        <div class="card"><h3>3. Ghi nhận thực nghiệm</h3><p>Chạy kiểm thử các kịch bản thực tế và tự động lưu dữ liệu gốc dạng tệp CSV.</p></div>
+        <div class="card"><h3>1. Tự hiệu chuẩn sáng tối</h3><p>Tự nhận cổng COM, quét góc trước khi chạy để tìm mốc sáng tối phù hợp.</p></div>
+        <div class="card"><h3>2. Tạo khoá &amp; truyền tệp</h3><p>Chọn tệp, có chế độ chạy nhanh và dài, hiện 3 màu đèn kèm nhật ký gói tin để thấy khoá không đi qua Wi-Fi.</p></div>
+        <div class="card"><h3>3. Lưu lịch sử đo</h3><p>Ghi lại toàn bộ quá trình thử nghiệm ra tệp CSV để đối chiếu.</p></div>
       </div>
-      <div class="callout" style="margin-top:18px;">Hai máy trao đổi thông số qua TCP/IP trên mạng cục bộ; không gửi góc quay, bit khoá hay tệp gốc chưa mã hoá.</div>
+      <div class="callout" style="margin-top:18px;">Mạch ESP32 chỉ lo xoay động cơ và đọc cảm biến; mọi bước xử lý khoá và truyền tệp đều nằm gọn trên ứng dụng Python ở hai máy.</div>
     </section>
 
     <!-- ===== SLIDE 23 ===== -->
@@ -511,10 +497,10 @@
       <h2 class="slide-title">Hai lỗi <em>gặp khi chạy thử</em></h2>
       <div class="cmp-wrap">
         <table class="cmp-table t-w4">
-          <thead><tr><th scope="col">Lỗi</th><th scope="col">Biểu hiện</th><th scope="col">Cách khắc phục</th><th scope="col">Lỗi nền sau sửa</th></tr></thead>
+          <thead><tr><th scope="col">Lỗi gặp phải</th><th scope="col">Lúc mới chạy</th><th scope="col">Cách nhóm xử lý</th><th scope="col">Sau khi sửa</th></tr></thead>
           <tbody>
-            <tr><th scope="row">Cảm biến quang trở hồi chậm</th><td>Chờ 0,1 s: lỗi trên 10%</td><td>Tăng thời gian chờ lên 0,2 rồi 0,3 s; đọc nhiều lần, lấy giá trị giữa</td><td>Khoảng 2% - 5%</td></tr>
-            <tr><th scope="row">Đèn trần và độ rơ bánh răng</th><td>Mốc cố định: đọc nhầm 7% - 10%</td><td>Phễu đen dài, trừ nền, xoay một chiều, tự quét hiệu chuẩn</td><td>Khoảng 3% - 6%</td></tr>
+            <tr><th scope="row">Quang trở hồi chậm</th><td>Chờ 0,1 s: lỗi nhảy trên 10%</td><td>Tăng lên 0,2 rồi 0,3 s; đọc nhiều lần lấy giá trị giữa</td><td>Còn khoảng 2% - 5%</td></tr>
+            <tr><th scope="row">Đèn trần &amp; độ rơ bánh răng</th><td>Dùng mốc cứng: đọc nhầm 7% - 10%</td><td>Gắn phễu đen dài, quay một chiều, tự quét hiệu chuẩn</td><td>Còn khoảng 3% - 6%</td></tr>
           </tbody>
         </table>
       </div>
@@ -526,15 +512,15 @@
       <h2 class="slide-title">Ba tình huống <em>sát ngoài đời</em></h2>
       <div class="cmp-wrap">
         <table class="cmp-table t-w4">
-          <thead><tr><th scope="col">Tình huống</th><th scope="col">Thao tác</th><th scope="col">Đèn</th><th scope="col">Máy làm gì</th></tr></thead>
+          <thead><tr><th scope="col">Tình huống</th><th scope="col">Thao tác trên bàn</th><th scope="col">Đèn</th><th scope="col">Máy xử lý</th></tr></thead>
           <tbody>
-            <tr><th scope="row">1. Đường truyền sạch</th><td>Chọn tệp đề kiểm tra mẫu, chạy chế độ trình diễn nhanh</td><td><span class="tag ok">Xanh</span></td><td>Mã hoá, gửi sang máy Bob, mở tệp kiểm tra</td></tr>
-            <tr><th scope="row">2. Vật cản vô tình</th><td>Mời giám khảo đưa tay hoặc tờ giấy che ngang tia</td><td><span class="tag fog">Vàng</span></td><td>Tạm dừng, nhắc kiểm tra, không báo nghe lén</td></tr>
-            <tr><th scope="row">3. Kính phân cực nghe lén</th><td>Mời giám khảo thả kính vào khe giữa, có thể ở góc 22,5°</td><td><span class="tag bad">Đỏ</span></td><td>Huỷ khoá, khoá nút gửi tệp</td></tr>
+            <tr><th scope="row">1. Đường truyền sạch</th><td>Chọn tệp đề kiểm tra mẫu, bấm chạy chế độ nhanh</td><td><span class="tag ok">Xanh</span></td><td>Mã hoá, gửi sang máy Bob, mở tệp kiểm tra nguyên vẹn</td></tr>
+            <tr><th scope="row">2. Vật cản vô tình</th><td>Giám khảo đưa tay hay tờ giấy che ngang tia</td><td><span class="tag fog">Vàng</span></td><td>Tạm dừng, nhắc kiểm tra đường sáng, không báo nhầm</td></tr>
+            <tr><th scope="row">3. Kính nghe lén</th><td>Giám khảo thả kính phân cực vào khe giữa (kể cả góc 22,5°)</td><td><span class="tag bad">Đỏ</span></td><td>Huỷ khoá ngay, khoá luôn nút gửi tệp</td></tr>
           </tbody>
         </table>
       </div>
-      <div class="callout" style="margin-top:18px;">Trong lúc máy chạy, nhìn nhật ký mạng: không có tệp gốc hay bit giữ làm khoá gửi trần qua Wi-Fi.</div>
+      <div class="callout" style="margin-top:18px;">Khi máy chạy, nhìn khung nhật ký mạng sẽ thấy tệp gốc và bit giữ làm khoá không hề gửi trần qua Wi-Fi.</div>
     </section>
 
     <!-- ===== SLIDE 25 ===== -->
@@ -553,53 +539,53 @@
           </tbody>
         </table>
       </div>
-      <div class="callout" style="margin-top:16px;">Tổng chi phí chế tạo 837.000 đồng (dưới chỉ tiêu 1.000.000 đồng); laser đỏ Class 2 an toàn (18,5 mA), nguồn ổn định 4,94 - 5,02 V.</div>
+      <div class="callout" style="margin-top:16px;">Tổng chi phí 837.000 đồng (đạt Yêu cầu 1 dưới 1.000.000 đồng); laser đỏ Class 2 dưới 1 mW, nguồn 5V ổn định.</div>
     </section>
 
     <!-- ===== SLIDE 26 ===== -->
     <section class="slide" data-section="6. Kết quả &amp; hướng phát triển">
-      <div class="eyebrow">Tác động & khả năng ứng dụng</div>
-      <h2 class="slide-title">Ba ứng dụng và <em>khả năng tái lập</em></h2>
+      <div class="eyebrow">Tác động &amp; khả năng ứng dụng</div>
+      <h2 class="slide-title">Ứng dụng thực tế và <em>khả năng làm lại</em></h2>
       <div class="grid-3">
         <div class="card">
-          <h3>Đời sống và công việc</h3>
-          <p>Trạm tạo khoá quang để bàn, hướng tới truyền tệp nội bộ (đề kiểm tra, hồ sơ, hình ảnh) an toàn hơn trước nghe lén sóng Wi-Fi và mã độc qua USB. Ở mức nguyên mẫu, không dùng cho bảo mật cấp cao.</p>
+          <h3>Truyền tệp nội bộ tầm ngắn</h3>
+          <p>Giải pháp gọn nhẹ cho trường học, văn phòng gửi đề thi, bảng điểm hay hồ sơ giữa hai máy đặt cạnh nhau, hạn chế rủi ro Wi-Fi và USB.</p>
         </div>
         <div class="card">
-          <h3>Kỹ thuật</h3>
-          <p>Bộ thí nghiệm giá rẻ đo sai số đường truyền ánh sáng tầm ngắn (rò sáng phim phân cực, độ trễ cảm biến, sai số góc, đèn phòng) và phân loại sự cố vật cản hay can thiệp phân cực.</p>
+          <h3>Bộ thí nghiệm quang - điện tử</h3>
+          <p>Chi phí thấp, giúp đo trực tiếp sai số ánh sáng, độ trễ cảm biến và thử nghiệm phân biệt vật cản với chèn kính.</p>
         </div>
         <div class="card">
-          <h3>Học tập STEM &amp; tái lập</h3>
-          <p>Học cụ trực quan quan sát định luật Malus, lọc khoá và can thiệp đường quang; sẵn sàng chia sẻ hồ sơ thiết kế để phòng thực hành khác dựng lại.</p>
+          <h3>Học cụ STEM dễ dựng lại</h3>
+          <p>Học sinh nhìn tận mắt định luật Malus và cách BB84 hoạt động; nhóm sẵn sàng chia sẻ bản vẽ để nơi khác tự lắp lại.</p>
         </div>
       </div>
     </section>
 
     <!-- ===== SLIDE 27 ===== -->
     <section class="slide" data-section="6. Kết quả &amp; hướng phát triển">
-      <div class="eyebrow">Kế thừa & đóng góp mới</div>
-      <h2 class="slide-title">Nhóm dùng lại gì, và <em>phát triển gì</em></h2>
+      <div class="eyebrow">Kế thừa &amp; đóng góp mới</div>
+      <h2 class="slide-title">Nhóm kế thừa gì và <em>tự làm thêm gì</em></h2>
       <div class="grid-2">
         <div class="card">
-          <h3>Phần kế thừa (có nguồn)</h3>
+          <h3>Phần kế thừa</h3>
           <ul class="numlist">
             <li>Giao thức BB84 (Bennett &amp; Brassard, 1984) và định luật Malus.</li>
-            <li>Cách minh hoạ bằng ánh sáng cổ điển: Thorlabs EDU-QCRY1, bộ thực hành Arduino của IQC, Đại học Waterloo.</li>
-            <li>ESP32-C3 và các thư viện mã nguồn mở của Python phục vụ kết nối nối tiếp, mạng và mã hoá.</li>
+            <li>Hướng mô phỏng bằng ánh sáng thường từ Thorlabs và Đại học Waterloo.</li>
+            <li>Bo mạch ESP32-C3 cùng các thư viện Python mã nguồn mở.</li>
           </ul>
         </div>
         <div class="card">
-          <h3>Phần nhóm phát triển</h3>
+          <h3>Phần nhóm tự phát triển</h3>
           <ul class="numlist">
-            <li>Phần cứng hai trạm tự động trên khung nhôm 2040, cặp bánh răng nhựa in 3D tỉ số 1:1.</li>
-            <li>Quy trình tự hiệu chuẩn góc hai chiều.</li>
-            <li>Phân tích điểm mù 22,5°, quy tắc QBER và L, ba trạng thái kênh.</li>
-            <li>Ứng dụng Python trên hai máy tính hỗ trợ trao đổi khoá và truyền tệp thật, kèm bộ dữ liệu đo thực nghiệm.</li>
+            <li>Hai trạm xoay tự động trên thanh nhôm 2040 và cặp bánh răng nhựa in 3D tỉ số 1:1.</li>
+            <li>Bước tự quét hiệu chuẩn hai chiều trước khi chạy.</li>
+            <li>Giải quyết điểm mù 22,5° bằng cách kết hợp QBER và độ giảm sáng L.</li>
+            <li>Ứng dụng Python giúp hai máy tạo khoá và gửi tệp thật kèm dữ liệu đo.</li>
           </ul>
         </div>
       </div>
-      <div class="callout" style="margin-top:18px;">Việc dùng công cụ số và AI để hỗ trợ lập trình, tạo ảnh mẫu minh hoạ 3D ban đầu hoặc rà soát được kê khai tại Phụ lục VI.</div>
+      <div class="callout" style="margin-top:18px;">Việc dùng công cụ AI hỗ trợ viết code, tạo ảnh mẫu minh hoạ 3D ban đầu và rà soát báo cáo được khai báo rõ ở Phụ lục VI.</div>
     </section>
 
     <!-- ===== SLIDE 28 ===== -->
@@ -607,8 +593,8 @@
       <div class="eyebrow">Giới hạn và hướng phát triển</div>
       <h2 class="slide-title">Bốn hạn chế, <em>ba bước nâng cấp</em></h2>
       <div class="grid-2">
-        <div class="card"><h3>Hạn chế hiện tại</h3><ol class="numlist"><li>Dùng laser thường, không phải đơn photon: mới là mô hình tầm gần.</li><li>Tạo khoá còn chậm do quán tính động cơ và cảm biến quang trở.</li><li>Mạch còn trên bảng cắm thử, chưa có vỏ hộp che kín.</li><li>Tách rất ít ánh sáng, độ giảm chưa tới ngưỡng thì chưa phát hiện được.</li></ol></div>
-        <div class="card"><h3>Hướng phát triển</h3><ol class="numlist"><li>Dùng photodiode để tạo khoá trong vài giây.</li><li>Mạch in, hộp che kín có công tắc tự ngắt laser khi mở nắp.</li><li>Thêm bước xác thực hai máy tính.</li></ol></div>
+        <div class="card"><h3>Bốn hạn chế hiện tại</h3><ol class="numlist"><li>Dùng laser thường nên mới là mô hình thử nghiệm tầm gần.</li><li>Tạo khoá còn chậm do quán tính động cơ và cảm biến quang trở.</li><li>Mạch điện vẫn để trên bảng cắm thử, chưa có vỏ hộp che kín.</li><li>Nếu kẻ gian tách quá ít ánh sáng (chưa tới ngưỡng) thì chưa bắt được.</li></ol></div>
+        <div class="card"><h3>Ba hướng nâng cấp</h3><ol class="numlist"><li>Đổi sang cảm biến photodiode tốc độ cao để tạo khoá trong vài giây.</li><li>Làm mạch in gọn và hộp che kín có công tắc tự ngắt laser khi mở nắp.</li><li>Thêm bước xác thực giữa hai máy tính cho chặt chẽ hơn.</li></ol></div>
       </div>
     </section>
 
@@ -617,15 +603,13 @@
       <div class="split">
         <div>
           <div class="eyebrow">Lời kết</div>
-          <h2 class="slide-title">Cảm ơn hội đồng đã<br><em>lắng nghe phần trình bày</em></h2>
-          <div class="callout" style="margin-bottom:20px;">Nhóm xin gửi lời cảm ơn chân thành tới hội đồng giám khảo,
-            giáo viên hướng dẫn, và nhà trường đã đồng hành cùng dự án Hermex trong suốt quá trình nghiên cứu và chế
-            tạo.</div>
+          <h2 class="slide-title">Em cảm ơn hội đồng đã<br><em>lắng nghe phần trình bày</em></h2>
+          <div class="callout" style="margin-bottom:20px;">Nhóm xin cảm ơn quý thầy cô trong Ban Giám khảo, giáo viên hướng dẫn và nhà trường đã lắng nghe và đồng hành cùng dự án Hermex.</div>
           <div class="thanks-badge"><svg viewBox="0 0 24 24" width="18" height="18" fill="var(--accent-deep)"
               aria-hidden="true">
               <path
                 d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-2 12H6v-2h12v2zm0-3H6V9h12v2zm0-3H6V6h12v2z" />
-            </svg>&nbsp; Q&amp;A - Mời Hội đồng đặt câu hỏi &amp; đóng góp ý kiến</div>
+            </svg>&nbsp; Mời quý thầy cô đặt câu hỏi và góp ý ạ</div>
         </div>
         <div class="split-media">
           <div class="thanks-card">
@@ -650,8 +634,8 @@
                 fill="var(--ink-mute)">135°</text>
             </svg>
             <div class="thanks-caption">
-              <div class="thanks-caption-title">Một góc quay, một bit an toàn</div>
-              <div class="thanks-caption-sub">Biểu tượng xuyên suốt hành trình nghiên cứu của Hermex.</div>
+              <div class="thanks-caption-title">Một góc xoay, một bit an toàn</div>
+              <div class="thanks-caption-sub">Dự án Hermex - Phan Anh Khoa &amp; Lê Ngọc Bảo Châu.</div>
             </div>
           </div>
         </div>
@@ -662,9 +646,7 @@
     <section class="slide layout-sim" data-section="Dự phòng hỏi đáp">
       <div class="eyebrow">Mô phỏng trực tiếp</div>
       <h2 class="slide-title">Chạy thử một <em>phiên trao đổi khoá</em></h2>
-      <p class="lead">Mỗi vòng: Alice chọn ngẫu nhiên 1 bit và 1 basis, servo xoay đúng góc tương ứng, tín hiệu đi qua
-        kênh quang, Bob đo bằng basis ngẫu nhiên của riêng mình. Chỉ những vòng mà hai bên tình cờ trùng basis mới
-        được giữ lại làm khoá.</p>
+      <p class="lead">Mỗi lượt: Alice chọn ngẫu nhiên 1 bit và nhóm góc rồi xoay phim; Bob chọn ngẫu nhiên nhóm góc để đo. Hai bên chỉ giữ lại những lượt trùng nhóm góc làm khoá.</p>
 
       <div class="sim-rail" id="simRail">
         <div class="rail-step" data-step="0">1. Sinh bit + basis</div>
@@ -752,19 +734,14 @@
           </div>
         </div>
       </div>
-      <p class="sim-note">Để minh hoạ dễ hiểu, trang này so sánh toàn bộ khoá đã sift để tính QBER. Trong triển khai
-        thật, chỉ một phần nhỏ được công khai so sánh rồi bỏ đi - phần còn lại mới thật sự dùng làm khoá mã hoá tệp tin.
-      </p>
+      <p class="sim-note">Trang này dùng toàn bộ bit đã lọc để minh hoạ trực quan cách tính QBER; trên thực tế chỉ công khai một phần nhỏ rồi bỏ đi.</p>
     </section>
 
     <!-- ===== DỰ PHÒNG 02 ===== -->
     <section class="slide" data-section="Dự phòng hỏi đáp">
       <div class="eyebrow">Sơ đồ kỹ thuật</div>
       <h2 class="slide-title">Ánh sáng phân cực theo <em>một hướng nhất định</em></h2>
-      <p class="lead">Trong BB84 nguyên bản, mỗi bit được mã hoá bằng hướng phân cực của một photon đơn lẻ. Một kính
-        lọc phân cực chỉ cho ánh sáng cùng hướng đi qua trọn vẹn - lệch hướng càng nhiều, ánh sáng lọt qua càng ít,
-        theo định luật Malus: cường độ truyền qua tỉ lệ với <strong>cos²(Δθ)</strong> của góc lệch giữa hai kính lọc.
-      </p>
+      <p class="lead">Theo định luật Malus, hai kính cùng hướng thì sáng nhất, lệch góc càng nhiều ánh sáng lọt qua càng giảm theo <strong>cos²(Δθ)</strong>.</p>
 
       <div class="malus-demo">
         <div class="malus-demo-visual">
@@ -850,8 +827,8 @@
       </div>
 
       <div class="warn-box" style="max-width:820px; margin:0 auto;">
-        <div class="warn-title">Hệ quả: không thể dùng một ngưỡng ADC cố định</div>
-        <p>Mức sáng 50% tại 45° <strong>không</strong> tương đương 50% giá trị ADC, vì LDR phi tuyến và mức nền thay đổi theo từng căn phòng. Thiết kế hai trạm quét góc Alice và Bob từ 0° đến 180°, bước 15°, rồi đặt ngưỡng riêng cho từng góc Bob. Bob gán bit cho mọi lượt; lượt lệch basis chỉ bị loại ở bước sifting.</p>
+        <div class="warn-title">Không thể dùng một mốc ADC cố định</div>
+        <p>Do cảm biến LDR phi tuyến và ánh sáng phòng hay đổi, máy tự quét góc Alice - Bob từ 0° đến 180° (bước 15°) để đặt ngưỡng riêng cho từng góc Bob. Mọi lượt đều được gán bit rồi mới lọc lại ở bước sifting.</p>
       </div>
     </section>
 
@@ -860,9 +837,9 @@
       <div class="eyebrow">Phương pháp hiệu chuẩn</div>
       <h2 class="slide-title">Tự hiệu chuẩn <em>góc hai chiều</em></h2>
       <div class="grid-3">
-        <div class="card"><h3>1. Quét góc</h3><p>Quét các tổ hợp góc của Alice và Bob từ 0° đến 180°, bước 15°, tổng cộng 169 cặp.</p></div>
-        <div class="card"><h3>2. Đo ổn định</h3><p>Quay lần lượt từng servo, chờ ổn định, giữ cùng chiều tiếp cận để giảm độ rơ bánh răng. Mỗi lần đọc lấy trung vị nhiều mẫu ADC.</p></div>
-        <div class="card"><h3>3. Lập bảng ngưỡng</h3><p>Ghi mức sáng cực đại, cực tiểu và độ lệch góc, rồi tính ngưỡng bit 0/1 riêng cho từng góc của Bob.</p></div>
+        <div class="card"><h3>1. Quét góc</h3><p>Quét các cặp góc Alice - Bob từ 0° đến 180°, bước 15° (169 cặp).</p></div>
+        <div class="card"><h3>2. Đo ổn định</h3><p>Quay lần lượt từng servo theo một chiều cho đỡ rơ, lấy giá trị giữa nhiều mẫu ADC.</p></div>
+        <div class="card"><h3>3. Đặt ngưỡng riêng</h3><p>Ghi mức sáng, mức tối để chốt ngưỡng bit 0/1 riêng cho từng góc Bob.</p></div>
       </div>
     </section>
 
@@ -907,18 +884,14 @@
         </svg>
       </div>
       <p class="fig-caption">Hình do nhóm tự vẽ.</p>
-      <div class="callout">Ba đường nối mang ba vai trò khác nhau: Serial USB chỉ nội bộ từng trạm, TCP/IP mang dữ liệu
-        số công khai giữa hai máy tính, còn kênh quang học là <strong>ánh sáng thật</strong> - không mang giao thức số
-        nào, không thể bị "hack" theo nghĩa mạng máy tính thông thường.</div>
+      <div class="callout">Ba đường tách bạch: dây USB chỉ nối trong từng trạm, Wi-Fi trao đổi thông số công khai giữa hai máy, còn đường khoá là <strong>ánh sáng thật</strong> đi qua không gian.</div>
     </section>
 
     <!-- ===== DỰ PHÒNG 06 ===== -->
     <section class="slide" data-section="Dự phòng hỏi đáp">
       <div class="eyebrow">Vì sao sai số lại tố cáo kẻ nghe lén</div>
       <h2 class="slide-title">QBER: <em>tỷ lệ lỗi bit lượng tử</em></h2>
-      <p class="lead">QBER là tỷ lệ bit sai trong số các bit đã giữ lại sau sifting. Tấn công chặn-đo-gửi lại
-        (intercept-resend) buộc Eve đoán basis - đúng 50% số lần - nên mỗi lần đoán sai, có 50% khả năng bit bị đảo
-        khi tới Bob. Gộp lại, việc nghe lén toàn bộ đường truyền tạo ra QBER kỳ vọng khoảng 25%, cao hơn hẳn mức lỗi nền thông thường (2% - 6%).</p>
+      <p class="lead">QBER là tỷ lệ bit sai sau khi lọc khoá. Nếu Eve chặn đo rồi gửi lại, mỗi lần đoán sai hướng có 50% xác suất làm đảo bit tới Bob - nghe lén toàn bộ tạo ra QBER khoảng 25%, cao hơn hẳn mức nền 2% - 6%.</p>
 
       <div class="qbercalc">
         <div>
@@ -950,14 +923,14 @@
           <thead><tr><th scope="col">STT</th><th scope="col">Yêu cầu</th><th scope="col">Kết quả</th></tr></thead>
           <tbody>
             <tr><th scope="row">1</th><td>Chi phí dưới 1.000.000 đồng</td><td>837.000 đồng</td></tr>
-            <tr><th scope="row">2</th><td>Laser dưới 1 mW, nguồn áp thấp</td><td>Laser đỏ Class 2, 18,5 mA; nguồn 4,94 - 5,02 V</td></tr>
+            <tr><th scope="row">2</th><td>Laser dưới 1 mW, nguồn áp thấp</td><td>Laser đỏ Class 2 dưới 1 mW, nguồn 5V ổn định</td></tr>
             <tr><th scope="row">3</th><td>Phát hiện chèn kính, không báo nhầm khi che tia</td><td>Phát hiện đúng khoảng 90% - 95%; vật cản báo đèn Vàng</td></tr>
             <tr><th scope="row">4</th><td>Truyền tệp thật dưới 1 phút</td><td>Mỗi phiên khoảng 35 - 50 giây; gửi và giải mã đúng khoảng 90% - 95%</td></tr>
             <tr><th scope="row">5</th><td>Chạy ổn định</td><td>Không treo hay tắt nguồn trong quá trình thử</td></tr>
           </tbody>
         </table>
       </div>
-      <div class="callout" style="margin-top:18px;">Đối chứng: tấm nhựa trong không phân cực còn khoảng 85% - 90% ánh sáng, máy vẫn giữ đèn Xanh. Số liệu theo báo cáo của nhóm.</div>
+      <div class="callout" style="margin-top:18px;">Đối chứng tấm nhựa trong giữ được khoảng 85% - 90% ánh sáng nên máy vẫn giữ đèn Xanh.</div>
     </section>
 
     <!-- ===== DỰ PHÒNG 08 ===== -->
@@ -966,23 +939,23 @@
       <h2 class="slide-title">Bốn giới hạn <em>định hình thiết kế</em></h2>
       <div class="grid-2">
         <div class="card">
-          <h3>Nguồn sáng cổ điển</h3>
-          <p>Không có tính chất no-cloning. Đây không phải QKD thương mại, cũng không phải mật mã hậu lượng tử.</p>
+          <h3>Nguồn sáng thường</h3>
+          <p>Không phải đơn photon nên không có hiệu ứng no-cloning; dùng mô phỏng tầm gần.</p>
         </div>
         <div class="card">
-          <h3>Phân cực của laser</h3>
-          <p>Laser bán dẫn có thể phân cực sẵn; phải đo độ đồng đều cường độ theo góc kính Alice trước khi vận hành.</p>
+          <h3>Phân cực laser</h3>
+          <p>Laser bán dẫn có thể phân cực sẵn nên cần kiểm tra độ đồng đều trước khi chạy.</p>
         </div>
         <div class="card">
           <h3>Linh kiện phổ thông</h3>
-          <p>Phim LCD rò sáng ở 90°, LDR đáp ứng chậm, bánh răng in 3D có độ rơ, servo cần nguồn riêng và quay lần lượt.</p>
+          <p>Phim LCD rò sáng ở 90°, LDR hồi chậm, bánh răng nhựa 3D có độ rơ nên quay một chiều.</p>
         </div>
         <div class="card">
-          <h3>Ánh sáng phòng</h3>
-          <p>Làm tăng nền sáng ở cảm biến; cần phễu chắn đen mờ và đo trừ nền tối trước mỗi phiên.</p>
+          <h3>Đèn trần phòng</h3>
+          <p>Làm tăng nền sáng nên cần phễu đen chắn sáng và đo trừ nền trước khi chạy.</p>
         </div>
       </div>
-      <div class="callout" style="margin-top:18px;">Phạm vi bảo vệ chỉ là <strong>khâu trao đổi khoá trên đường quang</strong>, không thay thế bảo mật hệ điều hành trên máy tính.</div>
+      <div class="callout" style="margin-top:18px;">Hệ thống chỉ bảo vệ khâu tạo khoá trên đường quang, không thay bảo mật hệ điều hành trên máy tính.</div>
     </section>
 
   </div>
