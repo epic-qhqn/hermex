@@ -1,6 +1,8 @@
 (function (window) {
   let current = 0;
   let slides = [];
+  let mainCount = 0;
+  function isBackup(el) { return /Dự phòng/.test(el.getAttribute('data-section') || ''); }
 
   function initDeck() {
     slides = Array.from(document.querySelectorAll('.slide'));
@@ -8,7 +10,8 @@
 
     // Tong so slide tinh tu noi dung that, khong phu thuoc so ghi san trong HTML
     const countEl = document.getElementById('slideCount');
-    if (countEl) countEl.textContent = 'SLIDE 01 / ' + slides.length;
+    mainCount = slides.filter(function (x) { return !isBackup(x); }).length;
+    if (countEl) countEl.textContent = 'SLIDE 01 / ' + mainCount;
 
     goTo(0, false); // Không phát âm thanh ở lần tải trang đầu tiên
 
@@ -69,15 +72,16 @@
     }
 
     const slideCountEl = document.getElementById('slideCount');
+    const backup = isBackup(slides[current]);
+    const total = backup ? slides.length - mainCount : mainCount;
+    const pos = backup ? current + 1 - mainCount : current + 1;
     if (slideCountEl) {
-      slideCountEl.textContent =
-        'SLIDE ' + String(current + 1).padStart(2, '0') + ' / ' + slides.length;
+      slideCountEl.textContent = (backup ? 'DỰ PHÒNG ' : 'SLIDE ') + String(pos).padStart(2, '0') + ' / ' + total;
     }
 
     const progressFillEl = document.getElementById('progressFill');
     if (progressFillEl) {
-      progressFillEl.style.width =
-        ((current + 1) / slides.length * 100) + '%';
+      progressFillEl.style.width = (pos / total * 100) + '%';
     }
 
     document.dispatchEvent(new CustomEvent('hermex:slide', { detail: { index: current } }));

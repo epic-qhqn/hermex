@@ -47,6 +47,21 @@
     .slide.slide .t-w4 th:nth-child(2){width:30%;}
     .slide.slide .t-w4 th:nth-child(3){width:20%;}
     .slide.slide .t-w4 th:nth-child(4){width:28%;}
+
+    /* Chỉ báo bốn bước của phần cơ sở lý thuyết */
+    .theory-steps{display:flex !important; flex-direction:column; align-items:center; gap:10px; margin-bottom:18px !important; --c:currentColor;}
+    .theory-steps .ts-label{font-style:normal; font-weight:700; font-size:.9rem; letter-spacing:.18em; text-transform:uppercase; opacity:.85;}
+    .theory-steps ol{list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(4,1fr); width:max-content; max-width:100%; align-items:start;}
+    .theory-steps li{position:relative; display:flex; flex-direction:column; align-items:center; gap:6px; padding:0 22px; opacity:.62;}
+    .theory-steps li + li::before{content:""; position:absolute; top:22px; right:calc(50% + 24px); width:calc(100% - 48px); height:3px; border-radius:2px; background:var(--c); opacity:.55; z-index:0;}
+    .theory-steps li b{position:relative; z-index:1; display:grid; place-items:center; width:46px; height:46px; border-radius:50%; font:800 1.4rem/1 var(--font-display); border:3px solid var(--c); background:transparent; color:var(--c);}
+    .theory-steps li span{white-space:nowrap; font-size:.98rem; font-weight:600; line-height:1.2; text-align:center; letter-spacing:0;}
+    .theory-steps li.on{opacity:1;}
+    .theory-steps li.on b{width:58px; height:58px; margin:-6px 0; font-size:1.8rem; background:var(--night); color:#FFFFFF; border-color:var(--c); box-shadow:0 0 0 4px rgba(255,255,255,.28), 4px 4px 0 rgba(0,0,0,.28);}
+    .theory-steps li.on span{font-weight:800; font-size:1.02rem;}
+    .theory-steps li.on::before{right:calc(50% + 35px); width:calc(100% - 59px);}
+    .theory-steps li.on + li::before{width:calc(100% - 59px);}
+    .theory-steps li.on ~ li::before{opacity:.3;}
   </style>
 </head>
 
@@ -183,7 +198,100 @@
     </section>
 
     <!-- ===== SLIDE 07 ===== -->
-    <section class="slide" data-section="2. Ba lớp bảo mật">
+    <section class="slide" data-section="2. Cơ sở lý thuyết">
+      <div class="eyebrow theory-steps" aria-label="Cơ sở lý thuyết, bước 1 trên 4"><em class="ts-label">Cơ sở lý thuyết</em><ol><li class="on" aria-current="step"><b>1</b><span>Chồng chất</span></li><li><b>2</b><span>Đo lường</span></li><li><b>3</b><span>Không nhân bản</span></li><li><b>4</b><span>Bốn góc phân cực</span></li></ol></div>
+      <h2 class="slide-title">Chồng chất lượng tử <em>(superposition)</em></h2>
+      <p class="lead">Một photon phân cực không tồn tại ở một hướng cố định cho tới khi bị đo. Trạng thái phân cực ban đầu là một chồng chập đồng thời của các trạng thái khả dĩ, được mô tả bằng biên độ xác suất xác định.</p>
+      <div class="grid-2" style="margin-bottom:18px;">
+        <div class="card">
+          <h3>Trước thời điểm đo</h3>
+          <p>Photon tồn tại đồng thời ở cả hai trạng thái khả dĩ. Không một thiết bị nào có thể xác định trước hướng phân cực mà không can thiệp vào hệ thống.</p>
+        </div>
+        <div class="card">
+          <h3>Khi thực hiện phép đo</h3>
+          <p>Hệ thống bị sụp đổ (wavefunction collapse) về một trạng thái phân cực duy nhất tương ứng với góc của kính lọc đo lường.</p>
+        </div>
+      </div>
+      <div class="callout">Bản chất lượng tử: câu hỏi "photon đang phân cực theo hướng nào" chỉ có câu trả lời xác định sau khi phép đo thực tế diễn ra.</div>
+    </section>
+
+    <!-- ===== SLIDE 08 ===== -->
+    <section class="slide" data-section="2. Cơ sở lý thuyết">
+      <div class="eyebrow theory-steps" aria-label="Cơ sở lý thuyết, bước 2 trên 4"><em class="ts-label">Cơ sở lý thuyết</em><ol><li><b>1</b><span>Chồng chất</span></li><li class="on" aria-current="step"><b>2</b><span>Đo lường</span></li><li><b>3</b><span>Không nhân bản</span></li><li><b>4</b><span>Bốn góc phân cực</span></li></ol></div>
+      <h2 class="slide-title">Đo lường làm <em>sụp đổ</em> trạng thái</h2>
+      <p class="lead">Khi đo một photon bằng một kính lọc phân cực (basis), trạng thái superposition sụp đổ (collapse)
+        về một trong hai kết quả khả dĩ của basis đó.</p>
+      <ul class="keylist keylist-grid">
+        <li><strong>Đo đúng basis:</strong> kết quả luôn khớp với giá trị Alice đã gửi.</li>
+        <li><strong>Đo sai basis</strong> (ví dụ Alice dùng basis ngang/dọc nhưng Bob đo bằng basis chéo): kết quả
+          collapse về một trong hai giá trị với xác suất 50/50, hoàn toàn độc lập với giá trị Alice đã chuẩn bị ban đầu.
+        </li>
+      </ul>
+      <div class="callout">Đây chính là cơ sở vật lý cho bước sifting: chỉ những lần basis trùng nhau mới cho kết quả
+        đáng tin cậy.</div>
+    </section>
+
+    <!-- ===== SLIDE 09 ===== -->
+    <section class="slide" data-section="2. Cơ sở lý thuyết">
+      <div class="side-glyph" style="--rot:-16deg;" aria-hidden="true"><svg viewBox="0 0 200 200" width="300"
+          height="300">
+          <circle cx="100" cy="100" r="86" fill="none" stroke="var(--accent-deep)" stroke-width="1.4" />
+          <circle cx="100" cy="100" r="86" fill="none" stroke="var(--line)" stroke-width="1" stroke-dasharray="2 7" />
+          <line x1="100" y1="100" x2="100" y2="20" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round" />
+          <line x1="100" y1="100" x2="100" y2="20" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round"
+            transform="rotate(45 100 100)" />
+          <line x1="100" y1="100" x2="100" y2="20" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round"
+            transform="rotate(90 100 100)" />
+          <line x1="100" y1="100" x2="100" y2="20" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round"
+            transform="rotate(135 100 100)" />
+          <circle cx="100" cy="100" r="7" fill="var(--accent-deep)" />
+        </svg></div>
+      <div class="eyebrow theory-steps" aria-label="Cơ sở lý thuyết, bước 3 trên 4"><em class="ts-label">Cơ sở lý thuyết</em><ol><li><b>1</b><span>Chồng chất</span></li><li><b>2</b><span>Đo lường</span></li><li class="on" aria-current="step"><b>3</b><span>Không nhân bản</span></li><li><b>4</b><span>Bốn góc phân cực</span></li></ol></div>
+      <h2 class="slide-title">Định lý <em>không nhân bản</em> (No-Cloning)</h2>
+      <p class="lead">Nền tảng bảo mật của QKD bắt nguồn từ định lý No-Cloning (Wootters &amp; Zurek, 1982): không một quy luật vật lý nào cho phép sao chép hoàn hảo một trạng thái lượng tử chưa biết trước mà không phá huỷ bản gốc.</p>
+      <div class="grid-2" style="margin-bottom:18px;">
+        <div class="card">
+          <h3>Truyền tin cổ điển (Classical)</h3>
+          <p>Kẻ nghe lén (Eve) dễ dàng sao chép luồng bit 0/1 trên dây dẫn hoặc sóng vô tuyến mà không làm suy chuyển bản tin gốc. Người nhận hoàn toàn không thể phát hiện.</p>
+        </div>
+        <div class="card">
+          <h3>Kênh lượng tử (Quantum)</h3>
+          <p>Eve không thể "nhân bản" photon để giữ lại 1 bản rồi gửi tiếp 1 bản. Muốn biết thông tin, Eve buộc phải đo trực tiếp - và phép đo này sẽ làm thay đổi trạng thái photon tới Bob.</p>
+        </div>
+      </div>
+      <div class="callout">Hệ quả cốt lõi: Trong thế giới lượng tử, <strong>kẻ nghe lén không thể tàng hình</strong> - mọi nỗ lực trộm thông tin đều tự động để lại dấu vết sai số QBER.</div>
+    </section>
+
+    <!-- ===== SLIDE 10 ===== -->
+    <section class="slide" data-section="2. Cơ sở lý thuyết">
+      <div class="eyebrow theory-steps" aria-label="Cơ sở lý thuyết, bước 4 trên 4"><em class="ts-label">Cơ sở lý thuyết</em><ol><li><b>1</b><span>Chồng chất</span></li><li><b>2</b><span>Đo lường</span></li><li><b>3</b><span>Không nhân bản</span></li><li class="on" aria-current="step"><b>4</b><span>Bốn góc phân cực</span></li></ol></div>
+      <h2 class="slide-title">Bốn góc, <em>bốn trạng thái</em> phân cực</h2>
+      <p class="lead">Trong BB84 nguyên bản, hai basis được dùng là basis ngang/dọc (0°/90°) và basis chéo (45°/135°) -
+        bốn hướng phân cực cụ thể mà một nguồn sáng phân cực tuyến tính có thể tạo ra.</p>
+      <div class="grid-4">
+        <div class="stat card">
+          <div class="num">0°</div>
+          <div class="label">basis ngang/dọc - bit 0</div>
+        </div>
+        <div class="stat card">
+          <div class="num">45°</div>
+          <div class="label">basis chéo - bit 0</div>
+        </div>
+        <div class="stat card">
+          <div class="num">90°</div>
+          <div class="label">basis ngang/dọc - bit 1</div>
+        </div>
+        <div class="stat card">
+          <div class="num">135°</div>
+          <div class="label">basis chéo - bit 1</div>
+        </div>
+      </div>
+      <div class="callout" style="margin-top:20px;">Đây chính là lý do Hermex chọn đúng bốn góc servo 0°/45°/90°/135°:
+        không phải con số tuỳ ý, mà là ánh xạ trực tiếp từ bốn trạng thái phân cực mà giao thức BB84 gốc sử dụng.</div>
+    </section>
+
+    <!-- ===== SLIDE 11 ===== -->
+    <section class="slide" data-section="3. Ba lớp bảo mật">
       <div class="eyebrow">Cách hệ thống bảo mật dữ liệu</div>
       <h2 class="slide-title">Ba lớp bảo vệ <em>nối tiếp nhau</em></h2>
       <div class="grid-3">
@@ -193,8 +301,8 @@
       </div>
     </section>
 
-    <!-- ===== SLIDE 08 ===== -->
-    <section class="slide" data-section="2. Ba lớp bảo mật">
+    <!-- ===== SLIDE 12 ===== -->
+    <section class="slide" data-section="3. Ba lớp bảo mật">
       <div class="eyebrow">Lớp 1 - Định luật Malus</div>
       <h2 class="slide-title">Nguyên lý quang học & <em>định luật Malus</em></h2>
       <div class="diagram-frame">
@@ -239,8 +347,8 @@
         liên tục theo hàm cos², không phải nhảy đột ngột từ 100% xuống 0%.</div>
     </section>
 
-    <!-- ===== SLIDE 09 ===== -->
-    <section class="slide" data-section="2. Ba lớp bảo mật">
+    <!-- ===== SLIDE 13 ===== -->
+    <section class="slide" data-section="3. Ba lớp bảo mật">
       <div class="eyebrow">Lớp 1 - Mã hoá bit thành góc quay</div>
       <h2 class="slide-title">Servo <em>mã hoá</em> cặp (basis, bit) thành một góc quay</h2>
       <p class="lead">Cặp giá trị (basis, bit) vừa sinh được ánh xạ sang đúng một trong bốn góc servo cố định - đây là
@@ -265,8 +373,8 @@
       </div>
     </section>
 
-    <!-- ===== SLIDE 10 ===== -->
-    <section class="slide" data-section="2. Ba lớp bảo mật">
+    <!-- ===== SLIDE 14 ===== -->
+    <section class="slide" data-section="3. Ba lớp bảo mật">
       <div class="eyebrow">Lớp 1 - Lọc khoá</div>
       <h2 class="slide-title">So sánh basis công khai - <em>lọc khoá (sifting)</em></h2>
       <p class="lead">Qua mạng nội bộ, hai máy chỉ trao đổi tên nhóm góc đã chọn, một phần bit mẫu để kiểm tra lỗi (kiểm xong là bỏ) và thông tin sửa lỗi. Những bit giữ làm khoá <strong>không được gửi đi</strong>.
@@ -277,8 +385,8 @@
           style="font-family:var(--font-mono); color:var(--accent-deep);">qkd_logic.py</code>.</div>
     </section>
 
-    <!-- ===== SLIDE 11 ===== -->
-    <section class="slide" data-section="2. Ba lớp bảo mật">
+    <!-- ===== SLIDE 15 ===== -->
+    <section class="slide" data-section="3. Ba lớp bảo mật">
       <div class="eyebrow">Lớp 2 - Tỷ lệ lỗi bit (QBER)</div>
       <h2 class="slide-title">Tính <em>QBER</em> - quyết định giữ hay huỷ khoá</h2>
       <p class="lead">Một phần khoá đã sift được trích ra để công khai so sánh giữa hai bên, tính tỷ lệ lỗi bit lượng tử
@@ -297,8 +405,8 @@
       </div>
     </section>
 
-    <!-- ===== SLIDE 12 ===== -->
-    <section class="slide" data-section="2. Ba lớp bảo mật">
+    <!-- ===== SLIDE 16 ===== -->
+    <section class="slide" data-section="3. Ba lớp bảo mật">
       <div class="eyebrow">Lớp 2 - Chỉ số thứ hai: độ giảm sáng</div>
       <h2 class="slide-title">Điểm mù <em>22,5°</em> và chỉ số thứ hai L</h2>
       <div class="cmp-wrap">
@@ -317,8 +425,8 @@
       <div class="callout" style="margin-top:18px;">Ở 22,5° ánh sáng chỉ giảm khoảng 27% nên Bob vẫn đọc đúng bit. Vì vậy hệ thống cần thêm L: độ sáng đã trừ nền tối chia cho cực đại đã hiệu chuẩn, tính trên các lượt bit 0 trong mẫu công bố. Con số 25% ở đây khác cơ chế với tấn công chặn và gửi lại.</div>
     </section>
 
-    <!-- ===== SLIDE 13 ===== -->
-    <section class="slide" data-section="2. Ba lớp bảo mật">
+    <!-- ===== SLIDE 17 ===== -->
+    <section class="slide" data-section="3. Ba lớp bảo mật">
       <div class="eyebrow">Lớp 2 - Ba màu đèn</div>
       <h2 class="slide-title">Giám sát kênh: <em>ba trạng thái</em></h2>
       <div class="cmp-wrap">
@@ -335,8 +443,8 @@
       <p class="fig-caption">Kết quả kiểm chứng ba trạng thái ở phần 5.</p>
     </section>
 
-    <!-- ===== SLIDE 14 ===== -->
-    <section class="slide" data-section="2. Ba lớp bảo mật">
+    <!-- ===== SLIDE 18 ===== -->
+    <section class="slide" data-section="3. Ba lớp bảo mật">
       <div class="eyebrow">Lớp 3 - Mã hoá tệp</div>
       <h2 class="slide-title">Từ khoá thô đến <em>tệp được mã hoá</em></h2>
       <div class="grid-2">
@@ -362,8 +470,8 @@
       <div class="callout" style="margin-top:18px;">Trên mạng LAN không truyền góc quay hay bit thô. Chế độ trình diễn chỉ khoảng 50 lượt nên khoá ngắn, chủ yếu minh hoạ quy trình; dùng thật cần gom đủ khoá 128 hoặc 256 bit. QKD không tự xác thực kênh công khai, nên khi mở rộng cần thêm bước xác thực.</div>
     </section>
 
-    <!-- ===== SLIDE 15 ===== -->
-    <section class="slide" data-section="3. Chế tạo &amp; sửa lỗi">
+    <!-- ===== SLIDE 19 ===== -->
+    <section class="slide" data-section="4. Chế tạo &amp; sửa lỗi">
       <div class="eyebrow">Bảng kê linh kiện</div>
       <h2 class="slide-title">Trang thiết bị và <em>chi phí chế tạo</em></h2>
       <div class="cmp-wrap">
@@ -384,8 +492,8 @@
       <div class="callout" style="margin-top:12px;">Chỉ tiêu T1: tổng chi phí không quá 1.000.000 đồng. Chi phí thực tế là 837.000 đồng.</div>
     </section>
 
-    <!-- ===== SLIDE 16 ===== -->
-    <section class="slide" data-section="3. Chế tạo &amp; sửa lỗi">
+    <!-- ===== SLIDE 20 ===== -->
+    <section class="slide" data-section="4. Chế tạo &amp; sửa lỗi">
       <div class="eyebrow">Thiết kế cơ khí</div>
       <h2 class="slide-title">Khung nhôm 2040 và <em>các cụm khoá trên rãnh</em></h2>
       <div class="grid-2">
@@ -411,24 +519,24 @@
       <div class="callout" style="margin-top:18px;">An toàn: laser đỏ Class 2 đặt ngang ở độ cao thấp, không đặt vật kim loại phản xạ trên đường tia, quay lần lượt từng servo và đo thông mạch trước khi cấp nguồn.</div>
     </section>
 
-    <!-- ===== SLIDE 17 ===== -->
-    <section class="slide slide-3d" data-section="3. Chế tạo &amp; sửa lỗi">
+    <!-- ===== SLIDE 21 ===== -->
+    <section class="slide slide-3d" data-section="4. Chế tạo &amp; sửa lỗi">
       <div class="eyebrow">Bản thiết kế</div>
       <h2 class="slide-title">Mô hình <em>3D</em> của sa bàn</h2>
       <div data-mo-hinh></div>
       <p class="fig-caption">Hình dựng từ mã FreeCAD của nhóm, chưa phải ảnh chụp sa bàn đã lắp.</p>
     </section>
 
-    <!-- ===== SLIDE 18 ===== -->
-    <section class="slide slide-proto" data-section="3. Chế tạo &amp; sửa lỗi">
+    <!-- ===== SLIDE 22 ===== -->
+    <section class="slide slide-proto" data-section="4. Chế tạo &amp; sửa lỗi">
       <div class="eyebrow">Sản phẩm thực tế</div>
       <h2 class="slide-title">Ảnh <em>nguyên mẫu</em> Hermex</h2>
       <img class="proto-photo" src="assets/images/nguyen-mau.jpg" alt="Nguyên mẫu Hermex: hai trạm kính phân cực quay bằng servo và bánh răng, tấm chắn đỏ ở giữa, lắp trên thanh nhôm định hình" loading="lazy">
       <p class="fig-caption">Ảnh chụp nguyên mẫu: hai trạm quay kính phân cực bằng servo và bánh răng in 3D trên thanh nhôm định hình, khe chèn ở giữa.</p>
     </section>
 
-    <!-- ===== SLIDE 19 ===== -->
-    <section class="slide slide-wiring" data-section="3. Chế tạo &amp; sửa lỗi">
+    <!-- ===== SLIDE 23 ===== -->
+    <section class="slide slide-wiring" data-section="4. Chế tạo &amp; sửa lỗi">
       <div class="eyebrow">Sơ đồ đấu nối</div>
       <h2 class="slide-title">Hàn dây trực tiếp, <em>chia nguồn và lọc nhiễu</em></h2>
       <div class="wv" data-wiring>
@@ -441,8 +549,8 @@
       </div>
     </section>
 
-    <!-- ===== SLIDE 20 ===== -->
-    <section class="slide" data-section="3. Chế tạo &amp; sửa lỗi">
+    <!-- ===== SLIDE 24 ===== -->
+    <section class="slide" data-section="4. Chế tạo &amp; sửa lỗi">
       <div class="eyebrow">Phân công trong nhóm</div>
       <h2 class="slide-title">Hai thành viên, <em>hai mảng việc</em></h2>
       <div class="grid-2">
@@ -452,8 +560,8 @@
       <div class="callout" style="margin-top:18px;">Phần code có công cụ AI hỗ trợ, khai báo tại Phụ lục VI. Nhóm tự chạy thử, kiểm tra và hiệu chỉnh.</div>
     </section>
 
-    <!-- ===== SLIDE 21 ===== -->
-    <section class="slide" data-section="3. Chế tạo &amp; sửa lỗi">
+    <!-- ===== SLIDE 25 ===== -->
+    <section class="slide" data-section="4. Chế tạo &amp; sửa lỗi">
       <div class="eyebrow">Chế tạo nguyên mẫu</div>
       <h2 class="slide-title">Hai trạm, mỗi trạm một <em>ESP32-C3</em> và một servo</h2>
       <div class="arch-grid">
@@ -485,8 +593,8 @@
       <p class="fig-caption" style="margin-top:12px;">Thông số lấy từ mã nguồn firmware và sơ đồ đấu nối của nhóm.</p>
     </section>
 
-    <!-- ===== SLIDE 22 ===== -->
-    <section class="slide" data-section="3. Chế tạo &amp; sửa lỗi">
+    <!-- ===== SLIDE 26 ===== -->
+    <section class="slide" data-section="4. Chế tạo &amp; sửa lỗi">
       <div class="eyebrow">Phần mềm máy tính</div>
       <h2 class="slide-title">Giao diện PyQt6 trên <em>hai máy tính nối mạng cục bộ</em></h2>
       <div class="grid-3">
@@ -497,8 +605,8 @@
       <div class="callout" style="margin-top:18px;">Kết quả chạy trên phần cứng được trình bày ở các trang kết quả TN1-TN5.</div>
     </section>
 
-    <!-- ===== SLIDE 23 ===== -->
-    <section class="slide" data-section="3. Chế tạo &amp; sửa lỗi">
+    <!-- ===== SLIDE 27 ===== -->
+    <section class="slide" data-section="4. Chế tạo &amp; sửa lỗi">
       <div class="eyebrow">Phương pháp hiệu chuẩn</div>
       <h2 class="slide-title">Tự hiệu chuẩn <em>góc hai chiều</em></h2>
       <div class="grid-3">
@@ -508,8 +616,8 @@
       </div>
     </section>
 
-    <!-- ===== SLIDE 24 ===== -->
-    <section class="slide" data-section="3. Chế tạo &amp; sửa lỗi">
+    <!-- ===== SLIDE 28 ===== -->
+    <section class="slide" data-section="4. Chế tạo &amp; sửa lỗi">
       <div class="eyebrow">Thử nghiệm và khắc phục</div>
       <h2 class="slide-title">Hai lỗi <em>gặp khi chạy thử</em></h2>
       <div class="cmp-wrap">
@@ -523,8 +631,8 @@
       </div>
     </section>
 
-    <!-- ===== SLIDE 25 ===== -->
-    <section class="slide" data-section="4. Demo trực tiếp">
+    <!-- ===== SLIDE 29 ===== -->
+    <section class="slide" data-section="5. Demo trực tiếp">
       <div class="eyebrow">Demo trực tiếp</div>
       <h2 class="slide-title">Ba tình huống <em>sát ngoài đời</em></h2>
       <div class="cmp-wrap">
@@ -540,8 +648,8 @@
       <div class="callout" style="margin-top:18px;">Trong lúc máy chạy, nhìn nhật ký mạng: không có tệp gốc hay bit giữ làm khoá gửi trần qua Wi-Fi.</div>
     </section>
 
-    <!-- ===== SLIDE 26 ===== -->
-    <section class="slide" data-section="5. Kết quả &amp; hướng phát triển">
+    <!-- ===== SLIDE 30 ===== -->
+    <section class="slide" data-section="6. Kết quả &amp; hướng phát triển">
       <div class="eyebrow">Kết quả TN3</div>
       <h2 class="slide-title">Kênh sạch: <em>QBER nền dưới 5%</em></h2>
       <div class="cmp-wrap">
@@ -556,8 +664,8 @@
       <div class="callout" style="margin-top:18px;">Mỗi điều kiện 5 phiên × 150 lượt. Số liệu theo báo cáo của nhóm, đo từ 26/11 đến 03/12/2026.</div>
     </section>
 
-    <!-- ===== SLIDE 27 ===== -->
-    <section class="slide" data-section="5. Kết quả &amp; hướng phát triển">
+    <!-- ===== SLIDE 31 ===== -->
+    <section class="slide" data-section="6. Kết quả &amp; hướng phát triển">
       <div class="eyebrow">Kết quả TN5</div>
       <h2 class="slide-title">Truyền tệp thật <em>trên hai máy</em></h2>
       <div class="cmp-wrap">
@@ -573,8 +681,8 @@
       <div class="callout" style="margin-top:18px;">Tệp ảnh, PDF, văn bản. Trình diễn 38 ± 4 s; thực nghiệm 112 ± 8 s; không lần nào khởi động lại. Số liệu theo báo cáo của nhóm, đo từ 26/11 đến 03/12/2026.</div>
     </section>
 
-    <!-- ===== SLIDE 28 ===== -->
-    <section class="slide" data-section="5. Kết quả &amp; hướng phát triển">
+    <!-- ===== SLIDE 32 ===== -->
+    <section class="slide" data-section="6. Kết quả &amp; hướng phát triển">
       <div class="eyebrow">Kết quả TN4</div>
       <h2 class="slide-title">Can thiệp ở khe giữa: <em>ba trạng thái</em></h2>
       <div class="cmp-wrap">
@@ -594,8 +702,8 @@
       <div class="callout" style="margin-top:18px;">Ngưỡng chốt: Vàng khi L &lt; 0,10; Đỏ khi QBER &gt; 12% hoặc L &lt; 0,78. Phát hiện đúng 96%, báo nhầm 4%. Số liệu theo báo cáo của nhóm, đo từ 26/11 đến 03/12/2026.</div>
     </section>
 
-    <!-- ===== SLIDE 29 ===== -->
-    <section class="slide" data-section="5. Kết quả &amp; hướng phát triển">
+    <!-- ===== SLIDE 33 ===== -->
+    <section class="slide" data-section="6. Kết quả &amp; hướng phát triển">
       <div class="eyebrow">Tác động & khả năng ứng dụng</div>
       <h2 class="slide-title">Ba ứng dụng và <em>khả năng tái lập</em></h2>
       <div class="grid-2">
@@ -619,8 +727,8 @@
       <div class="callout" style="margin-top:18px;">Chưa khảo sát chính thức có phiếu đồng ý, nên chưa kết luận về hiệu quả học tập.</div>
     </section>
 
-    <!-- ===== SLIDE 30 ===== -->
-    <section class="slide" data-section="5. Kết quả &amp; hướng phát triển">
+    <!-- ===== SLIDE 34 ===== -->
+    <section class="slide" data-section="6. Kết quả &amp; hướng phát triển">
       <div class="eyebrow">Kế thừa & đóng góp mới</div>
       <h2 class="slide-title">Nhóm dùng lại gì, và <em>phát triển gì</em></h2>
       <div class="grid-2">
@@ -645,8 +753,8 @@
       <div class="callout" style="margin-top:18px;">Việc dùng công cụ số và AI để hỗ trợ lập trình, dựng hình 3D hoặc rà soát được kê khai tại Phụ lục VI.</div>
     </section>
 
-    <!-- ===== SLIDE 31 ===== -->
-    <section class="slide" data-section="5. Kết quả &amp; hướng phát triển">
+    <!-- ===== SLIDE 35 ===== -->
+    <section class="slide" data-section="6. Kết quả &amp; hướng phát triển">
       <div class="eyebrow">Giới hạn và hướng phát triển</div>
       <h2 class="slide-title">Bốn hạn chế, <em>ba bước nâng cấp</em></h2>
       <div class="grid-2">
@@ -655,8 +763,8 @@
       </div>
     </section>
 
-    <!-- ===== SLIDE 32 ===== -->
-    <section class="slide" data-section="5. Kết quả &amp; hướng phát triển">
+    <!-- ===== SLIDE 36 ===== -->
+    <section class="slide" data-section="6. Kết quả &amp; hướng phát triển">
       <div class="split">
         <div>
           <div class="eyebrow">Lời kết</div>
@@ -701,7 +809,7 @@
       </div>
     </section>
 
-    <!-- ===== SLIDE 33 ===== -->
+    <!-- ===== SLIDE 37 ===== -->
     <section class="slide layout-sim" data-section="Dự phòng hỏi đáp">
       <div class="eyebrow">Mô phỏng trực tiếp</div>
       <h2 class="slide-title">Chạy thử một <em>phiên trao đổi khoá</em></h2>
@@ -800,7 +908,7 @@
       </p>
     </section>
 
-    <!-- ===== SLIDE 34 ===== -->
+    <!-- ===== SLIDE 38 ===== -->
     <section class="slide" data-section="Dự phòng hỏi đáp">
       <div class="eyebrow">Các phương án đã xem xét</div>
       <h2 class="slide-title">Ba hướng tiếp cận, <em>một phương án được chọn</em></h2>
@@ -839,7 +947,7 @@
         làm được là thử nghiệm kẻ nghe lén.</div>
     </section>
 
-    <!-- ===== SLIDE 35 ===== -->
+    <!-- ===== SLIDE 39 ===== -->
     <section class="slide" data-section="Dự phòng hỏi đáp">
       <div class="eyebrow">Kết quả TN2</div>
       <h2 class="slide-title">Đáp ứng LDR: <em>chọn thời gian chờ 300 ms</em></h2>
@@ -857,7 +965,7 @@
       <div class="callout" style="margin-top:18px;">Tín hiệu đạt 90% mức ổn định sau 150-300 ms. Số liệu theo báo cáo của nhóm, đo từ 26/11 đến 03/12/2026.</div>
     </section>
 
-    <!-- ===== SLIDE 36 ===== -->
+    <!-- ===== SLIDE 40 ===== -->
     <section class="slide" data-section="Dự phòng hỏi đáp">
       <div class="eyebrow">Kết quả TN1</div>
       <h2 class="slide-title">Đặc trưng quang - cơ: <em>ngưỡng theo góc giảm lỗi bit</em></h2>
@@ -876,7 +984,7 @@
       <div class="callout" style="margin-top:18px;">169 cặp góc, lặp 3-5 lần. Số liệu theo báo cáo của nhóm, đo từ 26/11 đến 03/12/2026.</div>
     </section>
 
-    <!-- ===== SLIDE 37 ===== -->
+    <!-- ===== SLIDE 41 ===== -->
     <section class="slide" data-section="Dự phòng hỏi đáp">
       <div class="eyebrow">Đối chiếu yêu cầu</div>
       <h2 class="slide-title">Kết quả so với <em>năm yêu cầu</em></h2>
@@ -895,7 +1003,7 @@
       <div class="callout" style="margin-top:18px;">Đối chứng: tấm nhựa trong không phân cực còn khoảng 85% - 90% ánh sáng, máy vẫn giữ đèn Xanh. Số liệu theo báo cáo của nhóm.</div>
     </section>
 
-    <!-- ===== SLIDE 38 ===== -->
+    <!-- ===== SLIDE 42 ===== -->
     <section class="slide" data-section="Dự phòng hỏi đáp">
       <div class="eyebrow">Ràng buộc kỹ thuật</div>
       <h2 class="slide-title">Bốn giới hạn <em>định hình thiết kế</em></h2>
@@ -918,99 +1026,6 @@
         </div>
       </div>
       <div class="callout" style="margin-top:18px;">Phạm vi bảo vệ chỉ là <strong>khâu trao đổi khoá trên đường quang</strong>, không thay thế bảo mật hệ điều hành trên máy tính.</div>
-    </section>
-
-    <!-- ===== SLIDE 39 ===== -->
-    <section class="slide" data-section="Dự phòng hỏi đáp">
-      <div class="eyebrow">Cơ sở lý thuyết - 1 / 4</div>
-      <h2 class="slide-title">Chồng chất lượng tử <em>(superposition)</em></h2>
-      <p class="lead">Một photon phân cực không tồn tại ở một hướng cố định cho tới khi bị đo. Trạng thái phân cực ban đầu là một chồng chập đồng thời của các trạng thái khả dĩ, được mô tả bằng biên độ xác suất xác định.</p>
-      <div class="grid-2" style="margin-bottom:18px;">
-        <div class="card">
-          <h3>Trước thời điểm đo</h3>
-          <p>Photon tồn tại đồng thời ở cả hai trạng thái khả dĩ. Không một thiết bị nào có thể xác định trước hướng phân cực mà không can thiệp vào hệ thống.</p>
-        </div>
-        <div class="card">
-          <h3>Khi thực hiện phép đo</h3>
-          <p>Hệ thống bị sụp đổ (wavefunction collapse) về một trạng thái phân cực duy nhất tương ứng với góc của kính lọc đo lường.</p>
-        </div>
-      </div>
-      <div class="callout">Bản chất lượng tử: câu hỏi "photon đang phân cực theo hướng nào" chỉ có câu trả lời xác định sau khi phép đo thực tế diễn ra.</div>
-    </section>
-
-    <!-- ===== SLIDE 40 ===== -->
-    <section class="slide" data-section="Dự phòng hỏi đáp">
-      <div class="eyebrow">Cơ sở lý thuyết - 2 / 4</div>
-      <h2 class="slide-title">Đo lường làm <em>sụp đổ</em> trạng thái</h2>
-      <p class="lead">Khi đo một photon bằng một kính lọc phân cực (basis), trạng thái superposition sụp đổ (collapse)
-        về một trong hai kết quả khả dĩ của basis đó.</p>
-      <ul class="keylist keylist-grid">
-        <li><strong>Đo đúng basis:</strong> kết quả luôn khớp với giá trị Alice đã gửi.</li>
-        <li><strong>Đo sai basis</strong> (ví dụ Alice dùng basis ngang/dọc nhưng Bob đo bằng basis chéo): kết quả
-          collapse về một trong hai giá trị với xác suất 50/50, hoàn toàn độc lập với giá trị Alice đã chuẩn bị ban đầu.
-        </li>
-      </ul>
-      <div class="callout">Đây chính là cơ sở vật lý cho bước sifting: chỉ những lần basis trùng nhau mới cho kết quả
-        đáng tin cậy.</div>
-    </section>
-
-    <!-- ===== SLIDE 41 ===== -->
-    <section class="slide" data-section="Dự phòng hỏi đáp">
-      <div class="side-glyph" style="--rot:-16deg;" aria-hidden="true"><svg viewBox="0 0 200 200" width="300"
-          height="300">
-          <circle cx="100" cy="100" r="86" fill="none" stroke="var(--accent-deep)" stroke-width="1.4" />
-          <circle cx="100" cy="100" r="86" fill="none" stroke="var(--line)" stroke-width="1" stroke-dasharray="2 7" />
-          <line x1="100" y1="100" x2="100" y2="20" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round" />
-          <line x1="100" y1="100" x2="100" y2="20" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round"
-            transform="rotate(45 100 100)" />
-          <line x1="100" y1="100" x2="100" y2="20" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round"
-            transform="rotate(90 100 100)" />
-          <line x1="100" y1="100" x2="100" y2="20" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round"
-            transform="rotate(135 100 100)" />
-          <circle cx="100" cy="100" r="7" fill="var(--accent-deep)" />
-        </svg></div>
-      <div class="eyebrow">Cơ sở lý thuyết - 3 / 4</div>
-      <h2 class="slide-title">Định lý <em>không nhân bản</em> (No-Cloning)</h2>
-      <p class="lead">Nền tảng bảo mật của QKD bắt nguồn từ định lý No-Cloning (Wootters &amp; Zurek, 1982): không một quy luật vật lý nào cho phép sao chép hoàn hảo một trạng thái lượng tử chưa biết trước mà không phá huỷ bản gốc.</p>
-      <div class="grid-2" style="margin-bottom:18px;">
-        <div class="card">
-          <h3>Truyền tin cổ điển (Classical)</h3>
-          <p>Kẻ nghe lén (Eve) dễ dàng sao chép luồng bit 0/1 trên dây dẫn hoặc sóng vô tuyến mà không làm suy chuyển bản tin gốc. Người nhận hoàn toàn không thể phát hiện.</p>
-        </div>
-        <div class="card">
-          <h3>Kênh lượng tử (Quantum)</h3>
-          <p>Eve không thể "nhân bản" photon để giữ lại 1 bản rồi gửi tiếp 1 bản. Muốn biết thông tin, Eve buộc phải đo trực tiếp - và phép đo này sẽ làm thay đổi trạng thái photon tới Bob.</p>
-        </div>
-      </div>
-      <div class="callout">Hệ quả cốt lõi: Trong thế giới lượng tử, <strong>kẻ nghe lén không thể tàng hình</strong> - mọi nỗ lực trộm thông tin đều tự động để lại dấu vết sai số QBER.</div>
-    </section>
-
-    <!-- ===== SLIDE 42 ===== -->
-    <section class="slide" data-section="Dự phòng hỏi đáp">
-      <div class="eyebrow">Cơ sở lý thuyết - 4 / 4</div>
-      <h2 class="slide-title">Bốn góc, <em>bốn trạng thái</em> phân cực</h2>
-      <p class="lead">Trong BB84 nguyên bản, hai basis được dùng là basis ngang/dọc (0°/90°) và basis chéo (45°/135°) -
-        bốn hướng phân cực cụ thể mà một nguồn sáng phân cực tuyến tính có thể tạo ra.</p>
-      <div class="grid-4">
-        <div class="stat card">
-          <div class="num">0°</div>
-          <div class="label">basis ngang/dọc - bit 0</div>
-        </div>
-        <div class="stat card">
-          <div class="num">45°</div>
-          <div class="label">basis chéo - bit 0</div>
-        </div>
-        <div class="stat card">
-          <div class="num">90°</div>
-          <div class="label">basis ngang/dọc - bit 1</div>
-        </div>
-        <div class="stat card">
-          <div class="num">135°</div>
-          <div class="label">basis chéo - bit 1</div>
-        </div>
-      </div>
-      <div class="callout" style="margin-top:20px;">Đây chính là lý do Hermex chọn đúng bốn góc servo 0°/45°/90°/135°:
-        không phải con số tuỳ ý, mà là ánh xạ trực tiếp từ bốn trạng thái phân cực mà giao thức BB84 gốc sử dụng.</div>
     </section>
 
     <!-- ===== SLIDE 43 ===== -->
@@ -1734,7 +1749,7 @@
   </div>
 
   <div class="bottom-bar">
-    <div class="slide-count" id="slideCount">SLIDE 01 / 68</div>
+    <div class="slide-count" id="slideCount">SLIDE 01 / 36</div>
     <div class="progress-track">
       <div class="progress-fill" id="progressFill" style="width: 2.0833%;"></div>
     </div>
