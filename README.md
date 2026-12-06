@@ -2,13 +2,13 @@
 
 # HERMEX
 
-**Simulation testbed for a Quantum Key Distribution system.**  
-*Sa bàn mô phỏng hệ thống Quantum Key Distribution theo giao thức BB84.*
+**Quantum Key Distribution demo model based on the BB84 protocol.**  
+*Sa bàn trình diễn phân phối khóa lượng tử theo giao thức BB84.*
 
 ![Python](https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white)
 ![PyQt6](https://img.shields.io/badge/PyQt6-41CD52?style=for-the-badge&logo=qt&logoColor=white)
 ![OpenCV](https://img.shields.io/badge/OpenCV-5C3EE8?style=for-the-badge&logo=opencv&logoColor=white)
-![ESP32](https://img.shields.io/badge/ESP32-E7352C?style=for-the-badge&logo=espressif&logoColor=white)
+![ESP32](https://img.shields.io/badge/ESP32--C3-E7352C?style=for-the-badge&logo=espressif&logoColor=white)
 
 [Tiếng Việt](#tiếng-việt) • [English](#english)
 
@@ -18,320 +18,280 @@
 
 <h2 id="tiếng-việt">Tiếng Việt</h2>
 
-## Giới Thiệu Dự Án
+## Giới thiệu
 
-**Hermex** là một sa bàn quy mô nhỏ, được chế tạo để trình diễn cách một hệ thống **Quantum Key Distribution (QKD)** dựa trên giao thức **BB84** hoạt động trong thực tế. Dự án kết hợp đường truyền quang học mô phỏng với pipeline mã hóa ảnh thực tế, giúp ý tưởng truyền thông lượng tử trở nên trực quan và quan sát được trực tiếp trên hai trạm vật lý.
+**Hermex** là một sa bàn quy mô nhỏ dùng để trình diễn cách hệ thống Quantum Key Distribution hoạt động theo giao thức **BB84**. Thay vì mô phỏng thuần phần mềm, dự án dựng một đường truyền quang thật: chùm laser đi qua hai tấm phim phân cực, mỗi tấm được một servo MG996 xoay đến góc cần thiết, và cảm biến LDR ở phía nhận đo cường độ ánh sáng còn lại. Khóa thu được sau đó được dùng để mã hóa một tệp thật, nên toàn bộ chuỗi từ vật lý đến dữ liệu đều quan sát được trên hai trạm.
 
-> Dự án này tham dự cuộc thi **Khoa học Kỹ thuật**.
+Dự án được thực hiện cho cuộc thi Khoa học Kỹ thuật.
 
+## Nguyên lý hoạt động
 
-## Nguyên Lý Hoạt Động (Giao Thức BB84)
+Alice sinh ngẫu nhiên một chuỗi bit và một chuỗi basis. Với mỗi bit, Alice xoay phim phân cực đến một trong bốn góc: 0° và 90° thuộc basis thẳng, 45° và 135° thuộc basis chéo. Bob chọn ngẫu nhiên basis của mình, xoay phim phân cực của Bob về 0° hoặc 45°, rồi đọc giá trị LDR. Khi hai basis trùng nhau, định luật Malus cho kết quả rõ ràng (sáng hoặc tối), nên Bob suy ra được bit. Khi hai basis lệch nhau, kết quả chỉ là ngẫu nhiên.
 
-Giao thức dựa trên việc hai bên (**Alice** và **Bob**) cùng thống nhất một khóa bí mật chung theo cách mà bất kỳ hành vi nghe lén nào cũng để lại dấu vết:
+Sau lượt truyền, hai trạm công khai so sánh basis (không so sánh giá trị bit) và chỉ giữ lại những vị trí trùng basis, bước này gọi là sifting. Một phần mẫu của khóa đã sift được công bố để tính QBER. Từ QBER và độ sáng trung bình, ứng dụng phân loại kênh thành ba trạng thái:
 
-1. **Truyền tín hiệu:** Alice sinh ngẫu nhiên chuỗi bit và chuỗi cơ sở (basis), truyền từng bit dưới dạng mã hóa lên photon mô phỏng. Board ESP32 tại trạm Alice chuyển lựa chọn basis thành góc quay của động cơ servo.
-2. **Thu nhận tín hiệu:** ESP32 tại trạm Bob đọc giá trị từ cảm biến LDR (đóng vai trò là bộ thu photon).
-3. **Thương lượng cơ sở (Sifting):** Hai trạm công khai so sánh basis đã dùng (không so sánh giá trị bit) và chỉ giữ lại các bit có cùng basis.
-4. **Kiểm tra an toàn (QBER):** So sánh công khai một phần nhỏ của khóa đã sift để tính tỷ lệ lỗi $QBER$. Nếu $QBER > 11\%$, kênh truyền bị coi là bị xâm phạm và khóa sẽ bị hủy.
-5. **Mã hóa dữ liệu:** Phần khóa an toàn còn lại làm keystream để mã hóa XOR một tấm ảnh thực tế.
+| Trạng thái | Ý nghĩa | Hành động |
+| :--- | :--- | :--- |
+| Xanh | Kênh an toàn, QBER ≤ 11% và độ sáng đạt ngưỡng | Tiếp tục tạo khóa |
+| Vàng | Mất tín hiệu hoặc có vật cản đục | Dừng, kiểm tra đường truyền |
+| Đỏ | Phân cực bất thường, nghi ngờ Eve | Hủy khóa |
 
+Khi kênh an toàn, hai trạm chạy Parity check để sửa các bit lệch còn sót, băm khóa bằng SHA-256 thành khóa 32 byte, rồi Alice mã hóa tệp bằng AES-256-GCM (tên tệp được dùng làm dữ liệu xác thực đi kèm). Khóa không bao giờ đi qua mạng, chỉ có tệp đã mã hóa được gửi qua TCP trong mạng LAN. Bob dùng khóa của mình để giải mã, và nếu khóa hoặc gói tin bị sai lệch thì bước giải mã bị từ chối.
 
-## Các Trạm Trong Hệ Thống
+## Hai trạm trong hệ thống
 
-Hệ thống vận hành trên 2 máy tính độc lập trong cùng mạng LAN, nối với board ESP32 qua cổng USB:
+Hệ thống chạy trên hai máy tính trong cùng mạng LAN. Mỗi máy nối với một board ESP32-C3 Super Mini qua cổng USB.
 
-| Trạm | Vai Trò | Nhiệm Vụ |
+| Trạm | Vai trò | Nhiệm vụ |
 | :--- | :---: | :--- |
-| **Máy Hà** | **Alice** (gửi) | Sinh chuỗi bit/basis, điều khiển servo qua ESP32, thực hiện sifting, mã hóa ảnh gốc và gửi qua TCP socket. |
-| **Máy Sơn** | **Bob** (nhận) | Lắng nghe TCP connection, đọc cảm biến LDR qua ESP32, tính $QBER$, giải mã ảnh và hiển thị kết quả. |
+| **Alice** | Gửi | Sinh bit và basis, điều khiển servo qua ESP32, thực hiện sifting, mã hóa tệp và gửi đi. Alice lắng nghe kết nối TCP. |
+| **Bob** | Nhận | Kết nối đến địa chỉ IP LAN của Alice, đọc LDR qua ESP32, tính QBER, giải mã và hiển thị kết quả. |
 
+## Tính năng chính
 
-## Tính Năng Chính
+Ứng dụng PyQt6 gộp toàn bộ logic vào một tệp duy nhất là `Hermex_app.py`: BB84, sifting, QBER, Parity check, AES-256-GCM, giao tiếp serial với ESP32 và truyền tệp qua TCP. Serial và mạng chạy trên các luồng nền riêng nên giao diện luôn mượt. Ứng dụng tự quét cổng COM để nhận ra board nào là Alice, board nào là Bob, lọc bỏ các dòng nhiễu từ ESP32 mà không dừng chương trình, và lưu cấu hình riêng cho từng vai (IP, port, cổng COM, số bit, tệp) vào `hermex_settings.json`.
 
-* **Sinh khóa ngẫu nhiên:** Khởi tạo chuỗi bit và basis ngẫu nhiên chuẩn bị cho quá trình trao đổi BB84.
-* **Điều khiển phần cứng:** Chuyển đổi basis thành góc quay servo trên ESP32 mô phỏng bước phân cực quang học.
-* **Xử lý đa luồng (Multi-threading):** Đọc cảm biến LDR trên luồng nền (`QThread`), giữ giao diện PyQt6 mượt mà.
-* **Sifting & QBER:** Tự động lọc khóa và đánh giá ngưỡng an toàn $QBER \le 11\%$.
-* **Mã hóa ảnh XOR:** Mã hóa/giải mã ảnh thời gian thực bằng khóa lượng tử thu được.
-* **Truyền dữ liệu mạng:** Di chuyển ảnh đã mã hóa cùng metadata giữa hai trạm qua TCP Socket.
+Ngoài giao diện, repo còn có bộ công cụ đo đạc thực nghiệm: hiệu chuẩn Malus 169 cặp góc, đo thời gian đáp ứng của LDR, chạy BB84 trên phần cứng ở nhiều điều kiện, rồi vẽ biểu đồ từ dữ liệu thu được.
 
+## Bộ thí nghiệm TN0-TN5
 
-## Chi Tiết Kỹ Thuật
+`run_experiments.py` thu dữ liệu từ hai board cắm cùng một máy. Mỗi phiên được lưu vào thư mục riêng trong `data/` gồm `raw.csv`, `summary.csv` và `meta.json`.
 
-* **Serial Communication:** Tần số 115200 baud, truyền nhận dữ liệu qua hàng đợi an toàn thread-safe.
-* **Xử lý ngoại lệ:** Phân biệt rõ ràng lỗi mất kết nối cổng COM cứng với lỗi rớt mạng giữa chừng thông qua Custom Exception Hierarchy.
-* **Lọc nhiễu dữ liệu:** Tự động bắt và loại bỏ các dòng dữ liệu nhiễu/lỗi định dạng từ ESP32 mà không làm dừng chương trình.
-* **Kiến trúc đồng nhất:** Hai trạm dùng chung codebase, cấu hình linh hoạt qua file `config_local.py`.
+| Bài | Nội dung |
+| :--- | :--- |
+| TN0 | Đo độ đồng đều của nguồn sáng |
+| TN1 | Quét Malus với 13 × 13 = 169 cặp góc, sinh bảng hiệu chuẩn `calib_2d.json` |
+| TN2 | Đo thời gian ổn định của LDR theo các mức chờ |
+| TN3 | BB84 trên phần cứng khi không có Eve |
+| TN4 | BB84 khi có vật cản hoặc Eve ở các góc 0°, 22.5°, 45°, 67.5°, 90° |
+| TN5 | Kiểm tra mù, sau đó xác minh Parity, SHA-256 và AES-256-GCM khi kênh xanh |
 
+Thư mục `data/` hiện có sáu phiên đo ngày 24/11/2026. `analyze_and_plot.py` đọc các phiên này và xuất biểu đồ 300 DPI vào thư mục `figures/`.
 
-## Cấu Trúc Thư Mục
+## Cấu trúc thư mục
 
 ```text
-Hermex/
-├── .github/workflows/              # Cấu hình tự động hóa GitHub Actions
-├── ESP32/                          # Mã nguồn C/C++ cho board ESP32
-│   ├── hermex_alice_esp32c3.ino  
-│   ├── hermex_bob_esp32c3.ino    
-│   └── hermex_esp32.ino          
-├── PyQt6/                          # Giao diện đồ họa PyQt6 & Logic ứng dụng
-│   ├── src/                        # Thư mục chứa mã nguồn chính của phần giao diện PyQt6
-│   │   ├── core/                   
-│   │   ├── gui/                    
-│   │   ├── hardware/               
-│   │   └── network/                
-│   ├── esp32_serial.py             
-│   ├── image_crypto.py             
-│   ├── qkd_logic.py                
-│   └── hermex_app.py               # Điểm khởi chạy của giao diện
-├── QThread                         # Thư mục chứa các luồng chạy ngầm độc lập
-│   ├── serial_worker.py            
-│   └── socket_worker.py            
-├── TCP                             # Thư mục chứa các kịch bản kiểm thử kết nối mạng
-│   ├── tcp_client.py               
-│   └── tcp_server.py               
-├── assets/                         # Biểu tượng semaphore & ảnh mẫu
-├── logs/                           # Nhật ký hoạt động hệ thống
-├── src/                            # Thư mục mã nguồn chính chuẩn hóa của toàn bộ dự án
-│   ├── main.py                     
-│   ├── core/                      
-│   ├── network/                   
-│   ├── hardware/                   
-│   ├── gui/                        
-│   └── utils/                     
-├── web/                            # Giao diện web mô phỏng             
-│   ├── assets/                   
-│   ├── js/
-│   ├── css/                 
-│   └── index.html               
-├── .gitignore                      # Cấu hình bỏ qua tệp tin khi đẩy lên Git
-├── LICENSE                         
-├── README.md                       
-├── config.py                       # Tệp cấu hình tập trung cho toàn bộ thông số tĩnh
-├── config_local.example.py         # Tệp mẫu để sao chép thành cấu hình mạng/cổng COM cục bộ
-├── ldr_calibration.py              # Kịch bản thực thi hiệu chuẩn cảm biến ánh sáng LDR
-├── requirements.txt                
-├── run.bat                         
-└── test_pipeline.py                # Kịch bản kiểm thử tích hợp hệ thống
+hermex/
+├── Hermex_app.py                 # Ứng dụng chính, một tệp duy nhất (khuyên dùng)
+├── run_experiments.py            # Thu dữ liệu thí nghiệm TN0-TN5
+├── analyze_and_plot.py           # Phân tích dữ liệu và vẽ biểu đồ
+├── calibrate_bob.py              # Hiệu chuẩn ngưỡng ánh sáng nền cho Bob
+├── ldr_calibration.py            # Hàm hiệu chuẩn LDR dùng chung
+├── config.py                     # Cấu hình mặc định cho bản CLI
+├── config_local.example.py       # Mẫu cấu hình riêng cho từng máy
+├── requirements.txt
+├── run.bat                       # Chạy nhanh bản CLI trên Windows
+├── hermex_arduino/               # Firmware ESP32-C3 hiện dùng
+│   ├── hermex_alice_esp32c3/
+│   └── hermex_bob_esp32c3/
+├── ESP32/                        # Firmware đời cũ và mạch tạo sương
+├── Hermex_Final_Print_STL/       # 11 chi tiết in 3D và tệp FreeCAD tổng
+├── module/                       # Mô hình FreeCAD và sơ đồ hàn
+├── data/                         # Dữ liệu đo từ phần cứng
+├── web/                          # Trang thuyết trình dạng slide
+├── test/                         # Kịch bản kiểm thử và thử nghiệm
+├── PyQt6/                        # Bản giao diện đời trước, tách nhiều tệp
+├── src/                          # Bản CLI và giao diện theo module
+├── QThread/ , TCP/               # Mã worker và kiểm thử mạng đời đầu
+├── logs/
+└── LICENSE
 ```
 
+## Phần cứng
 
-## Hướng Dẫn Cài Đặt & Vận Hành
+Mỗi trạm dùng một ESP32-C3 Super Mini điều khiển một servo ở chân GPIO4. Trạm Bob có thêm LDR mắc phân áp vào chân GPIO1 (ADC 12-bit). Firmware biên dịch bằng Arduino IDE với board `ESP32C3 Dev Module`, bật `USB CDC On Boot` và cài thư viện `ESP32Servo`.
 
-#### 1. Cài Đặt Môi Trường
+Giao thức serial chạy ở 115200 baud. Gửi `<góc>` đến Alice thì servo quay mượt đến góc đó rồi trả về `OK:<góc>`. Gửi `<góc>` hoặc `<góc>,<thời gian chờ ms>` đến Bob thì servo quay, đợi ổn định, rồi trả về `LDR:<giá trị>` (trung bình đã cắt biên của 16 mẫu). Lệnh `R` chỉ đọc LDR mà không xoay. Lệnh sai trả về dòng bắt đầu bằng `ERR:`.
 
-- Clone repository về máy:
-```bash
-    git clone https://github.com/epic-qhqn/hermex.git
-    cd hermex
-```
+Các chi tiết in 3D nằm trong `Hermex_Final_Print_STL/`, gồm bệ laser, trạm phân cực, vành xoay, bánh răng servo, kẹp phim, bệ đặt Eve, bệ LDR và kẹp dây. Sơ đồ hàn nằm trong `module/Hermex_so_do_han.jpg`.
 
-- Tạo và kích hoạt môi trường ảo:
-```bash
-    python -m venv venv
-    venv\Scripts\activate
-```
+## Cài đặt
 
-- Cài đặt thư viện phụ thuộc:
-```bash
-    pip install -r requirements.txt
-```
-
-
-#### 2. Khởi Chạy Giao Diện Đồ Họa (PyQt6 GUI - Khuyên Dùng)
+Yêu cầu Python 3.11 đến 3.14.
 
 ```bash
-    cd PyQt6
-    python hermex_app.py
+git clone https://github.com/epic-qhqn/hermex.git
+cd hermex
+python -m venv venv
+venv\Scripts\activate
+pip install -r requirements.txt
 ```
 
-- **Trạm Alice (Gửi):** Chọn vai trò `Alice (Máy Hà - gửi)`, chọn cổng COM kết nối ESP32 (hoặc `Không dùng phần cứng`), chọn ảnh gốc và nhấn **Bắt đầu truyền tin**.
-- **Trạm Bob (Nhận):** Chọn vai trò `Bob (Máy Sơn - nhận)`, nhập IP/Port của trạm Alice và nhấn **Bắt đầu truyền tin**.
+## Chạy ứng dụng
 
-
-#### 3. Khởi Chạy Giao Diện Dòng Lệnh (CLI Mode)
-
-- Sao chép cấu hình:
 ```bash
-    cp config_local.example.py config_local.py
+python Hermex_app.py
 ```
 
+Hai máy cùng chạy lệnh trên và chọn vai trong giao diện. Có thể mở thẳng một vai bằng `--role alice` hoặc `--role bob`, hữu ích khi thử hai cửa sổ trên một máy.
 
-- Chỉnh sửa vai trò (`ALICE`/`BOB`) và IP trong `config_local.py`.
+Trên máy Alice, chọn cổng COM của ESP32 (hoặc để ứng dụng tự nhận diện), chọn tệp cần gửi rồi bắt đầu truyền tin. Alice nên được khởi động trước. Trên máy Bob, nhập địa chỉ IP LAN của máy Alice, chọn cổng COM và bắt đầu. Nếu chưa có `calib_2d.json`, hãy chạy TN1 trước để có bảng hiệu chuẩn.
 
-- Khởi động trạm Bob trước, sau đó khởi động Alice:
+## Chạy thí nghiệm
+
 ```bash
-    python -m src.main
+python run_experiments.py --task check
+python run_experiments.py --task tn1 --repeats 3
+python run_experiments.py --task tn4 --condition eve_22.5 --rounds 120
+python analyze_and_plot.py
 ```
 
-## Nhóm Thực Hiện
-- Dự án do Bảo Châu & Anh Khoa thực hiện cho kỳ thi Khoa học Kỹ thuật:
-   + Anh Khoa: phụ trách phần cơ khí và điện tử - chế tạo sa bàn vật lý, đấu nối các board ESP32, lắp servo và cảm biến LDR
-   + Bảo Châu: phụ trách phần mềm và thuật toán - logic BB84, sifting, mã hóa, mạng và giao diện PyQt6.
+Bỏ `--task` để dùng menu tương tác. Các tham số `--alice-port` và `--bob-port` cho phép chỉ định cổng COM thủ công. Khi cần hiệu chuẩn ngưỡng ánh sáng nền cho Bob, chạy `python calibrate_bob.py`.
 
-- Giáo viên hướng dẫn: Huỳnh Thị Ngọc Dung
+## Trang web thuyết trình
 
-- Trường: THPT Quốc Học Quy Nhơn
+Thư mục `web/` chứa trang thuyết trình dạng slide bằng HTML, CSS và JavaScript thuần, kèm các bản demo tương tác (định luật Malus, vòng BB84, mã hóa XOR, QBER). Mỗi lần đẩy lên nhánh `main` có thay đổi trong `web/`, GitHub Actions tự triển khai lên GitHub Pages.
 
-## Giấy Phép
-Dự án được thực hiện phục vụ mục đích học tập và tham dự cuộc thi Khoa học Kỹ thuật, không nhằm mục đích thương mại. Phát hành theo giấy phép MIT, tùy theo quy định riêng của cuộc thi mà có thể điều chỉnh.
+## Nhóm thực hiện
+
+Dự án do Bảo Châu và Anh Khoa thực hiện cho kỳ thi Khoa học Kỹ thuật.
+
+- Anh Khoa phụ trách cơ khí và điện tử: chế tạo sa bàn vật lý, đấu nối các board ESP32, lắp servo và cảm biến LDR.
+- Bảo Châu phụ trách phần mềm và thuật toán: logic BB84, sifting, mã hóa, mạng và giao diện PyQt6.
+
+Trường THPT Quốc Học Quy Nhơn.
+
+## Giấy phép
+
+Dự án phục vụ mục đích học tập và tham dự cuộc thi Khoa học Kỹ thuật, không nhằm mục đích thương mại. Phát hành theo giấy phép MIT, có thể điều chỉnh theo quy định riêng của cuộc thi.
 
 ---
 
 <h2 id="english">English</h2>
 
-## Project Introduction
+## Introduction
 
-**Hermex** is a small-scale demo model built to demonstrate how a **Quantum Key Distribution (QKD)** system based on the **BB84** protocol works in practice. The project combines a simulated optical link with a real image-encryption pipeline, making the idea of quantum communication intuitive and directly observable across two physical stations.
+**Hermex** is a small-scale model that demonstrates how a Quantum Key Distribution system works under the **BB84** protocol. Instead of a pure software simulation, the project builds a real optical link: a laser beam passes through two polarizer films, each rotated to the required angle by an MG996 servo, and an LDR on the receiving side measures the light that gets through. The resulting key then encrypts a real file, so the whole chain from physics to data can be observed across two stations.
 
-> This project submitted for the **Science and Engineering Fair** competition.
+The project was built for the Science and Engineering Fair.
 
+## How it works
 
-## Operating Principle (BB84 Protocol)
+Alice generates a random bit string and a random basis string. For each bit she rotates her polarizer to one of four angles: 0° and 90° belong to the rectilinear basis, 45° and 135° to the diagonal basis. Bob picks his own random basis, rotates his polarizer to 0° or 45°, and reads the LDR. When the two bases match, Malus's law gives a clear result (bright or dark) and Bob recovers the bit. When they differ, the outcome is random.
 
-The protocol relies on two parties (**Alice** and **Bob**) agreeing on a shared secret key in a way that any eavesdropping leaves a detectable trace:
+After the transmission, the stations publicly compare bases (never bit values) and keep only the positions where they matched, a step called sifting. A random sample of the sifted key is revealed to compute the QBER. From the QBER and the mean brightness, the app classifies the channel into three states:
 
-1. **Signal transmission:** Alice randomly generates a bit string and a basis string, sending each bit encoded onto a simulated photon. The ESP32 board at Alice's station converts the basis choice into a servo motor rotation angle.
-2. **Signal reception:** The ESP32 at Bob's station reads the value from an LDR sensor (acting as the photon receiver).
-3. **Basis reconciliation (Sifting):** The two stations publicly compare the bases used (not the bit values themselves) and keep only the bits where the bases matched.
-4. **Security check (QBER):** A small portion of the sifted key is publicly compared to calculate the error rate $QBER$. If $QBER > 11\%$, the channel is considered compromised and the key is discarded.
-5. **Data encryption:** The remaining secure portion of the key is used as a keystream to XOR-encrypt a real image.
+| State | Meaning | Action |
+| :--- | :--- | :--- |
+| Green | Safe channel, QBER ≤ 11% and brightness within range | Continue to key generation |
+| Yellow | Signal lost or an opaque obstacle is present | Stop and check the optical path |
+| Red | Abnormal polarization, Eve suspected | Discard the key |
 
+On a green channel, the two stations run a Parity check to fix leftover mismatches, hash the key with SHA-256 into a 32-byte key, and Alice encrypts the file with AES-256-GCM (the file name is bound in as authenticated data). The key never crosses the network, only the ciphertext is sent over TCP on the LAN. Bob decrypts with his own key, and decryption is rejected if the key or the packet differs.
 
-## Stations in the System
+## The two stations
 
-The system runs on two independent computers on the same LAN, each connected to an ESP32 board via USB:
+The system runs on two computers on the same LAN, each connected to an ESP32-C3 Super Mini over USB.
 
 | Station | Role | Task |
 | :--- | :---: | :--- |
-| **Hà's Machine** | **Alice** (sender) | Generates the bit/basis strings, controls the servo via ESP32, performs sifting, encrypts the original image, and sends it over a TCP socket. |
-| **Sơn's Machine** | **Bob** (receiver) | Listens for the TCP connection, reads the LDR sensor via ESP32, computes $QBER$, decrypts the image, and displays the result. |
+| **Alice** | Sender | Generates bits and bases, drives the servo through the ESP32, performs sifting, encrypts the file and sends it. Alice listens for the TCP connection. |
+| **Bob** | Receiver | Connects to Alice's LAN IP address, reads the LDR through the ESP32, computes the QBER, decrypts and displays the result. |
 
+## Key features
 
-## Key Features
+The PyQt6 application keeps all logic in a single file, `Hermex_app.py`: BB84, sifting, QBER, Parity check, AES-256-GCM, serial communication with the ESP32 and file transfer over TCP. Serial and network work run on separate background threads so the interface stays smooth. The app auto-scans COM ports to tell which board is Alice and which is Bob, discards noisy lines from the ESP32 without stopping, and saves per-role settings (IP, port, COM port, bit count, file) in `hermex_settings.json`.
 
-* **Random key generation:** Initializes random bit and basis strings in preparation for the BB84 exchange.
-* **Hardware control:** Converts basis choices into servo rotation angles on the ESP32, simulating an optical polarization step.
-* **Multi-threading:** Reads the LDR sensor on a background thread (`QThread`), keeping the PyQt6 UI smooth and responsive.
-* **Sifting & QBER:** Automatically filters the key and evaluates it against the $QBER \le 11\%$ safety threshold.
-* **XOR image encryption:** Encrypts/decrypts images in real time using the derived quantum key.
-* **Network data transfer:** Moves the encrypted image and its metadata between the two stations over a TCP socket.
+Beyond the GUI, the repository includes tooling for experimental work: a 169-pair Malus calibration, LDR response timing, hardware BB84 runs under different conditions, and plotting from the collected data.
 
+## Experiment suite TN0-TN5
 
-## Technical Details
+`run_experiments.py` collects data from two boards plugged into one computer. Each session is saved in its own folder under `data/` with `raw.csv`, `summary.csv` and `meta.json`.
 
-* **Serial Communication:** Baud rate 115200, with data sent/received through a thread-safe queue.
-* **Exception handling:** Clearly distinguishes hard COM-port disconnection errors from mid-session network drops using a custom exception hierarchy.
-* **Data noise filtering:** Automatically catches and discards noisy or malformed data lines from the ESP32 without stopping the program.
-* **Unified architecture:** Both stations share the same codebase, configured flexibly via the `config_local.py` file.
+| Test | Content |
+| :--- | :--- |
+| TN0 | Light source uniformity |
+| TN1 | Malus sweep over 13 × 13 = 169 angle pairs, produces the `calib_2d.json` calibration table |
+| TN2 | LDR settling time across several wait levels |
+| TN3 | Hardware BB84 without Eve |
+| TN4 | BB84 with an obstacle or Eve at 0°, 22.5°, 45°, 67.5° and 90° |
+| TN5 | Blind test, then Parity, SHA-256 and AES-256-GCM verification on a green channel |
 
+The `data/` folder currently holds six sessions recorded on 24 Nov 2026. `analyze_and_plot.py` reads them and writes 300 DPI charts to `figures/`.
 
-## Directory Structure
+## Directory structure
 
 ```text
-Hermex/
-├── .github/workflows/              # GitHub Actions automation configuration
-├── ESP32/                          # C/C++ source code for ESP32 boards
-│   ├── hermex_alice_esp32c3.ino  
-│   ├── hermex_bob_esp32c3.ino    
-│   └── hermex_esp32.ino          
-├── PyQt6/                          # PyQt6 graphical interface & application logic
-│   ├── src/                        # Directory containing the main PyQt6 interface source code
-│   │   ├── core/                   
-│   │   ├── gui/                    
-│   │   ├── hardware/               
-│   │   └── network/                
-│   ├── esp32_serial.py             
-│   ├── image_crypto.py             
-│   ├── qkd_logic.py                
-│   └── hermex_app.py               # Interface entry point
-├── QThread                         # Directory containing independent background threads
-│   ├── serial_worker.py            
-│   └── socket_worker.py            
-├── TCP                             # Directory containing network connection testing scripts
-│   ├── tcp_client.py               
-│   └── tcp_server.py               
-├── assets/                         # Semaphore icons & sample images
-├── logs/                           # System operation logs
-├── src/                            # Standardized main source code directory for the entire project
-│   ├── main.py                     
-│   ├── core/                       
-│   ├── network/                    
-│   ├── hardware/                   
-│   ├── gui/                        
-│   └── utils/                      
-├── web/                            # Web interface simulation             
-│   ├── assets/                   
-│   ├── js/
-│   ├── css/                 
-│   └── index.html                     
-├── .gitignore                      # Configuration to ignore files when pushing to Git
-├── LICENSE                         
-├── README.md                       
-├── config.py                       # Centralized configuration file for all static parameters
-├── config_local.example.py         # Template file to copy for local network/COM port configurations
-├── ldr_calibration.py              # Script executing LDR light sensor calibration
-├── requirements.txt                
-├── run.bat                         
-└── test_pipeline.py                # System integration testing script
+hermex/
+├── Hermex_app.py                 # Main application, single file (recommended)
+├── run_experiments.py            # TN0-TN5 data collection
+├── analyze_and_plot.py           # Data analysis and plotting
+├── calibrate_bob.py              # Ambient light threshold calibration for Bob
+├── ldr_calibration.py            # Shared LDR calibration helpers
+├── config.py                     # Default configuration for the CLI version
+├── config_local.example.py       # Per-machine configuration template
+├── requirements.txt
+├── run.bat                       # Quick launcher for the CLI version on Windows
+├── hermex_arduino/               # Current ESP32-C3 firmware
+│   ├── hermex_alice_esp32c3/
+│   └── hermex_bob_esp32c3/
+├── ESP32/                        # Older firmware and the mist circuit
+├── Hermex_Final_Print_STL/       # 11 printable parts and the combined FreeCAD file
+├── module/                       # FreeCAD model and soldering diagram
+├── data/                         # Hardware measurement data
+├── web/                          # Slide-style presentation site
+├── test/                         # Test and trial scripts
+├── PyQt6/                        # Earlier multi-file GUI version
+├── src/                          # Modular CLI and GUI version
+├── QThread/ , TCP/               # Early worker and network test code
+├── logs/
+└── LICENSE
 ```
 
+## Hardware
 
-## Installation & Operation Guide
+Each station uses an ESP32-C3 Super Mini driving one servo on GPIO4. Bob's station adds an LDR in a voltage divider on GPIO1 (12-bit ADC). The firmware is built in the Arduino IDE with the `ESP32C3 Dev Module` board, `USB CDC On Boot` enabled, and the `ESP32Servo` library installed.
 
-#### 1. Environment Setup
+The serial protocol runs at 115200 baud. Sending `<angle>` to Alice turns the servo smoothly to that angle and returns `OK:<angle>`. Sending `<angle>` or `<angle>,<wait ms>` to Bob turns the servo, waits for it to settle, then returns `LDR:<value>` (a trimmed mean of 16 samples). The `R` command reads the LDR without moving. Invalid commands return a line starting with `ERR:`.
 
-- Clone the repository:
-```bash
-    git clone https://github.com/epic-qhqn/hermex.git
-    cd hermex
-```
+The 3D-printed parts live in `Hermex_Final_Print_STL/` and include the laser sled, polarizer stations, rotor rings, servo pinions, film clips, the Eve sled, the LDR sled and cable clips. The soldering diagram is `module/Hermex_so_do_han.jpg`.
 
-- Create and activate a virtual environment:
-```bash
-    python -m venv venv
-    venv\Scripts\activate
-```
+## Installation
 
-- Install dependencies:
-```bash
-    pip install -r requirements.txt
-```
-
-
-#### 2. Launching the Graphical Interface (PyQt6 GUI - Recommended)
+Requires Python 3.11 to 3.14.
 
 ```bash
-    cd PyQt6
-    python hermex_app.py
+git clone https://github.com/epic-qhqn/hermex.git
+cd hermex
+python -m venv venv
+venv\Scripts\activate
+pip install -r requirements.txt
 ```
 
-- **Alice Station (Sender):** Select the role `Alice (Hà's Machine - sender)`, choose the COM port connected to the ESP32 (or `No hardware`), select the original image, and click **Start Transmission**.
-- **Bob Station (Receiver):** Select the role `Bob (Sơn's Machine - receiver)`, enter Alice station's IP/Port, and click **Start Transmission**.
+## Running the application
 
----
-
-#### 3. Launching the Command-Line Interface (CLI Mode)
-
-- Copy the configuration file:
 ```bash
-    cp config_local.example.py config_local.py
+python Hermex_app.py
 ```
 
-- Edit the role (`ALICE`/`BOB`) and IP address in `config_local.py`.
+Both computers run the same command and pick their role in the interface. A role can also be opened directly with `--role alice` or `--role bob`, which is handy for testing two windows on one machine.
 
-- Start the Bob station first, then start Alice:
+On Alice's machine, choose the ESP32 COM port (or let the app detect it), pick the file to send and start the transmission. Start Alice first. On Bob's machine, enter Alice's LAN IP address, choose the COM port and start. If `calib_2d.json` does not exist yet, run TN1 first to create the calibration table.
+
+## Running experiments
+
 ```bash
-    python -m src.main
+python run_experiments.py --task check
+python run_experiments.py --task tn1 --repeats 3
+python run_experiments.py --task tn4 --condition eve_22.5 --rounds 120
+python analyze_and_plot.py
 ```
 
-## Project Team
-- Project carried out by Bao Chau & Anh Khoa for the Science and Engineering Fair:
-   + Anh Khoa: mechanical and electronics lead - built the physical demo model, wired the ESP32 boards, mounted the servos and LDR sensors
-   + Bao Chau: software and algorithms lead - BB84 logic, sifting, encryption, networking, and the PyQt6 interface.
+Omit `--task` to use the interactive menu. `--alice-port` and `--bob-port` set COM ports manually. To calibrate Bob's ambient light threshold, run `python calibrate_bob.py`.
 
-- Supervising teacher: Huynh Thi Ngoc Dung
+## Presentation website
 
-- School: Quoc Hoc Quy Nhon High School
+The `web/` folder holds a slide-style presentation built with plain HTML, CSS and JavaScript, including interactive demos (Malus's law, a BB84 round, XOR encryption, QBER). Every push to `main` that changes `web/` is deployed to GitHub Pages by GitHub Actions.
+
+## Team
+
+The project was carried out by Bao Chau and Anh Khoa for the Science and Engineering Fair.
+
+- Anh Khoa leads mechanics and electronics: building the physical model, wiring the ESP32 boards, mounting the servos and LDR sensors.
+- Bao Chau leads software and algorithms: BB84 logic, sifting, encryption, networking and the PyQt6 interface.
+
+Quoc Hoc Quy Nhon High School.
 
 ## License
-This project was created for educational purposes and participation in the Science and Engineering Fair competition, not for commercial purposes. Released under the MIT license, subject to adjustment per the competition's own rules.
+
+This project was created for educational purposes and participation in the Science and Engineering Fair, not for commercial use. Released under the MIT license, subject to adjustment per the competition's own rules.
