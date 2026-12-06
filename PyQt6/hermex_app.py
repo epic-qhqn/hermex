@@ -66,22 +66,51 @@ def load_calib_2d() -> Optional[dict]:
         return None
 
 
+def _adjust_ref_for_ambient(
+    entry: dict, polarity: int, i_dark_cal: float, i_dark_session: float
+) -> tuple[float, float]:
+    """Bu phi tuyen cau chia ap khi polarity=-1 va anh sang phong lam giam i_dark_session."""
+    i_ref_net = float(entry["i_ref_net"])
+    thr_net = float(entry["threshold_net"])
+    i_bright_raw = float(entry.get("i_bright_raw", 0.0))
+
+    if (
+        polarity == -1
+        and i_ref_net > 0
+        and i_bright_raw > 100.0
+        and i_dark_cal > i_bright_raw
+        and 100.0 < i_dark_session < i_dark_cal - 20.0
+    ):
+        g_dark_cal = 4095.0 / min(4095.0, max(100.0, i_dark_cal))
+        g_dark_sess = 4095.0 / min(4095.0, max(100.0, i_dark_session))
+        delta_g_room = max(0.0, g_dark_sess - g_dark_cal)
+        g_bright_pred = (4095.0 / i_bright_raw) + delta_g_room
+        i_bright_pred = 4095.0 / g_bright_pred if g_bright_pred > 0 else i_bright_raw
+        i_ref_adj = max(max(80.0, 0.45 * i_ref_net), i_dark_session - i_bright_pred)
+        scale = i_ref_adj / i_ref_net
+        return i_ref_adj, thr_net * scale
+    return i_ref_net, thr_net
+
+
 def decode_bob_2d(
     adc_median: int, bob_angle: int, i_dark_session: float, calib: Optional[dict]
 ) -> tuple[int, float, int]:
     """Gan bit cho moi luot do Bob bang nguong 2D + tinh norm_L va co is_blocked."""
-    if not calib or str(bob_angle) not in calib.get("per_bob_angle", {}):
-        thr = i_dark_session + 300.0
-        net = adc_median - i_dark_session
-        bob_bit = 0 if adc_median >= thr else 1
-        norm_l = round(max(0.0, net / 1500.0), 4)
+    entry = calib.get("per_bob_angle", {}).get(str(bob_angle)) if calib else None
+    if not calib or not entry or float(entry.get("i_ref_net", 0.0)) <= 0:
+        polarity = int(calib.get("polarity", -1 if i_dark_session >= 2500 else 1)) if calib else (-1 if i_dark_session >= 2500 else 1)
+        span_fb = float(calib.get("global_span_net", 0.0)) if calib else 0.0
+        if span_fb < 120.0:
+            span_fb = 500.0 if i_dark_session >= 2500 else 1500.0
+        net = polarity * (adc_median - i_dark_session)
+        bob_bit = 0 if net >= (span_fb * 0.50) else 1
+        norm_l = round(max(0.0, net / span_fb), 4)
         return bob_bit, norm_l, int(norm_l < 0.20)
 
     polarity = int(calib.get("polarity", 1))
-    entry = calib["per_bob_angle"][str(bob_angle)]
+    i_dark_cal = float(calib.get("i_dark_cal", i_dark_session))
+    i_ref_net, thr_net = _adjust_ref_for_ambient(entry, polarity, i_dark_cal, i_dark_session)
     net_val = polarity * (adc_median - i_dark_session)
-    thr_net = float(entry["threshold_net"])
-    i_ref_net = float(entry["i_ref_net"])
     t_block = float(calib.get("t_block", 0.20))
 
     passed_bright = net_val >= thr_net
@@ -259,7 +288,7 @@ class HardwareSessionWorker(QThread):
         self.cmd_queue: "queue.Queue[tuple]" = queue.Queue()
         self._stop_flag = False
 
-    def enqueue_alice_angle(self, round_idx: int, angle: int, settle_s: float = 0.35):
+    def enqueue_alice_angle(self, round_idx: int, angle: int, settle_s: float = 0.05):
         self.cmd_queue.put(("alice", round_idx, angle, settle_s))
 
     def enqueue_bob_measure(self, round_idx: int, angle: int, wait_ms: int, n_samples: int = 5):
@@ -708,9 +737,14 @@ class MainWindow(QMainWindow):
             return
         if self._current_role() == "Alice":
             # Buoc 1: Khoi tao phien (CHI gui tham so cong khai, KHONG gui goc/bit)
+            alice_map = dict(ALICE_ANGLE_MAP)
+            if self.calib_2d and self.calib_2d.get("alice_angle_map"):
+                for k, v in self.calib_2d["alice_angle_map"].items():
+                    bk, bit_k = k.split(",")
+                    alice_map[(bk, int(bit_k))] = int(v)
             self.alice_bits = [random.randint(0, 1) for _ in range(self.n_rounds)]
             self.alice_bases = [random.choice(["+", "x"]) for _ in range(self.n_rounds)]
-            self.alice_angles = [ALICE_ANGLE_MAP[(b, v)] for b, v in zip(self.alice_bases, self.alice_bits)]
+            self.alice_angles = [alice_map[(b, v)] for b, v in zip(self.alice_bases, self.alice_bits)]
             self.progress_bar.setMaximum(self.n_rounds)
             self._send_tcp({
                 "type": "SESSION_INIT",

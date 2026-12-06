@@ -82,30 +82,24 @@ class BoardConn:
             f"{self.role} ({self.port}) khong phan hoi {prefixes} trong {timeout}s."
         )
 
-    def send_alice_angle(self, angle: int, settle_s: float = 0.35) -> None:
-        """Gui goc toi Alice va cho servo on dinh theo bien do goc quay."""
+    def send_alice_angle(self, angle: int, settle_s: float = 0.05) -> None:
+        """Gui goc toi Alice; firmware da quay muot xong moi tra OK."""
         self.ser.reset_input_buffer()
         self.ser.write(f"{angle}\n".encode("ascii"))
         self.ser.flush()
-        self._read_matching(("OK:",), timeout=4.0)
-        if self.last_angle is None:
-            wait = settle_s
-        elif self.last_angle == angle:
-            wait = 0.03
-        else:
-            delta = abs(angle - self.last_angle)
-            wait = max(0.18, min(settle_s, settle_s * (delta / 135.0) + 0.10))
+        self._read_matching(("OK:",), timeout=6.0)
+        wait = 0.02 if self.last_angle == angle else settle_s
         self.last_angle = angle
         if wait > 0:
             time.sleep(wait)
 
     def read_bob_fast(self) -> int:
-        """Doc 1 mau ADC nhanh tu Bob (dung lenh R\\n neu F1, hoac fallback 0\\n)."""
+        """Doc 1 mau ADC nhanh tu Bob (dung lenh R\\n neu F1, hoac fallback)."""
         self.ser.reset_input_buffer()
         cmd = "R\n" if self.supports_f1 else f"{self.last_angle or 0}\n"
         self.ser.write(cmd.encode("ascii"))
         self.ser.flush()
-        line = self._read_matching(("LDR:",), timeout=3.0)
+        line = self._read_matching(("LDR:",), timeout=4.0)
         return int(line.split(":", 1)[1])
 
     def measure_bob_median(
@@ -124,7 +118,7 @@ class BoardConn:
         if not self.supports_f1 and wait_ms > 200:
             time.sleep((wait_ms - 200) / 1000.0)
 
-        timeout = max(3.0, wait_ms / 1000.0 + 2.5)
+        timeout = max(5.0, wait_ms / 1000.0 + 3.5)
         line = self._read_matching(("LDR:",), timeout=timeout)
         samples = [int(line.split(":", 1)[1])]
         self.last_angle = angle
@@ -135,7 +129,7 @@ class BoardConn:
             else:
                 self.ser.write(f"{angle}\n".encode("ascii"))
                 self.ser.flush()
-                extra = self._read_matching(("LDR:",), timeout=3.0)
+                extra = self._read_matching(("LDR:",), timeout=4.0)
                 samples.append(int(extra.split(":", 1)[1]))
 
         return int(round(statistics.median(samples)))
@@ -212,7 +206,7 @@ def _probe_port(port_name: str, baud: int = 115200) -> Tuple[Optional[str], bool
             ser.reset_input_buffer()
             ser.write(b"15\n")
             ser.flush()
-            deadline = time.monotonic() + 1.0
+            deadline = time.monotonic() + 2.0
             while time.monotonic() < deadline:
                 line = ser.readline().decode("utf-8", errors="ignore").strip()
                 if line.startswith("OK:15"):
@@ -394,8 +388,57 @@ def prompt_condition(default: str, suggestions: str = "") -> str:
     return val or default
 
 
+def _detect_polarity(cells: Dict[Tuple[int, int], List[float]], angles: List[int], i_dark_cal: float) -> int:
+    same_vals = [statistics.mean(cells[(a, a)]) for a in angles if (a, a) in cells]
+    orth_vals = []
+    for a in angles:
+        b_orth = a + 90 if a <= 90 else a - 90
+        if (a, b_orth) in cells:
+            orth_vals.append(statistics.mean(cells[(a, b_orth)]))
+
+    if same_vals and orth_vals and abs(statistics.mean(same_vals) - statistics.mean(orth_vals)) >= 30.0:
+        return 1 if statistics.mean(same_vals) >= statistics.mean(orth_vals) else -1
+
+    all_means = [statistics.mean(v) for v in cells.values() if v]
+    if all_means:
+        return -1 if (i_dark_cal - min(all_means)) >= (max(all_means) - i_dark_cal) else 1
+    return -1 if i_dark_cal >= 2500 else 1
+
+
+def _detect_alice_offset_deg(
+    cells: Dict[Tuple[int, int], List[float]], polarity: int
+) -> int:
+    """Tim goc lech co khi giua 2 phim phan cuc (boi so 15) neu truc 0 bi xoay lech."""
+    mean_cell = {k: statistics.mean(v) for k, v in cells.items() if v}
+
+    def pair_contrast(delta: int) -> Tuple[float, float]:
+        contrasts = []
+        for b in (0, 45):
+            a_br = (b + delta) % 180
+            a_dk = (a_br + 90) % 180
+            if (a_br, b) not in mean_cell or (a_dk, b) not in mean_cell:
+                return -1e9, -1e9
+            contrasts.append(polarity * (mean_cell[(a_br, b)] - mean_cell[(a_dk, b)]))
+        return min(contrasts), sum(contrasts)
+
+    min_0, sum_0 = pair_contrast(0)
+    best_delta = 0
+    best_score = (min_0, sum_0)
+    for d in range(0, 180, 15):
+        sc = pair_contrast(d)
+        if sc > best_score:
+            best_score = sc
+            best_delta = d
+
+    if best_delta == 0 or best_score[0] < 120.0:
+        return 0
+    if min_0 >= 0.88 * best_score[0]:
+        return 0
+    return best_delta
+
+
 def compute_calib_2d_from_rows(rows: List[dict], i_dark_cal: float) -> dict:
-    """Tinh bang hieu chuan 2D (nguong rieng theo tung goc Bob va nguong tinh 1D)."""
+    """Tinh bang hieu chuan 2D (nguong rieng theo tung goc Bob, bu lech truc & so sang cao)."""
     cells: Dict[Tuple[int, int], List[float]] = {}
     for row in rows:
         a = int(row["alice_angle"])
@@ -408,25 +451,43 @@ def compute_calib_2d_from_rows(rows: List[dict], i_dark_cal: float) -> dict:
         for a in angles
     }
 
-    # Xac dinh chieu bien thien ADC (binh thuong sang cao -> ADC cao -> polarity=+1)
-    same_vals = [statistics.mean(cells[(a, a)]) for a in angles if (a, a) in cells]
-    orth_vals = []
-    for a in angles:
-        b_orth = a + 90 if a <= 90 else a - 90
-        if (a, b_orth) in cells:
-            orth_vals.append(statistics.mean(cells[(a, b_orth)]))
+    polarity = _detect_polarity(cells, angles, i_dark_cal)
+    all_means = [statistics.mean(v) for v in cells.values() if v]
+    if polarity == -1 and all_means:
+        global_best_bright_raw = min(all_means)
+        global_span_net = max(0.0, i_dark_cal - global_best_bright_raw)
+    elif all_means:
+        global_best_bright_raw = max(all_means)
+        global_span_net = max(0.0, global_best_bright_raw - i_dark_cal)
+    else:
+        global_best_bright_raw = i_dark_cal
+        global_span_net = 0.0
 
-    polarity = 1 if (same_vals and orth_vals and statistics.mean(same_vals) >= statistics.mean(orth_vals)) else -1
+    alice_offset_deg = _detect_alice_offset_deg(cells, polarity)
 
     per_bob_angle = {}
     bright_nets = []
     extinct_nets = []
     bright_raws = []
     extinct_raws = []
+    low_contrast_angles = []
 
     for b in angles:
-        b_match = b
-        b_orth = b + 90 if b <= 90 else b - 90
+        if alice_offset_deg != 0:
+            b_match = (b + alice_offset_deg) % 180
+            b_orth = (b_match + 90) % 180
+        else:
+            b_match = b
+            b_orth = b + 90 if b <= 90 else b - 90
+
+        col_pairs = [(a, statistics.mean(cells[(a, b)])) for a in angles if (a, b) in cells]
+        if col_pairs:
+            best_a, best_raw = min(col_pairs, key=lambda x: x[1]) if polarity == -1 else max(col_pairs, key=lambda x: x[1])
+            worst_a, worst_raw = max(col_pairs, key=lambda x: x[1]) if polarity == -1 else min(col_pairs, key=lambda x: x[1])
+            col_span = polarity * (best_raw - worst_raw)
+        else:
+            best_a, col_span = b, 0.0
+
         if (b_match, b) not in cells or (b_orth, b) not in cells:
             continue
         i_bright_raw = statistics.mean(cells[(b_match, b)])
@@ -435,7 +496,10 @@ def compute_calib_2d_from_rows(rows: List[dict], i_dark_cal: float) -> dict:
         i_ext_net = polarity * (i_extinct_raw - i_dark_cal)
         thr_raw = (i_bright_raw + i_extinct_raw) / 2.0
         thr_net = (i_ref_net + i_ext_net) / 2.0
-        leakage_pct = (i_ext_net / i_ref_net * 100.0) if i_ref_net > 0 else 0.0
+        leakage_pct = max(0.0, (i_ext_net / i_ref_net * 100.0)) if i_ref_net > 0 else 0.0
+
+        if b in (0, 45, 90, 135) and (i_ref_net - i_ext_net) < 120.0:
+            low_contrast_angles.append(b)
 
         per_bob_angle[str(b)] = {
             "i_bright_raw": round(i_bright_raw, 2),
@@ -445,6 +509,8 @@ def compute_calib_2d_from_rows(rows: List[dict], i_dark_cal: float) -> dict:
             "threshold_raw": round(thr_raw, 2),
             "threshold_net": round(thr_net, 2),
             "leakage_pct": round(leakage_pct, 2),
+            "best_alice_angle": int(best_a),
+            "col_span_net": round(col_span, 2),
         }
         if b in (0, 45, 90, 135):
             bright_nets.append(i_ref_net)
@@ -454,11 +520,22 @@ def compute_calib_2d_from_rows(rows: List[dict], i_dark_cal: float) -> dict:
 
     static_thr_net = (statistics.mean(bright_nets) + statistics.mean(extinct_nets)) / 2.0 if bright_nets else 0.0
     static_thr_raw = (statistics.mean(bright_raws) + statistics.mean(extinct_raws)) / 2.0 if bright_raws else 0.0
+    alice_angle_map = {
+        "+,0": (0 + alice_offset_deg) % 180,
+        "+,1": (90 + alice_offset_deg) % 180,
+        "x,0": (45 + alice_offset_deg) % 180,
+        "x,1": (135 + alice_offset_deg) % 180,
+    }
 
     return {
         "calibrated_at": datetime.now().isoformat(timespec="seconds"),
         "i_dark_cal": round(i_dark_cal, 2),
         "polarity": polarity,
+        "alice_offset_deg": alice_offset_deg,
+        "alice_angle_map": alice_angle_map,
+        "global_best_bright_raw": round(global_best_bright_raw, 2),
+        "global_span_net": round(global_span_net, 2),
+        "low_contrast_angles": low_contrast_angles,
         "angles": angles,
         "per_bob_angle": per_bob_angle,
         "static_threshold_net": round(static_thr_net, 2),
@@ -471,6 +548,32 @@ def compute_calib_2d_from_rows(rows: List[dict], i_dark_cal: float) -> dict:
     }
 
 
+def _adjust_ref_for_ambient(
+    entry: dict, polarity: int, i_dark_cal: float, i_dark_session: float
+) -> Tuple[float, float]:
+    """Bu phi tuyen cau chia ap khi polarity=-1 va anh sang phong lam giam i_dark_session."""
+    i_ref_net = float(entry["i_ref_net"])
+    thr_net = float(entry["threshold_net"])
+    i_bright_raw = float(entry.get("i_bright_raw", 0.0))
+
+    if (
+        polarity == -1
+        and i_ref_net > 0
+        and i_bright_raw > 100.0
+        and i_dark_cal > i_bright_raw
+        and 100.0 < i_dark_session < i_dark_cal - 20.0
+    ):
+        g_dark_cal = 4095.0 / min(4095.0, max(100.0, i_dark_cal))
+        g_dark_sess = 4095.0 / min(4095.0, max(100.0, i_dark_session))
+        delta_g_room = max(0.0, g_dark_sess - g_dark_cal)
+        g_bright_pred = (4095.0 / i_bright_raw) + delta_g_room
+        i_bright_pred = 4095.0 / g_bright_pred if g_bright_pred > 0 else i_bright_raw
+        i_ref_adj = max(max(80.0, 0.45 * i_ref_net), i_dark_session - i_bright_pred)
+        scale = i_ref_adj / i_ref_net
+        return i_ref_adj, thr_net * scale
+    return i_ref_net, thr_net
+
+
 def decode_bob_measurement(
     adc_median: int,
     bob_angle: int,
@@ -479,26 +582,27 @@ def decode_bob_measurement(
 ) -> Tuple[int, float, int]:
     """
     Gan bob_bit (0/1), tinh norm_L va co is_blocked dua tren bang hieu chuan 2D.
-    Mac dinh goc 0° / 45° la muc sang ung voi bit 0.
+    Ho tro ca khi ADC sang cao (2000-3600) nho chuan hoa bien do va bu cau chia ap.
     """
-    if not calib or str(bob_angle) not in calib.get("per_bob_angle", {}):
-        # Fallback an toan neu chua chay TN1
-        thr = i_dark_session + 300.0
-        net = adc_median - i_dark_session
-        bob_bit = 0 if adc_median >= thr else 1
-        norm_L = round(max(0.0, net / 1500.0), 4)
+    entry = calib.get("per_bob_angle", {}).get(str(bob_angle)) if calib else None
+    if not calib or not entry or float(entry.get("i_ref_net", 0.0)) <= 0:
+        polarity = int(calib.get("polarity", -1 if i_dark_session >= 2500 else 1)) if calib else (-1 if i_dark_session >= 2500 else 1)
+        span_fb = float(calib.get("global_span_net", 0.0)) if calib else 0.0
+        if span_fb < 120.0:
+            span_fb = 500.0 if i_dark_session >= 2500 else 1500.0
+        net = polarity * (adc_median - i_dark_session)
+        passed_bright = net >= (span_fb * 0.50)
+        bob_bit = (1 if passed_bright else 0) if bob_angle in (90, 135) else (0 if passed_bright else 1)
+        norm_L = round(max(0.0, net / span_fb), 4)
         return bob_bit, norm_L, int(norm_L < 0.20)
 
     polarity = int(calib.get("polarity", 1))
-    entry = calib["per_bob_angle"][str(bob_angle)]
+    i_dark_cal = float(calib.get("i_dark_cal", i_dark_session))
+    i_ref_net, thr_net = _adjust_ref_for_ambient(entry, polarity, i_dark_cal, i_dark_session)
     net_val = polarity * (adc_median - i_dark_session)
-    thr_net = float(entry["threshold_net"])
-    i_ref_net = float(entry["i_ref_net"])
     t_block = float(calib.get("t_block", 0.20))
 
     passed_bright = net_val >= thr_net
-    # Voi he BB84: Bob goc 0 (+) hoac 45 (x) => sang la bit 0, toi la bit 1.
-    # Neu quet goc 90 hoac 135 (trong TN1) => sang ung voi Alice 90/135 (bit 1).
     if bob_angle in (90, 135):
         bob_bit = 1 if passed_bright else 0
     else:
@@ -514,17 +618,21 @@ def run_quick_check(alice: BoardConn, bob: BoardConn) -> None:
     print("\n" + "=" * 65)
     print("KIEM TRA NHANH 1 PHUT TRUOC KHI DO CHINH THUC")
     print("=" * 65)
-    print(f"Thoi gian du kien: ~15 giay")
+    print("Thoi gian du kien: ~20 giay")
 
-    test_angles = [0, 15, 45, 90, 135, 180]
+    test_angles = [0, 30, 45, 60, 90, 135, 165, 180]
     alice_ok = True
+    bob.measure_bob_median(0, wait_ms=250, n_samples=3)
+    sweep_b0 = {}
     for ang in test_angles:
         try:
-            alice.send_alice_angle(ang, settle_s=0.15)
+            alice.send_alice_angle(ang, settle_s=0.05)
+            vals = [bob.read_bob_fast() for _ in range(3)]
+            sweep_b0[ang] = int(round(statistics.median(vals)))
         except Exception as e:
             alice_ok = False
             print(f"[CANH BAO] Alice loi o goc {ang}°: {e}")
-    alice.send_alice_angle(0, settle_s=0.25)
+    alice.send_alice_angle(0, settle_s=0.06)
 
     v0 = bob.measure_bob_median(0, wait_ms=250, n_samples=5)
     v45 = bob.measure_bob_median(45, wait_ms=250, n_samples=5)
@@ -535,14 +643,24 @@ def run_quick_check(alice: BoardConn, bob: BoardConn) -> None:
     print(f"Alice 0° / Bob 45° (lech 45°)   : {v45}")
     print(f"Alice 0° / Bob 90° (vuong goc)  : {v90}")
     print(f"Do chenh sang-toi |I(0)-I(90)|  : {contrast}")
+    if sweep_b0:
+        min_s = min(sweep_b0.values())
+        max_s = max(sweep_b0.values())
+        best_ang = min(sweep_b0, key=sweep_b0.get) if (max_s >= 2500 and (max_s - min_s) > 0) else max(sweep_b0, key=sweep_b0.get)
+        print("Quet Alice 0..180° (Bob=0°)     :", " | ".join(f"{a}°:{v}" for a, v in sweep_b0.items()))
+        print(f"Bien do quet (min..max)         : {min_s} .. {max_s} (chenh {max_s - min_s}) | Dinh sang o Alice {best_ang}°")
     print(f"Ho tro F1 (R & wait_ms linh hoat): {'CO' if bob.supports_f1 else 'CHUA NAP F1'}")
     print(f"Ho tro dai goc 0-180° (Alice)    : {'DAT' if alice_ok else 'CHUA'}")
 
     lo, hi = sorted([v0, v90])
-    if contrast < 200:
-        print("[CANH BAO] Do chenh sang-toi thap (<200). Kiem tra laser, che anh sang phong, goc phim phan cuc!")
+    if sweep_b0 and (max(sweep_b0.values()) - min(sweep_b0.values())) >= 150 and contrast < 150:
+        print(f"[CANH BAO] Tia sang thay doi o cac goc khac nhung Alice 0°/Bob 0° chenh thap ({contrast}). Co the lech truc phim phan cuc -> chay TN1 de tu dong tim offset!")
+    elif contrast < 150:
+        print("[CANH BAO] Do chenh sang-toi rat thap (<150). Kiem tra tam tia laser vao LDR, ket banh rang hoac doi R chia ap 47k-100k!")
+    elif min(v0, v90) >= 2000 and contrast >= 150:
+        print("[CHU Y] So ADC luc sang hoi cao (>2000), nhung chenh sang-toi dat >=150 -> Phuong an B van xu ly duoc (hay chay TN1 -> TN5)!")
     elif not (lo <= v45 <= hi):
-        print("[CANH BAO] Gia tri Bob 45° khong nam giua 0° va 90°. Kiem tra truc trung cua 2 phim phan cuc!")
+        print("[CANH BAO] Gia tri Bob 45° khong nam giua 0° va 90°. Kiem tra truc trung cua 2 phim phan cuc hoac chay TN1!")
     else:
         print("[DAT] Duong truyen quang - co - dien tu phan hoi tot, san sang do TN1-TN5!")
 
@@ -598,7 +716,7 @@ def run_tn0_uniformity(
         means_by_angle[a] = m
         print(f"  Alice {a:3d}° / Bob {b:3d}° -> ADC TB = {m:6.1f} (net = {m - dark['i_dark_median']:6.1f})")
 
-    net_means = [max(0.0, m - dark["i_dark_median"]) for m in means_by_angle.values()]
+    net_means = [abs(m - dark["i_dark_median"]) for m in means_by_angle.values()]
     max_net = max(net_means) if net_means else 1.0
     for row in rows:
         row["norm_L"] = round((row["adc_median"] - dark["i_dark_median"]) / max_net, 4) if max_net > 0 else 0.0
@@ -646,8 +764,9 @@ def run_tn1_malus(
     rows = []
     rnd = 0
     for idx_a, a in enumerate(MALUS_ANGLES, start=1):
-        alice.send_alice_angle(a, settle_s=0.35)
-        for b in MALUS_ANGLES:
+        alice.send_alice_angle(a, settle_s=0.05)
+        bob_seq = MALUS_ANGLES if idx_a % 2 == 1 else list(reversed(MALUS_ANGLES))
+        for b in bob_seq:
             for _ in range(repeats):
                 rnd += 1
                 adc = bob.measure_bob_median(b, wait_ms=wait_ms, n_samples=n_samples)
@@ -701,6 +820,14 @@ def run_tn1_malus(
     }
     save_session_files(out_dir, rows, meta)
     print(f"[TN1] Hoan tat 169 cap goc trong {fmt_eta(time.time() - t0)}.")
+    print(
+        f"[TN1] Polarity={calib['polarity']} | I_dark={calib['i_dark_cal']} | "
+        f"Bright_min={calib['global_best_bright_raw']} | Span={calib['global_span_net']}"
+    )
+    if calib["alice_offset_deg"] != 0:
+        print(f"[TN1] Da phat hien lech truc phim phan cuc {calib['alice_offset_deg']}° -> tu dong luu alice_angle_map={calib['alice_angle_map']}")
+    if calib["low_contrast_angles"]:
+        print(f"[CANH BAO TN1] Cac goc Bob {calib['low_contrast_angles']} co chenh sang-toi < 120. Kiem tra co khi / tam laser truoc khi do TN3-TN5!")
     print(f"[TN1] Da cap nhat bang hieu chuan 2D: {DEFAULT_CALIB_PATH}")
     print(f"[TN1] Da luu du lieu tho: {out_dir}")
     return dark
@@ -822,15 +949,23 @@ def _run_bb84_hardware_rounds(
     norm_l_matched_bit0 = []
     blocked_count = 0
 
+    alice_map = dict(BB84_ALICE_MAP)
+    if calib and calib.get("alice_angle_map"):
+        for k, v in calib["alice_angle_map"].items():
+            basis_k, bit_k = k.split(",")
+            alice_map[(basis_k, int(bit_k))] = int(v)
+        if int(calib.get("alice_offset_deg", 0)) != 0:
+            print(f"[Bu lech truc] Dang dung goc Alice theo calib_2d (offset={calib['alice_offset_deg']}°): {alice_map}")
+
     for idx in range(1, rounds + 1):
         a_basis = random.choice(["+", "x"])
         a_bit = random.randint(0, 1)
-        a_angle = BB84_ALICE_MAP[(a_basis, a_bit)]
+        a_angle = alice_map[(a_basis, a_bit)]
 
         b_basis = random.choice(["+", "x"])
         b_angle = BB84_BOB_ANGLES[b_basis]
 
-        alice.send_alice_angle(a_angle, settle_s=0.35)
+        alice.send_alice_angle(a_angle, settle_s=0.05)
         adc_med = bob.measure_bob_median(b_angle, wait_ms=wait_ms, n_samples=n_samples)
         b_bit, norm_l, is_blk = decode_bob_measurement(adc_med, b_angle, i_dark_session, calib)
 

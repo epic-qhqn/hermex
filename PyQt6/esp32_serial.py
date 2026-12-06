@@ -255,7 +255,7 @@ def probe_esp32_port(port_name: str, baudrate: int = 115200) -> Tuple[Optional[s
             ser.reset_input_buffer()
             ser.write(b"15\n")
             ser.flush()
-            deadline = time.monotonic() + 1.0
+            deadline = time.monotonic() + 2.0
             while time.monotonic() < deadline:
                 line = ser.readline().decode("utf-8", errors="ignore").strip()
                 if line.startswith("OK:15"):
@@ -339,19 +339,14 @@ class SyncESP32Board:
                 return line
         raise SerialConnectionError(f"ESP32 ({self.port}) không phản hồi '{prefix}' trong {timeout}s.")
 
-    def send_alice_angle(self, angle: int, settle_s: float = 0.35) -> None:
+    def send_alice_angle(self, angle: int, settle_s: float = 0.05) -> None:
         if self.ser is None:
             raise SerialNotConnectedError("Alice ESP32 chưa kết nối.")
         self.ser.reset_input_buffer()
         self.ser.write(f"{angle}\n".encode("ascii"))
         self.ser.flush()
-        self._read_prefix("OK:", timeout=4.0)
-        if self.last_angle is None:
-            wait = settle_s
-        elif self.last_angle == angle:
-            wait = 0.03
-        else:
-            wait = max(0.18, min(settle_s, settle_s * (abs(angle - self.last_angle) / 135.0) + 0.10))
+        self._read_prefix("OK:", timeout=6.0)
+        wait = 0.02 if self.last_angle == angle else settle_s
         self.last_angle = angle
         if wait > 0:
             time.sleep(wait)
@@ -363,7 +358,7 @@ class SyncESP32Board:
         cmd = "R\n" if self.supports_f1 else f"{self.last_angle or 0}\n"
         self.ser.write(cmd.encode("ascii"))
         self.ser.flush()
-        line = self._read_prefix("LDR:", timeout=3.0)
+        line = self._read_prefix("LDR:", timeout=4.0)
         return int(line.split(":", 1)[1])
 
     def measure_bob_median(self, angle: int, wait_ms: int = 200, n_samples: int = 5) -> int:
@@ -375,7 +370,7 @@ class SyncESP32Board:
         self.ser.flush()
         if not self.supports_f1 and wait_ms > 200:
             time.sleep((wait_ms - 200) / 1000.0)
-        line = self._read_prefix("LDR:", timeout=max(3.0, wait_ms / 1000.0 + 2.5))
+        line = self._read_prefix("LDR:", timeout=max(5.0, wait_ms / 1000.0 + 3.5))
         vals = [int(line.split(":", 1)[1])]
         self.last_angle = angle
         for _ in range(max(0, n_samples - 1)):

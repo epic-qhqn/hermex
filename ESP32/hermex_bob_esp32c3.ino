@@ -1,7 +1,7 @@
 /*
   hermex_bob_esp32c3.ino - ESP32-C3 Super Mini (Bob)
   Board: ESP32C3 Dev Module | USB CDC On Boot: Enabled | Lib: ESP32Servo
-  Servo: GPIO4 | LDR (chia ap 10k): GPIO1 (ADC1_CH1)
+  Servo: GPIO4 | LDR (chia ap): GPIO1 (ADC1_CH1)
   Lenh Serial (115200): "<goc>\n" (delay 200ms), "<goc>,<wait_ms>\n", "R\n" -> "LDR:<val>"
 */
 
@@ -15,9 +15,15 @@ const unsigned long MAX_WAIT_MS = 5000;
 
 const int MIN_ANGLE = 0;
 const int MAX_ANGLE = 180;
+const int SERVO_STEP_DEG = 2;
+const unsigned long SERVO_STEP_DELAY_MS = 12;
+
+const int LDR_BURST_SAMPLES = 16;
+const int LDR_TRIM_EDGE = 3;
 
 Servo myServo;
 String inputBuffer = "";
+int currentAngle = 0;
 
 bool isValidAngle(int angle) {
   return (angle >= MIN_ANGLE && angle <= MAX_ANGLE);
@@ -32,11 +38,49 @@ bool isNumericString(const String &s) {
   return true;
 }
 
+void moveServoSmooth(int targetAngle) {
+  targetAngle = constrain(targetAngle, MIN_ANGLE, MAX_ANGLE);
+  int step = (targetAngle > currentAngle) ? SERVO_STEP_DEG : -SERVO_STEP_DEG;
+  while (currentAngle != targetAngle) {
+    if (abs(targetAngle - currentAngle) < SERVO_STEP_DEG) {
+      currentAngle = targetAngle;
+    } else {
+      currentAngle += step;
+    }
+    myServo.write(currentAngle);
+    delay(SERVO_STEP_DELAY_MS);
+  }
+}
+
+// Doc 16 mau ADC nhanh, bo 3 mau dau/cuoi de giam nhieu khi dai sang hep
+int readLdrSmoothed() {
+  int buf[LDR_BURST_SAMPLES];
+  for (int i = 0; i < LDR_BURST_SAMPLES; i++) {
+    buf[i] = analogRead(LDR_PIN);
+    delayMicroseconds(250);
+  }
+  for (int i = 1; i < LDR_BURST_SAMPLES; i++) {
+    int key = buf[i];
+    int j = i - 1;
+    while (j >= 0 && buf[j] > key) {
+      buf[j + 1] = buf[j];
+      j--;
+    }
+    buf[j + 1] = key;
+  }
+  long sum = 0;
+  int count = LDR_BURST_SAMPLES - 2 * LDR_TRIM_EDGE;
+  for (int i = LDR_TRIM_EDGE; i < LDR_BURST_SAMPLES - LDR_TRIM_EDGE; i++) {
+    sum += buf[i];
+  }
+  return (int)((sum + count / 2) / count);
+}
+
 void handleAngleCommand(String line) {
   line.trim();
 
   if (line.equalsIgnoreCase("R")) {
-    int ldrValue = analogRead(LDR_PIN);
+    int ldrValue = readLdrSmoothed();
     Serial.print("LDR:");
     Serial.println(ldrValue);
     return;
@@ -91,12 +135,12 @@ void handleAngleCommand(String line) {
     return;
   }
 
-  myServo.write(angle);
+  moveServoSmooth(angle);
   if (waitMs > 0) {
     delay(waitMs);
   }
 
-  int ldrValue = analogRead(LDR_PIN);
+  int ldrValue = readLdrSmoothed();
   Serial.print("LDR:");
   Serial.println(ldrValue);
 }
@@ -124,6 +168,8 @@ void setup() {
   analogReadResolution(12);
   myServo.attach(SERVO_PIN);
   myServo.write(0);
+  currentAngle = 0;
+  delay(300);
   inputBuffer.reserve(32);
 }
 

@@ -164,22 +164,54 @@ def analyze_tn1(sessions: List[dict]) -> Optional[dict]:
         b_orth = a + 90 if a <= 90 else a - 90
         if (a, b_orth) in cells:
             orth_vals.append(statistics.mean(cells[(a, b_orth)]))
-    polarity = 1 if (same_vals and orth_vals and statistics.mean(same_vals) >= statistics.mean(orth_vals)) else -1
+    all_means = [statistics.mean(v) for v in cells.values() if v]
+    if same_vals and orth_vals and abs(statistics.mean(same_vals) - statistics.mean(orth_vals)) >= 30.0:
+        polarity = 1 if statistics.mean(same_vals) >= statistics.mean(orth_vals) else -1
+    elif all_means:
+        polarity = -1 if (dark - min(all_means)) >= (max(all_means) - dark) else 1
+    else:
+        polarity = -1 if dark >= 2500 else 1
+
+    # Tu dong kiem tra xem 2 phim phan cuc co bi lech truc co khi (boi so 15) khong
+    mean_cell = {k: statistics.mean(v) for k, v in cells.items() if v}
+
+    def _pair_contrast(delta: int) -> Tuple[float, float]:
+        cs = []
+        for b in (0, 45):
+            a_br = (b + delta) % 180
+            a_dk = (a_br + 90) % 180
+            if (a_br, b) not in mean_cell or (a_dk, b) not in mean_cell:
+                return -1e9, -1e9
+            cs.append(polarity * (mean_cell[(a_br, b)] - mean_cell[(a_dk, b)]))
+        return min(cs), sum(cs)
+
+    min_0, sum_0 = _pair_contrast(0)
+    best_offset = 0
+    best_score = (min_0, sum_0)
+    for d in range(0, 180, 15):
+        sc = _pair_contrast(d)
+        if sc > best_score:
+            best_score = sc
+            best_offset = d
+    offset_deg = 0 if (best_offset == 0 or best_score[0] < 120.0 or min_0 >= 0.88 * best_score[0]) else best_offset
 
     # Bang thong so theo tung goc Bob
     per_bob = {}
     leakages = []
     contrasts = []
-    print(f"Phien TN1: {sess['folder_name']} | Tong cap goc: {len(cells)} | I_dark = {dark:.1f}")
+    print(f"Phien TN1: {sess['folder_name']} | Tong cap goc: {len(cells)} | I_dark = {dark:.1f} | Polarity = {polarity}")
+    if offset_deg != 0:
+        print(f"[Thong bao] Phat hien lech truc phan cuc co khi: {offset_deg}° (tu dong quy chieu theo offset nay)")
     print("\n[1a] Do ro sang va nguong 2D theo tung goc Bob (BB84: 0, 45, 90, 135):")
     print("Goc Bob | I_sang(net) | I_toi(net) | Do ro sang (%) | Ti so S/T | Nguong 2D (net)")
     for b in angles:
-        b_orth = b + 90 if b <= 90 else b - 90
-        if (b, b) not in cells or (b_orth, b) not in cells:
+        b_match = (b + offset_deg) % 180 if offset_deg != 0 else b
+        b_orth = (b_match + 90) % 180 if offset_deg != 0 else (b + 90 if b <= 90 else b - 90)
+        if (b_match, b) not in cells or (b_orth, b) not in cells:
             continue
-        i_br = polarity * (statistics.mean(cells[(b, b)]) - dark)
+        i_br = polarity * (statistics.mean(cells[(b_match, b)]) - dark)
         i_ex = polarity * (statistics.mean(cells[(b_orth, b)]) - dark)
-        leak = (i_ex / i_br * 100.0) if i_br > 0 else 0.0
+        leak = max(0.0, i_ex / i_br * 100.0) if i_br > 0 else 0.0
         ratio = (i_br / i_ex) if i_ex > 0 else float("inf")
         thr_2d = (i_br + i_ex) / 2.0
         per_bob[b] = {"i_br": i_br, "i_ex": i_ex, "thr_2d": thr_2d, "leak": leak}
@@ -203,7 +235,8 @@ def analyze_tn1(sessions: List[dict]) -> Optional[dict]:
         span = per_bob[b]["i_br"] - per_bob[b]["i_ex"]
         if span <= 0:
             continue
-        delta = abs(a - b)
+        a_eff = ((a - offset_deg) % 180) if offset_deg != 0 else a
+        delta = abs(a_eff - b)
         theory = math.cos(math.radians(delta)) ** 2
         for v in vals:
             net = polarity * (v - dark)
@@ -224,7 +257,12 @@ def analyze_tn1(sessions: List[dict]) -> Optional[dict]:
     static_thr_net = statistics.mean([per_bob[b]["thr_2d"] for b in bb84_b_angles]) if bb84_b_angles else 0.0
 
     # Tap BB84 cung co so: Bob o goc 0/45 (chuan he thong) va ca 4 goc 0/45/90/135
-    pair_map_alice = {0: ("+", 0), 90: ("+", 1), 45: ("x", 0), 135: ("x", 1)}
+    pair_map_alice = {
+        (0 + offset_deg) % 180 if offset_deg != 0 else 0: ("+", 0),
+        (90 + offset_deg) % 180 if offset_deg != 0 else 90: ("+", 1),
+        (45 + offset_deg) % 180 if offset_deg != 0 else 45: ("x", 0),
+        (135 + offset_deg) % 180 if offset_deg != 0 else 135: ("x", 1),
+    }
     err_static_by_b: Dict[int, List[int]] = {b: [] for b in bb84_b_angles}
     err_2d_by_b: Dict[int, List[int]] = {b: [] for b in bb84_b_angles}
 
