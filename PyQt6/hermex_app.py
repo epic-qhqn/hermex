@@ -17,11 +17,14 @@ from typing import Dict, List, Optional
 import cv2
 import numpy as np
 from PyQt6.QtCore import QPointF, QRectF, Qt, QThread, QTimer, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor, QFont, QIcon, QImage, QPainter, QPen, QPixmap, QPolygonF
+from PyQt6.QtGui import (
+    QBrush, QColor, QFont, QIcon, QImage, QLinearGradient,
+    QPainter, QPen, QPixmap, QPolygonF, QRadialGradient,
+)
 from PyQt6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
     QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
-    QPushButton, QSizePolicy, QSpinBox, QSplitter, QVBoxLayout, QWidget,
+    QPushButton, QSizePolicy, QSpinBox, QSplitter, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from esp32_serial import (
@@ -338,163 +341,147 @@ class HardwareSessionWorker(QThread):
 
 HERMEX_THEME_QSS = """
 QMainWindow, QWidget#CentralRoot {
-    background-color: #131C7A;
-    color: #EEF0FF;
+    background-color: #F2F4FC;
+    color: #080B33;
     font-family: "Be Vietnam Pro", "Segoe UI Variable", "Segoe UI", sans-serif;
     font-size: 13px;
 }
 
 QFrame#TopBar {
     background-color: #080B33;
-    border-bottom: 2px solid #FFD43B;
+    border-bottom: 2px solid #222E8A;
 }
 
 QLabel#BrandTitle {
     color: #FFFFFF;
     font-size: 18px;
     font-weight: 800;
-    letter-spacing: 1px;
+    letter-spacing: 1.2px;
 }
 
 QLabel#BrandSub {
-    color: #C0C7FA;
+    color: #9EA9EE;
     font-size: 12px;
     font-weight: 500;
 }
 
-QLabel#RoleBadgeAlice {
+QFrame#RoleSegment {
+    background-color: #101757;
+    border: 1px solid #2D3AA8;
+    border-radius: 12px;
+}
+
+QPushButton#RoleSegAlice, QPushButton#RoleSegBob {
+    background-color: transparent;
+    color: #C4CCFA;
+    border: none;
+    border-radius: 9px;
+    padding: 6px 14px;
+    font-size: 12px;
+    font-weight: 700;
+    min-height: 20px;
+}
+
+QPushButton#RoleSegAlice:hover, QPushButton#RoleSegBob:hover {
+    background-color: #1C267E;
+    color: #FFFFFF;
+}
+
+QPushButton#RoleSegAlice:checked {
     background-color: #FFD43B;
     color: #080B33;
-    border-radius: 12px;
-    padding: 4px 12px;
-    font-size: 11px;
     font-weight: 800;
 }
 
-QLabel#RoleBadgeBob {
+QPushButton#RoleSegBob:checked {
     background-color: #6FE3B4;
     color: #080B33;
-    border-radius: 12px;
-    padding: 4px 12px;
-    font-size: 11px;
     font-weight: 800;
 }
 
 QLabel#CalibChipOk {
-    background-color: #131C7A;
-    color: #E9ECFF;
-    border: 1px solid #8F9BFF;
-    border-radius: 12px;
-    padding: 4px 12px;
+    background-color: #0E1559;
+    color: #8CF0C5;
+    border: 1px solid #1E7A58;
+    border-radius: 11px;
+    padding: 5px 12px;
     font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
     font-size: 11px;
     font-weight: 600;
 }
 
 QLabel#CalibChipWarn {
-    background-color: #3A2A08;
+    background-color: #2E2106;
     color: #FFD43B;
-    border: 1px solid #FFD43B;
-    border-radius: 12px;
-    padding: 4px 12px;
+    border: 1px solid #8A6A16;
+    border-radius: 11px;
+    padding: 5px 12px;
     font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
     font-size: 11px;
     font-weight: 600;
 }
 
-QFrame#StepRail {
-    background-color: #0B0F3F;
-    border-bottom: 1px solid #2A358F;
-}
-
-#StepRail QLabel[stepState="idle"] {
-    background-color: #131C7A;
-    color: #AEB6F2;
-    border: 1px solid #3542A8;
-    border-radius: 8px;
-    padding: 5px 10px;
-    font-size: 11px;
-    font-weight: 600;
-}
-
-#StepRail QLabel[stepState="active"] {
-    background-color: #FFD43B;
-    color: #080B33;
-    border: 1px solid #FFD43B;
-    border-radius: 8px;
-    padding: 5px 10px;
-    font-size: 11px;
-    font-weight: 800;
-}
-
-#StepRail QLabel[stepState="done"] {
-    background-color: #0B3A32;
-    color: #6FE3B4;
-    border: 1px solid #6FE3B4;
-    border-radius: 8px;
-    padding: 5px 10px;
-    font-size: 11px;
-    font-weight: 700;
-}
-
-#StepRail QLabel[stepState="error"] {
-    background-color: #B00E37;
-    color: #FFFFFF;
-    border: 1px solid #FF8DA0;
-    border-radius: 8px;
-    padding: 5px 10px;
-    font-size: 11px;
-    font-weight: 800;
-}
-
-QFrame#ControlCard {
-    background-color: #E9ECFF;
-    border: 2px solid #080B33;
-    border-radius: 14px;
-}
-
-QFrame#SurfaceCard {
+QFrame#SidebarCard {
     background-color: #FFFFFF;
-    border: 2px solid #080B33;
-    border-radius: 14px;
+    border: 1px solid #D7DDF2;
+    border-radius: 16px;
 }
 
-QFrame#DarkCard {
-    background-color: #080B33;
-    border: 2px solid #2D3AA8;
-    border-radius: 14px;
+QFrame#StepDivider {
+    background-color: #E8ECF8;
+    max-height: 1px;
+    min-height: 1px;
 }
 
-QLabel#CardEyebrow {
-    color: #1F2FBF;
-    font-size: 10.5px;
+QLabel#StepBadge {
+    background-color: #2B2FE8;
+    color: #FFFFFF;
+    border-radius: 10px;
+    font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
+    font-size: 11px;
     font-weight: 800;
-    letter-spacing: 0.3px;
 }
 
-QLabel#DarkCardEyebrow {
-    color: #FFD43B;
-    font-size: 10.5px;
+QLabel#SidebarHeading {
+    color: #080B33;
+    font-size: 12px;
     font-weight: 800;
     letter-spacing: 0.3px;
 }
 
 QLabel#FieldLabel {
-    color: #1A2156;
+    color: #232A52;
     font-size: 12px;
     font-weight: 700;
 }
 
 QLabel#MutedNote {
-    color: #444B7A;
+    color: #555D85;
     font-size: 11px;
     font-weight: 500;
+}
+
+QLabel#ParamsPill {
+    background-color: #F4F6FD;
+    color: #36407A;
+    border: 1px solid #DCE2F7;
+    border-radius: 8px;
+    padding: 4px 8px;
+    font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
+    font-size: 10.5px;
+    font-weight: 600;
+}
+
+QFrame#FileDropBox {
+    background-color: #F7F9FF;
+    border: 1.5px dashed #A3AFFA;
+    border-radius: 12px;
 }
 
 QLabel#FileNameChip {
     background-color: #FFFFFF;
     color: #080B33;
-    border: 1px solid #8F9BFF;
+    border: 1px solid #CFD7F5;
     border-radius: 8px;
     padding: 6px 10px;
     font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
@@ -502,48 +489,222 @@ QLabel#FileNameChip {
     font-weight: 600;
 }
 
-QLabel#MetricValue {
-    color: #FFD43B;
+QFrame#HeroChamber {
+    background: qlineargradient(
+        x1: 0, y1: 0, x2: 1, y2: 1,
+        stop: 0 #080B33,
+        stop: 0.55 #0E155A,
+        stop: 1 #172485
+    );
+    border: 1.5px solid #2A379E;
+    border-radius: 18px;
+}
+
+QLabel#HeroStep[stepState="idle"] {
+    background-color: #11185E;
+    color: #95A0E6;
+    border: 1px solid #2B3798;
+    border-radius: 8px;
+    padding: 5px 8px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+QLabel#HeroStep[stepState="active"] {
+    background-color: #FFD43B;
+    color: #080B33;
+    border: 1px solid #FFD43B;
+    border-radius: 8px;
+    padding: 5px 8px;
+    font-size: 11px;
+    font-weight: 800;
+}
+
+QLabel#HeroStep[stepState="done"] {
+    background-color: #0B4036;
+    color: #6FE3B4;
+    border: 1px solid #1C8E68;
+    border-radius: 8px;
+    padding: 5px 8px;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+QLabel#HeroStep[stepState="error"] {
+    background-color: #B00E37;
+    color: #FFFFFF;
+    border: 1px solid #FF6B86;
+    border-radius: 8px;
+    padding: 5px 8px;
+    font-size: 11px;
+    font-weight: 800;
+}
+
+QFrame#HeroKpiCard {
+    background-color: rgba(5, 8, 38, 0.72);
+    border: 1px solid #2E3BA8;
+    border-radius: 12px;
+}
+
+QLabel#HeroKpiTitle {
+    color: #9AA6F0;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+}
+
+QLabel#HeroKpiValue {
+    color: #FFFFFF;
     font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
     font-size: 18px;
     font-weight: 800;
 }
 
-QLabel#MetricSub {
-    color: #C0C7FA;
-    font-size: 11px;
+QLabel#HeroKpiSub {
+    color: #AEB8F5;
+    font-size: 10.5px;
     font-weight: 500;
 }
 
+QTabWidget#WorkspaceTabs::pane {
+    background-color: #FFFFFF;
+    border: 1px solid #D7DDF2;
+    border-radius: 16px;
+    top: -1px;
+}
+
+QTabWidget#WorkspaceTabs QTabBar {
+    background: transparent;
+}
+
+QTabWidget#WorkspaceTabs QTabBar::tab {
+    background-color: #E3E7F7;
+    color: #3E4678;
+    border: 1px solid #CED6F0;
+    border-bottom: none;
+    border-top-left-radius: 10px;
+    border-top-right-radius: 10px;
+    padding: 8px 18px;
+    margin-right: 6px;
+    font-size: 12.5px;
+    font-weight: 700;
+}
+
+QTabWidget#WorkspaceTabs QTabBar::tab:hover:!selected {
+    background-color: #EBEEFA;
+    color: #080B33;
+}
+
+QTabWidget#WorkspaceTabs QTabBar::tab:selected {
+    background-color: #FFFFFF;
+    color: #2B2FE8;
+    border: 1px solid #D7DDF2;
+    border-bottom: 2px solid #FFFFFF;
+    font-weight: 800;
+}
+
+QFrame#LightPipeCard {
+    background-color: #FFFFFF;
+    border: 1px solid #DCE2F5;
+    border-radius: 14px;
+}
+
+QFrame#DarkPipeCard {
+    background-color: #080B33;
+    border: 1.5px solid #263396;
+    border-radius: 14px;
+}
+
+QLabel#CardEyebrow {
+    color: #2B2FE8;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.3px;
+}
+
+QLabel#DarkCardEyebrow {
+    color: #FFD43B;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.3px;
+}
+
+QLabel#StagePillLight {
+    background-color: #EEF1FF;
+    color: #2B2FE8;
+    border-radius: 7px;
+    padding: 2px 8px;
+    font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
+    font-size: 10px;
+    font-weight: 800;
+}
+
+QLabel#StagePillDark {
+    background-color: #16217A;
+    color: #FFD43B;
+    border-radius: 7px;
+    padding: 2px 8px;
+    font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
+    font-size: 10px;
+    font-weight: 800;
+}
+
+QLabel#FlowArrowBadge {
+    background-color: #EEF1FF;
+    color: #2B2FE8;
+    border: 1px solid #D2DAFA;
+    border-radius: 14px;
+    font-size: 15px;
+    font-weight: 800;
+}
+
 QLabel#PreviewWell {
-    background-color: #F4F6FF;
-    color: #444B7A;
-    border: 1px dashed #8F9BFF;
+    background-color: #F7F9FF;
+    color: #4D5582;
+    border: 1.5px dashed #C3CCFA;
     border-radius: 10px;
-    padding: 6px;
+    padding: 8px;
     font-size: 12px;
     font-weight: 500;
 }
 
 QLabel#PreviewWellDark {
-    background-color: #0B0F3F;
+    background-color: #050826;
     color: #AEB6F2;
-    border: 1px solid #3542A8;
+    border: 1px solid #293696;
     border-radius: 10px;
-    padding: 6px;
+    padding: 8px;
     font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
     font-size: 11px;
+}
+
+QFrame#LiveTicker {
+    background-color: #F4F6FD;
+    border: 1px solid #DCE2F5;
+    border-radius: 10px;
+}
+
+QLabel#TickerDot {
+    background-color: #2B2FE8;
+    border-radius: 4px;
+}
+
+QLabel#LiveTickerText {
+    color: #232A52;
+    font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
+    font-size: 11px;
+    font-weight: 600;
 }
 
 QComboBox, QLineEdit, QSpinBox {
     background-color: #FFFFFF;
     color: #080B33;
-    border: 1.5px solid #8F9BFF;
-    border-radius: 8px;
-    padding: 5px 9px;
+    border: 1.5px solid #C5CEF2;
+    border-radius: 9px;
+    padding: 5px 10px;
     min-height: 22px;
     font-weight: 600;
-    selection-background-color: #1F2FBF;
+    selection-background-color: #2B2FE8;
     selection-color: #FFFFFF;
 }
 
@@ -554,14 +715,14 @@ QSpinBox {
 QSpinBox::up-button, QSpinBox::down-button {
     subcontrol-origin: border;
     width: 22px;
-    background-color: #EEF0FA;
-    border-left: 1px solid #C5CCF5;
+    background-color: #F3F5FD;
+    border-left: 1px solid #D3DAF5;
 }
 
 QSpinBox::up-button {
     subcontrol-position: top right;
     border-top-right-radius: 7px;
-    border-bottom: 1px solid #C5CCF5;
+    border-bottom: 1px solid #D3DAF5;
 }
 
 QSpinBox::down-button {
@@ -570,7 +731,7 @@ QSpinBox::down-button {
 }
 
 QSpinBox::up-button:hover, QSpinBox::down-button:hover {
-    background-color: #DDE2FF;
+    background-color: #E2E7FD;
 }
 
 QSpinBox::up-arrow, QSpinBox::down-arrow {
@@ -581,23 +742,23 @@ QSpinBox::up-arrow, QSpinBox::down-arrow {
 }
 
 QComboBox:focus, QLineEdit:focus, QSpinBox:focus {
-    border: 2px solid #1F2FBF;
+    border: 2px solid #2B2FE8;
 }
 
 QComboBox:disabled, QLineEdit:disabled, QSpinBox:disabled {
-    background-color: #D7DCF6;
-    color: #5D658F;
-    border-color: #B4BCEB;
+    background-color: #EEF1FA;
+    color: #6B729E;
+    border-color: #D7DDF2;
 }
 
 QComboBox::drop-down {
     subcontrol-origin: border;
     subcontrol-position: top right;
     width: 24px;
-    border-left: 1px solid #C5CCF5;
+    border-left: 1px solid #D3DAF5;
     border-top-right-radius: 7px;
     border-bottom-right-radius: 7px;
-    background-color: #EEF0FA;
+    background-color: #F3F5FD;
 }
 
 QComboBox::down-arrow {
@@ -610,8 +771,8 @@ QComboBox::down-arrow {
 QComboBox QAbstractItemView {
     background-color: #FFFFFF;
     color: #080B33;
-    border: 1.5px solid #080B33;
-    selection-background-color: #1F2FBF;
+    border: 1.5px solid #2B2FE8;
+    selection-background-color: #2B2FE8;
     selection-color: #FFFFFF;
     outline: 0;
 }
@@ -619,73 +780,88 @@ QComboBox QAbstractItemView {
 QPushButton {
     background-color: #FFFFFF;
     color: #080B33;
-    border: 1.5px solid #080B33;
-    border-radius: 8px;
+    border: 1.5px solid #C5CEF2;
+    border-radius: 9px;
     padding: 6px 12px;
     font-weight: 700;
     min-height: 20px;
 }
 
 QPushButton:hover {
-    background-color: #1F2FBF;
-    color: #FFFFFF;
-    border-color: #1F2FBF;
+    background-color: #EEF1FF;
+    color: #2B2FE8;
+    border-color: #8F9BFF;
 }
 
 QPushButton:pressed {
-    background-color: #080B33;
-    color: #FFD43B;
+    background-color: #DCE2FD;
 }
 
 QPushButton:disabled {
-    background-color: #D3D8F2;
-    color: #7980AB;
-    border-color: #A7B0DF;
+    background-color: #F1F3FA;
+    color: #8E96BC;
+    border-color: #DCE2F2;
+}
+
+QPushButton#SoftCobaltBtn {
+    background-color: #EEF1FF;
+    color: #1F2FBF;
+    border: 1.5px solid #BCC6FF;
+    border-radius: 9px;
+    padding: 7px 12px;
+    font-weight: 700;
+}
+
+QPushButton#SoftCobaltBtn:hover {
+    background-color: #2B2FE8;
+    color: #FFFFFF;
+    border-color: #2B2FE8;
+}
+
+QPushButton#SoftCobaltBtn:disabled {
+    background-color: #ECEFFA;
+    color: #8E96BC;
+    border-color: #D5DCF4;
 }
 
 QPushButton#PrimaryBtn {
     background-color: #FFD43B;
     color: #080B33;
     border: 2px solid #080B33;
-    border-radius: 10px;
-    padding: 9px 16px;
-    font-size: 13px;
+    border-bottom: 3.5px solid #080B33;
+    border-radius: 12px;
+    padding: 10px 14px;
+    font-size: 13.5px;
     font-weight: 800;
 }
 
 QPushButton#PrimaryBtn:hover {
-    background-color: #FFE27A;
-    color: #080B33;
+    background-color: #2B2FE8;
+    color: #FFFFFF;
     border-color: #080B33;
 }
 
-QPushButton#PrimaryBtn:pressed {
-    background-color: #E6B81A;
-}
-
 QPushButton#PrimaryBtn:disabled {
-    background-color: #D9CC96;
-    color: #6A6347;
-    border-color: #8E886F;
+    background-color: #E7E9F6;
+    color: #7D85AD;
+    border: 1.5px solid #C9D0EB;
 }
 
-QPushButton#AccentBtn {
-    background-color: #1F2FBF;
-    color: #FFFFFF;
-    border: 1.5px solid #080B33;
-    border-radius: 8px;
-    padding: 6px 12px;
+QPushButton#LinkBtn {
+    background-color: #FFFFFF;
+    color: #2B2FE8;
+    border: 1px solid #C6D0FB;
+    border-radius: 7px;
+    padding: 4px 10px;
+    font-size: 11px;
     font-weight: 700;
+    min-height: 16px;
 }
 
-QPushButton#AccentBtn:hover {
-    background-color: #2B3EE0;
-}
-
-QPushButton#AccentBtn:disabled {
-    background-color: #9CA5DC;
-    color: #E9ECFF;
-    border-color: #8B93C7;
+QPushButton#LinkBtn:hover {
+    background-color: #2B2FE8;
+    color: #FFFFFF;
+    border-color: #2B2FE8;
 }
 
 QPushButton#GhostDarkBtn {
@@ -700,7 +876,7 @@ QPushButton#GhostDarkBtn {
 }
 
 QPushButton#GhostDarkBtn:hover {
-    background-color: #1F2FBF;
+    background-color: #2B2FE8;
     color: #FFFFFF;
     border-color: #8F9BFF;
 }
@@ -709,25 +885,25 @@ QProgressBar#LaserProgress {
     background-color: #080B33;
     color: #FFFFFF;
     border: 1.5px solid #080B33;
-    border-radius: 8px;
+    border-radius: 9px;
     text-align: center;
     font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
     font-size: 11px;
     font-weight: 700;
-    min-height: 20px;
+    min-height: 21px;
 }
 
 QProgressBar#LaserProgress::chunk {
     background-color: #2B44FF;
-    border-radius: 6px;
+    border-radius: 7px;
 }
 
 QPlainTextEdit#LogConsole, QPlainTextEdit#PacketConsole {
     background-color: #050826;
     color: #E9ECFF;
     border: 1px solid #26318C;
-    border-radius: 8px;
-    padding: 6px;
+    border-radius: 10px;
+    padding: 8px;
     font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
     font-size: 11.5px;
     selection-background-color: #2B2FE8;
@@ -735,12 +911,12 @@ QPlainTextEdit#LogConsole, QPlainTextEdit#PacketConsole {
 }
 
 QSplitter::handle {
-    background-color: #26318C;
+    background-color: #D2DAFA;
     border-radius: 2px;
 }
 
 QSplitter::handle:hover {
-    background-color: #FFD43B;
+    background-color: #2B2FE8;
 }
 
 QScrollBar:vertical {
@@ -862,14 +1038,61 @@ class _ArrowSpinBox(QSpinBox):
         p.end()
 
 
-class PolarizerDialLabel(QLabel):
-    """Widget ve truc quan kinh phan cuc va goc quay servo theo thoi gian thuc."""
+class _ThresholdBar(QWidget):
+    """Thanh chi bao muc QBER/L kem vach danh dau nguong an toan."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._ratio = 0.0
+        self._threshold: Optional[float] = None
+        self._state = "IDLE"
+        self.setFixedHeight(8)
+
+    def set_value(self, ratio: float, threshold: Optional[float], state: str) -> None:
+        self._ratio = max(0.0, min(1.0, float(ratio)))
+        self._threshold = None if threshold is None else max(0.0, min(1.0, float(threshold)))
+        self._state = (state or "IDLE").upper()
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = float(self.width()), float(self.height())
+        r = h / 2.0
+
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(QColor(255, 255, 255, 34)))
+        p.drawRoundedRect(QRectF(0.0, 1.0, w, h - 2.0), r, r)
+
+        fill_colors = {
+            "GREEN": QColor("#10B981"),
+            "YELLOW": QColor("#FFD43B"),
+            "RED": QColor("#FF2E55"),
+            "IDLE": QColor("#5666E8"),
+        }
+        fill = fill_colors.get(self._state, fill_colors["IDLE"])
+        if self._ratio > 0.0:
+            fw = max(h, w * self._ratio)
+            p.setBrush(QBrush(fill))
+            p.drawRoundedRect(QRectF(0.0, 1.0, min(w, fw), h - 2.0), r, r)
+
+        if self._threshold is not None:
+            tx = max(2.0, min(w - 2.0, w * self._threshold))
+            p.setPen(QPen(QColor("#FFFFFF"), 1.8))
+            p.drawLine(QPointF(tx, 0.0), QPointF(tx, h))
+        p.end()
+
+
+class OpticalBenchLabel(QLabel):
+    """Mo phong truc quan buong laser 650nm, kinh phan cuc servo, kenh truyen va cam bien LDR."""
 
     def __init__(self, parent=None):
         super().__init__("- °", parent)
         self._angle: Optional[int] = None
-        self.setMinimumSize(176, 152)
-        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
+        self._channel_status = "IDLE"
+        self._mean_l: Optional[float] = None
+        self.setMinimumSize(420, 186)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
     def setText(self, text: str) -> None:
         super().setText(text)
@@ -877,59 +1100,217 @@ class PolarizerDialLabel(QLabel):
         self._angle = int(digits) if digits else None
         self.update()
 
+    def set_channel_state(self, status: str, mean_l: Optional[float] = None) -> None:
+        self._channel_status = (status or "IDLE").upper()
+        self._mean_l = mean_l
+        self.update()
+
+    def _draw_beam(self, p: QPainter, x1: float, x2: float, y: float, intensity: float) -> None:
+        if x2 <= x1 or intensity <= 0.0:
+            return
+        a_halo = max(12, min(80, int(68 * intensity)))
+        a_mid = max(24, min(195, int(175 * intensity)))
+        a_core = max(35, min(255, int(245 * intensity)))
+        p.setPen(QPen(QColor(255, 46, 85, a_halo), 10.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(x1, y), QPointF(x2, y))
+        p.setPen(QPen(QColor(255, 55, 98, a_mid), 4.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(x1, y), QPointF(x2, y))
+        p.setPen(QPen(QColor(255, 215, 226, a_core), 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(x1, y), QPointF(x2, y))
+
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        w, h = self.width(), self.height()
+        w, h = float(self.width()), float(self.height())
 
-        p.setBrush(QBrush(QColor("#0B0F3F")))
-        p.setPen(QPen(QColor("#3542A8"), 1.2))
-        p.drawRoundedRect(QRectF(1, 1, w - 2, h - 2), 10, 10)
+        p.setBrush(QBrush(QColor("#050826")))
+        p.setPen(QPen(QColor("#283593"), 1.2))
+        p.drawRoundedRect(QRectF(1.0, 1.0, w - 2.0, h - 2.0), 12.0, 12.0)
 
-        dial_h = h - 34
-        radius = max(22.0, min(w - 36, dial_h - 14) / 2.0)
-        cx = w / 2.0
-        cy = 8.0 + dial_h / 2.0
+        p.setPen(QPen(QColor(90, 110, 225, 24), 1.0))
+        gx = 24.0
+        while gx < w - 12:
+            p.drawLine(QPointF(gx, 10.0), QPointF(gx, h - 10.0))
+            gx += 28.0
+        gy = 24.0
+        while gy < h - 10:
+            p.drawLine(QPointF(10.0, gy), QPointF(w - 10.0, gy))
+            gy += 28.0
 
+        beam_y = h * 0.43
+        emit_x = 80.0
+        pol_cx = max(178.0, w * 0.37)
+        pol_r = max(36.0, min(56.0, h * 0.29))
+        mid_x = w * 0.65
+        det_x = w - 92.0
+
+        active = self._angle is not None or self._channel_status != "IDLE"
+        pre_i = 0.85 if active else 0.42
+        self._draw_beam(p, emit_x, pol_cx - 4.0, beam_y, pre_i)
+
+        if self._channel_status == "GREEN":
+            self._draw_beam(p, pol_cx + 4.0, det_x + 4.0, beam_y, 1.0)
+        elif self._channel_status == "YELLOW":
+            self._draw_beam(p, pol_cx + 4.0, mid_x - 8.0, beam_y, 0.82)
+            p.setPen(QPen(QColor(255, 46, 85, 55), 1.5, Qt.PenStyle.DashLine))
+            p.drawLine(QPointF(mid_x + 10.0, beam_y), QPointF(det_x + 4.0, beam_y))
+        elif self._channel_status == "RED":
+            self._draw_beam(p, pol_cx + 4.0, mid_x - 3.0, beam_y, 0.90)
+            self._draw_beam(p, mid_x + 4.0, det_x + 4.0, beam_y, 0.36)
+        else:
+            post_i = 0.72 if self._angle is not None else 0.35
+            self._draw_beam(p, pol_cx + 4.0, det_x + 4.0, beam_y, post_i)
+
+        # Cum phat Laser 650nm ben trai
         p.setBrush(QBrush(QColor("#131C7A")))
-        p.setPen(QPen(QColor("#8F9BFF"), 2.0))
-        p.drawEllipse(QPointF(cx, cy), radius, radius)
+        p.setPen(QPen(QColor("#5C6BE0"), 1.5))
+        p.drawRoundedRect(QRectF(20.0, beam_y - 14.0, 52.0, 28.0), 6.0, 6.0)
+        p.setBrush(QBrush(QColor("#8E9BFF")))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawRoundedRect(QRectF(71.0, beam_y - 6.0, 8.0, 12.0), 2.0, 2.0)
+        glow_emit = QRadialGradient(emit_x, beam_y, 12.0)
+        glow_emit.setColorAt(0.0, QColor(255, 46, 85, 220))
+        glow_emit.setColorAt(1.0, QColor(255, 46, 85, 0))
+        p.setBrush(QBrush(glow_emit))
+        p.drawEllipse(QPointF(emit_x, beam_y), 12.0, 12.0)
+        p.setPen(QPen(QColor("#9EA9EE")))
+        p.setFont(QFont("Be Vietnam Pro", 8, QFont.Weight.Bold))
+        p.drawText(QRectF(6.0, beam_y + 20.0, 92.0, 18.0), Qt.AlignmentFlag.AlignCenter, "LASER 650nm")
 
-        p.setPen(QPen(QColor("#6F7CE0"), 1.3))
-        for deg in (0, 45, 90, 135, 180, 225, 270, 315):
+        # Kinh phan cuc xoay (Servo MG996R)
+        aura_color = {
+            "GREEN": QColor(16, 185, 129, 36),
+            "YELLOW": QColor(255, 212, 59, 40),
+            "RED": QColor(255, 46, 85, 52),
+        }.get(self._channel_status, QColor(80, 100, 240, 28))
+        p.setBrush(QBrush(aura_color))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(QPointF(pol_cx, beam_y), pol_r + 7.0, pol_r + 7.0)
+
+        ring_col = {
+            "GREEN": QColor("#10B981"),
+            "YELLOW": QColor("#FFD43B"),
+            "RED": QColor("#FF4D6D"),
+        }.get(self._channel_status, QColor("#7E8CF2" if active else "#4754B8"))
+        p.setBrush(QBrush(QColor("#0F175E")))
+        p.setPen(QPen(ring_col, 2.2))
+        p.drawEllipse(QPointF(pol_cx, beam_y), pol_r, pol_r)
+
+        for deg in range(0, 360, 15):
             rad = math.radians(deg)
-            x1 = cx + (radius - 6.0) * math.sin(rad)
-            y1 = cy - (radius - 6.0) * math.cos(rad)
-            x2 = cx + (radius - 1.5) * math.sin(rad)
-            y2 = cy - (radius - 1.5) * math.cos(rad)
-            p.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+            major = (deg % 45 == 0)
+            p.setPen(QPen(QColor("#AAB6FA" if major else "#3E4BA6"), 1.5 if major else 1.0))
+            r_in = pol_r - (7.0 if major else 4.0)
+            p.drawLine(
+                QPointF(pol_cx + r_in * math.sin(rad), beam_y - r_in * math.cos(rad)),
+                QPointF(pol_cx + (pol_r - 1.5) * math.sin(rad), beam_y - (pol_r - 1.5) * math.cos(rad)),
+            )
+
+        p.setPen(QPen(QColor(150, 165, 255, 45), 1.0, Qt.PenStyle.DashLine))
+        p.drawLine(QPointF(pol_cx - pol_r * 0.72, beam_y), QPointF(pol_cx + pol_r * 0.72, beam_y))
+        p.drawLine(QPointF(pol_cx, beam_y - pol_r * 0.72), QPointF(pol_cx, beam_y + pol_r * 0.72))
 
         angle_deg = self._angle if self._angle is not None else 0
         rad = math.radians(angle_deg)
-        slit_r = radius * 0.78
+        slit_r = pol_r * 0.78
         dx = slit_r * math.sin(rad)
         dy = -slit_r * math.cos(rad)
-        slit_color = QColor("#FFD43B") if self._angle is not None else QColor("#5D67B0")
-        p.setPen(QPen(slit_color, 4.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        p.drawLine(QPointF(cx - dx, cy - dy), QPointF(cx + dx, cy + dy))
+        slit_col = QColor("#FFD43B") if self._angle is not None else QColor("#6773C8")
+        p.setPen(QPen(slit_col, 4.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(pol_cx - dx, beam_y - dy), QPointF(pol_cx + dx, beam_y + dy))
 
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(QColor("#FF2E55") if self._angle is not None else QColor("#555D85")))
-        p.drawEllipse(QPointF(cx, cy), 4.0, 4.0)
+        p.setBrush(QBrush(QColor("#FF2E55") if active else QColor("#646D9E")))
+        p.drawEllipse(QPointF(pol_cx, beam_y), 4.6, 4.6)
 
         basis_txt = ""
         if self._angle is not None:
             mod_a = self._angle % 180
             if mod_a in (0, 90):
-                basis_txt = "  |  Cơ sở +"
+                basis_txt = " | Cơ sở +"
             elif mod_a in (45, 135):
-                basis_txt = "  |  Cơ sở ×"
-
+                basis_txt = " | Cơ sở ×"
+        readout = f"{self._angle}°{basis_txt}" if self._angle is not None else "Chờ lệnh servo"
+        pill_rect = QRectF(pol_cx - 72.0, h - 30.0, 144.0, 22.0)
+        p.setBrush(QBrush(QColor("#121A63")))
+        p.setPen(QPen(QColor("#3E4BB8"), 1.0))
+        p.drawRoundedRect(pill_rect, 8.0, 8.0)
         p.setPen(QPen(QColor("#FFFFFF")))
-        p.setFont(QFont("JetBrains Mono", 10, QFont.Weight.Bold))
-        readout = f"{self._angle}°{basis_txt}" if self._angle is not None else "Chờ lệnh góc"
-        p.drawText(QRectF(6, h - 26, w - 12, 20), Qt.AlignmentFlag.AlignCenter, readout)
+        p.setFont(QFont("JetBrains Mono", 9, QFont.Weight.Bold))
+        p.drawText(pill_rect, Qt.AlignmentFlag.AlignCenter, readout)
+
+        # Khu vuc kenh truyen giua kinh va cam bien LDR
+        if self._channel_status == "YELLOW":
+            obs = QRectF(mid_x - 8.0, beam_y - 30.0, 16.0, 60.0)
+            p.setBrush(QBrush(QColor("#FFD43B")))
+            p.setPen(QPen(QColor("#080B33"), 2.0))
+            p.drawRoundedRect(obs, 4.0, 4.0)
+            p.setPen(QPen(QColor("#FFD43B")))
+            p.setFont(QFont("Be Vietnam Pro", 8, QFont.Weight.Bold))
+            p.drawText(QRectF(mid_x - 52.0, beam_y + 36.0, 104.0, 20.0), Qt.AlignmentFlag.AlignCenter, "VẬT CẢN ĐỤC")
+        elif self._channel_status == "RED":
+            glow_eve = QRadialGradient(mid_x, beam_y, 28.0)
+            glow_eve.setColorAt(0.0, QColor(255, 46, 85, 110))
+            glow_eve.setColorAt(1.0, QColor(255, 46, 85, 0))
+            p.setBrush(QBrush(glow_eve))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawEllipse(QPointF(mid_x, beam_y), 28.0, 28.0)
+            p.setBrush(QBrush(QColor("#4F081B")))
+            p.setPen(QPen(QColor("#FF2E55"), 2.2))
+            p.drawEllipse(QPointF(mid_x, beam_y), 10.0, 28.0)
+            p.setPen(QPen(QColor("#FFD43B"), 2.2))
+            p.drawLine(QPointF(mid_x - 5.0, beam_y - 16.0), QPointF(mid_x + 5.0, beam_y + 16.0))
+            badge_eve = QRectF(mid_x - 46.0, beam_y + 34.0, 92.0, 20.0)
+            p.setBrush(QBrush(QColor("#B00E37")))
+            p.setPen(QPen(QColor("#FF8DA0"), 1.0))
+            p.drawRoundedRect(badge_eve, 6.0, 6.0)
+            p.setPen(QPen(QColor("#FFFFFF")))
+            p.setFont(QFont("Be Vietnam Pro", 8, QFont.Weight.Bold))
+            p.drawText(badge_eve, Qt.AlignmentFlag.AlignCenter, "NGHI NGỜ EVE")
+        elif self._channel_status == "GREEN":
+            badge_ok = QRectF(mid_x - 44.0, beam_y + 22.0, 88.0, 20.0)
+            p.setBrush(QBrush(QColor("#0B4036")))
+            p.setPen(QPen(QColor("#10B981"), 1.0))
+            p.drawRoundedRect(badge_ok, 6.0, 6.0)
+            p.setPen(QPen(QColor("#6FE3B4")))
+            p.setFont(QFont("Be Vietnam Pro", 8, QFont.Weight.Bold))
+            p.drawText(badge_ok, Qt.AlignmentFlag.AlignCenter, "KÊNH AN TOÀN")
+        else:
+            p.setPen(QPen(QColor("#7884CC")))
+            p.setFont(QFont("Be Vietnam Pro", 8, QFont.Weight.Medium))
+            p.drawText(QRectF(mid_x - 56.0, beam_y + 16.0, 112.0, 20.0), Qt.AlignmentFlag.AlignCenter, "Kênh truyền tự do")
+
+        # Cam bien LDR ben phai
+        det_cx = det_x + 30.0
+        ldr_col = {
+            "GREEN": QColor("#10B981"),
+            "YELLOW": QColor("#565E8A"),
+            "RED": QColor("#FF6B86"),
+        }.get(self._channel_status, QColor("#FFD43B" if active else "#4F5AA6"))
+        ldr_glow = QRadialGradient(det_cx - 10.0, beam_y, 26.0)
+        ldr_glow.setColorAt(0.0, QColor(ldr_col.red(), ldr_col.green(), ldr_col.blue(), 175))
+        ldr_glow.setColorAt(1.0, QColor(ldr_col.red(), ldr_col.green(), ldr_col.blue(), 0))
+        p.setBrush(QBrush(ldr_glow))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(QPointF(det_cx - 10.0, beam_y), 26.0, 26.0)
+
+        p.setBrush(QBrush(QColor("#131C7A")))
+        p.setPen(QPen(ldr_col, 2.0))
+        p.drawRoundedRect(QRectF(det_x + 6.0, beam_y - 16.0, 48.0, 32.0), 8.0, 8.0)
+        p.setBrush(QBrush(ldr_col))
+        p.drawEllipse(QPointF(det_x + 14.0, beam_y), 5.0, 9.0)
+
+        p.setPen(QPen(QColor("#9EA9EE")))
+        p.setFont(QFont("Be Vietnam Pro", 8, QFont.Weight.Bold))
+        p.drawText(QRectF(w - 106.0, beam_y + 21.0, 98.0, 16.0), Qt.AlignmentFlag.AlignCenter, "CẢM BIẾN LDR")
+        if self._mean_l is not None:
+            p.setPen(QPen(ldr_col))
+            p.setFont(QFont("JetBrains Mono", 8, QFont.Weight.Bold))
+            p.drawText(QRectF(w - 106.0, beam_y + 37.0, 98.0, 16.0), Qt.AlignmentFlag.AlignCenter, f"L={self._mean_l:.2f}")
         p.end()
+
+
+PolarizerDialLabel = OpticalBenchLabel
 
 
 class MainWindow(QMainWindow):
@@ -958,6 +1339,7 @@ class MainWindow(QMainWindow):
         self.flash_timer = QTimer(self)
         self.flash_timer.timeout.connect(self._toggle_flash)
 
+        self._log_count = 0
         self._build_ui()
         self._wire_events()
         self._refresh_calib_label()
@@ -1008,20 +1390,43 @@ class MainWindow(QMainWindow):
         lay.setSpacing(spacing)
         return card, lay
 
-    def _make_metric_card(self, title: str, default_val: str, default_sub: str) -> tuple[QFrame, QLabel, QLabel]:
-        card, lay = self._make_card("DarkCard", margins=(12, 7, 12, 7), spacing=2)
-        card.setFixedHeight(88)
-        card.setMinimumWidth(128)
+    def _make_metric_card(
+        self, title: str, default_val: str, default_sub: str, with_bar: bool = False
+    ) -> tuple[QFrame, QLabel, QLabel, Optional[_ThresholdBar]]:
+        card, lay = self._make_card("HeroKpiCard", margins=(12, 8, 12, 8), spacing=3)
         eyebrow = QLabel(title)
-        eyebrow.setObjectName("DarkCardEyebrow")
+        eyebrow.setObjectName("HeroKpiTitle")
         val_lbl = QLabel(default_val)
-        val_lbl.setObjectName("MetricValue")
+        val_lbl.setObjectName("HeroKpiValue")
         sub_lbl = QLabel(default_sub)
-        sub_lbl.setObjectName("MetricSub")
+        sub_lbl.setObjectName("HeroKpiSub")
         lay.addWidget(eyebrow)
         lay.addWidget(val_lbl)
+        bar: Optional[_ThresholdBar] = None
+        if with_bar:
+            bar = _ThresholdBar()
+            lay.addWidget(bar)
         lay.addWidget(sub_lbl)
-        return card, val_lbl, sub_lbl
+        return card, val_lbl, sub_lbl, bar
+
+    def _make_step_header(self, num: str, title: str) -> QHBoxLayout:
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        badge = QLabel(num)
+        badge.setObjectName("StepBadge")
+        badge.setFixedSize(20, 20)
+        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lbl = QLabel(title)
+        lbl.setObjectName("SidebarHeading")
+        row.addWidget(badge)
+        row.addWidget(lbl)
+        row.addStretch(1)
+        return row
+
+    def _default_start_btn_text(self) -> str:
+        if self._current_role() == "Alice":
+            return "Bắt đầu phát QKD && Gửi tệp"
+        return "Kết nối && Chờ nhận khóa"
 
     def _build_ui(self):
         central = QWidget()
@@ -1031,10 +1436,10 @@ class MainWindow(QMainWindow):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        # Thanh tieu de tren cung (giong top-bar cua index.html)
+        # Thanh tieu de tren cung voi nut chuyen nhanh Alice / Bob
         top_bar = QFrame()
         top_bar.setObjectName("TopBar")
-        top_bar.setFixedHeight(56)
+        top_bar.setFixedHeight(58)
         top_lay = QHBoxLayout(top_bar)
         top_lay.setContentsMargins(18, 8, 18, 8)
         top_lay.setSpacing(12)
@@ -1042,103 +1447,84 @@ class MainWindow(QMainWindow):
         brand = QLabel("HERMEX")
         brand.setObjectName("BrandTitle")
         top_lay.addWidget(brand)
-        sub = QLabel("QKD BB84 - Phần cứng ESP32-C3 & AES-256-GCM")
+        sub = QLabel("QKD BB84 Quang - Điện tử")
         sub.setObjectName("BrandSub")
         top_lay.addWidget(sub)
         top_lay.addStretch(1)
 
-        self.role_badge = QLabel("ALICE - TRẠM GỬI")
-        self.role_badge.setObjectName("RoleBadgeAlice")
-        top_lay.addWidget(self.role_badge)
+        seg_box = QFrame()
+        seg_box.setObjectName("RoleSegment")
+        seg_lay = QHBoxLayout(seg_box)
+        seg_lay.setContentsMargins(3, 3, 3, 3)
+        seg_lay.setSpacing(3)
+        self.alice_role_btn = QPushButton("ALICE · Trạm gửi")
+        self.alice_role_btn.setObjectName("RoleSegAlice")
+        self.alice_role_btn.setCheckable(True)
+        self.alice_role_btn.setChecked(True)
+        self.alice_role_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.bob_role_btn = QPushButton("BOB · Trạm nhận")
+        self.bob_role_btn.setObjectName("RoleSegBob")
+        self.bob_role_btn.setCheckable(True)
+        self.bob_role_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        seg_lay.addWidget(self.alice_role_btn)
+        seg_lay.addWidget(self.bob_role_btn)
+        top_lay.addWidget(seg_box)
+
+        # Giu role_combo an de bao toan API cho kiem thu va logic noi bo
+        self.role_combo = _ArrowComboBox()
+        self.role_combo.addItems(["Alice (Trạm gửi)", "Bob (Trạm nhận)"])
+        self.role_combo.setVisible(False)
+        top_lay.addWidget(self.role_combo)
+        top_lay.addStretch(1)
 
         self.calib_label = QLabel("Hiệu chuẩn 2D: ...")
         self.calib_label.setObjectName("CalibChipWarn")
         top_lay.addWidget(self.calib_label)
         outer.addWidget(top_bar)
 
-        # Thanh 5 buoc giao thuc BB84 (giong sim-rail cua index.html)
-        step_rail = QFrame()
-        step_rail.setObjectName("StepRail")
-        rail_lay = QHBoxLayout(step_rail)
-        rail_lay.setContentsMargins(16, 8, 16, 8)
-        rail_lay.setSpacing(8)
-        step_titles = [
-            "1. Kết nối & Sẵn sàng",
-            "2. Truyền & Đo BB84",
-            "3. Sifting & Kiểm kênh",
-            "4. Sửa lỗi Parity",
-            "5. Mã hóa AES-256-GCM",
-        ]
-        self.step_labels: List[QLabel] = []
-        for title in step_titles:
-            lbl = QLabel(title)
-            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            lbl.setProperty("stepState", "idle")
-            rail_lay.addWidget(lbl, stretch=1)
-            self.step_labels.append(lbl)
-        outer.addWidget(step_rail)
-
-        # Khong gian lam viec chinh: Sidebar trai (dieu khien) + Khu vuc giam sat phai
+        # Khong gian lam viec: Sidebar huong dan 3 buoc (trai) + Buong quang hoc & Tab quy trinh (phai)
         workspace = QWidget()
         ws_lay = QHBoxLayout(workspace)
-        ws_lay.setContentsMargins(14, 12, 14, 14)
+        ws_lay.setContentsMargins(14, 14, 14, 14)
         ws_lay.setSpacing(14)
 
-        sidebar = QWidget()
-        sidebar.setFixedWidth(332)
-        side_lay = QVBoxLayout(sidebar)
-        side_lay.setContentsMargins(0, 0, 0, 0)
-        side_lay.setSpacing(10)
+        sidebar_card, side_lay = self._make_card("SidebarCard", margins=(14, 14, 14, 14), spacing=10)
+        sidebar_card.setFixedWidth(326)
 
-        # The 1: Vai tro & Phan cung ESP32-C3
-        hw_card, hw_lay = self._make_card("ControlCard")
-        hw_title = QLabel("TRẠM & PHẦN CỨNG ESP32-C3")
-        hw_title.setObjectName("CardEyebrow")
-        hw_lay.addWidget(hw_title)
+        # Buoc 1: Phan cung ESP32-C3
+        side_lay.addLayout(self._make_step_header("1", "PHẦN CỨNG ESP32-C3"))
+        com_lbl = QLabel("Cổng Serial (COM)")
+        com_lbl.setObjectName("FieldLabel")
+        side_lay.addWidget(com_lbl)
 
-        hw_grid = QGridLayout()
-        hw_grid.setHorizontalSpacing(8)
-        hw_grid.setVerticalSpacing(7)
-        lbl_role = QLabel("Vai trò")
-        lbl_role.setObjectName("FieldLabel")
-        self.role_combo = _ArrowComboBox()
-        self.role_combo.addItems(["Alice (Trạm gửi)", "Bob (Trạm nhận)"])
-        hw_grid.addWidget(lbl_role, 0, 0)
-        hw_grid.addWidget(self.role_combo, 0, 1)
-
-        lbl_com = QLabel("Cổng COM")
-        lbl_com.setObjectName("FieldLabel")
+        com_row = QHBoxLayout()
+        com_row.setSpacing(6)
         self.com_combo = _ArrowComboBox()
-        hw_grid.addWidget(lbl_com, 1, 0)
-        hw_grid.addWidget(self.com_combo, 1, 1)
-        hw_grid.setColumnStretch(1, 1)
-        hw_lay.addLayout(hw_grid)
-
-        com_btns = QHBoxLayout()
-        com_btns.setSpacing(6)
-        self.detect_com_btn = QPushButton("Tự dò ESP32")
-        self.detect_com_btn.setObjectName("AccentBtn")
-        self.detect_com_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.refresh_com_btn = QPushButton("Làm mới")
+        self.refresh_com_btn.setMaximumWidth(78)
         self.refresh_com_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        com_btns.addWidget(self.detect_com_btn, stretch=2)
-        com_btns.addWidget(self.refresh_com_btn, stretch=1)
-        hw_lay.addLayout(com_btns)
+        com_row.addWidget(self.com_combo, stretch=1)
+        com_row.addWidget(self.refresh_com_btn)
+        side_lay.addLayout(com_row)
 
-        self.dark_btn = QPushButton("Đo nền tối (Bob)")
+        self.detect_com_btn = QPushButton("Tự dò ESP32 tự động")
+        self.detect_com_btn.setObjectName("SoftCobaltBtn")
+        self.detect_com_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        side_lay.addWidget(self.detect_com_btn)
+
+        self.dark_btn = QPushButton("Đo nền tối LDR (15 mẫu)")
         self.dark_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        hw_lay.addWidget(self.dark_btn)
-        side_lay.addWidget(hw_card)
+        side_lay.addWidget(self.dark_btn)
 
-        # The 2: Mang LAN & Tham so BB84
-        net_card, net_lay = self._make_card("ControlCard")
-        net_title = QLabel("MẠNG LAN & THAM SỐ BB84")
-        net_title.setObjectName("CardEyebrow")
-        net_lay.addWidget(net_title)
+        div1 = QFrame()
+        div1.setObjectName("StepDivider")
+        side_lay.addWidget(div1)
 
+        # Buoc 2: Mang LAN & Tham so BB84
+        side_lay.addLayout(self._make_step_header("2", "MẠNG LAN & THAM SỐ BB84"))
         net_grid = QGridLayout()
         net_grid.setHorizontalSpacing(8)
-        net_grid.setVerticalSpacing(6)
+        net_grid.setVerticalSpacing(5)
         lbl_ip = QLabel("Địa chỉ IP")
         lbl_ip.setObjectName("FieldLabel")
         lbl_port = QLabel("Port")
@@ -1146,13 +1532,17 @@ class MainWindow(QMainWindow):
         self.ip_input = QLineEdit("0.0.0.0")
         self.ip_input.setToolTip("Alice: nhập 0.0.0.0 (lắng nghe LAN). Bob: nhập IP LAN của máy Alice.")
         self.port_input = QLineEdit("5050")
-        self.port_input.setMaximumWidth(84)
+        self.port_input.setMaximumWidth(80)
         net_grid.addWidget(lbl_ip, 0, 0)
         net_grid.addWidget(lbl_port, 0, 1)
         net_grid.addWidget(self.ip_input, 1, 0)
         net_grid.addWidget(self.port_input, 1, 1)
         net_grid.setColumnStretch(0, 1)
-        net_lay.addLayout(net_grid)
+        side_lay.addLayout(net_grid)
+
+        self.ip_hint_label = QLabel("Alice lắng nghe mọi kết nối LAN (0.0.0.0)")
+        self.ip_hint_label.setObjectName("MutedNote")
+        side_lay.addWidget(self.ip_hint_label)
 
         rounds_row = QHBoxLayout()
         rounds_row.setSpacing(8)
@@ -1164,125 +1554,193 @@ class MainWindow(QMainWindow):
         self.nbits_input.setMinimumWidth(88)
         rounds_row.addWidget(lbl_bits)
         rounds_row.addWidget(self.nbits_input, stretch=1)
-        net_lay.addLayout(rounds_row)
+        side_lay.addLayout(rounds_row)
 
-        self.params_note_label = QLabel("wait=200ms | t_Q=11.0% | t_L=0.80")
-        self.params_note_label.setObjectName("MutedNote")
-        net_lay.addWidget(self.params_note_label)
-        side_lay.addWidget(net_card)
+        self.params_note_label = QLabel("wait=200ms · t_Q=11.0% · t_L=0.80")
+        self.params_note_label.setObjectName("ParamsPill")
+        self.params_note_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        side_lay.addWidget(self.params_note_label)
 
-        # The 3: Tep gui & Dieu khien phien
-        run_card, run_lay = self._make_card("ControlCard")
-        run_title = QLabel("TỆP TIN & ĐIỀU KHIỂN PHIÊN")
-        run_title.setObjectName("CardEyebrow")
-        run_lay.addWidget(run_title)
+        div2 = QFrame()
+        div2.setObjectName("StepDivider")
+        side_lay.addWidget(div2)
 
-        self.select_file_btn = QPushButton("Chọn tệp gửi (Ảnh/PDF/TXT...)")
+        # Buoc 3: Tep tin & Khoi chay phien QKD
+        side_lay.addLayout(self._make_step_header("3", "TỆP BÍ MẬT & KHỞI CHẠY"))
+        file_box, file_lay = self._make_card("FileDropBox", margins=(10, 10, 10, 10), spacing=6)
+        self.select_file_btn = QPushButton("Chọn tệp gửi (Ảnh / PDF / TXT)")
         self.select_file_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        run_lay.addWidget(self.select_file_btn)
-
+        file_lay.addWidget(self.select_file_btn)
         self.file_path_label = QLabel("Chưa chọn tệp")
         self.file_path_label.setObjectName("FileNameChip")
         self.file_path_label.setWordWrap(True)
-        run_lay.addWidget(self.file_path_label)
+        file_lay.addWidget(self.file_path_label)
+        side_lay.addWidget(file_box)
 
-        self.start_btn = QPushButton("Bắt đầu phiên QKD")
+        side_lay.addStretch(1)
+
+        self.start_btn = QPushButton(self._default_start_btn_text())
         self.start_btn.setObjectName("PrimaryBtn")
         self.start_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        run_lay.addWidget(self.start_btn)
-
-        self.save_tn5_btn = QPushButton("Lưu phiên TN5 (CSV)")
-        self.save_tn5_btn.setEnabled(False)
-        self.save_tn5_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        run_lay.addWidget(self.save_tn5_btn)
+        side_lay.addWidget(self.start_btn)
 
         self.progress_bar = QProgressBar()
         self.progress_bar.setObjectName("LaserProgress")
         self.progress_bar.setValue(0)
         self.progress_bar.setFormat("Sẵn sàng")
-        run_lay.addWidget(self.progress_bar)
-        side_lay.addWidget(run_card)
-        side_lay.addStretch(1)
+        side_lay.addWidget(self.progress_bar)
 
-        ws_lay.addWidget(sidebar)
+        self.save_tn5_btn = QPushButton("Lưu dữ liệu TN5 (CSV)")
+        self.save_tn5_btn.setEnabled(False)
+        self.save_tn5_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        side_lay.addWidget(self.save_tn5_btn)
 
-        # Khu vuc phai: Trang thai kenh + KPI + Quang hoc & Ma hoa + Console
+        ws_lay.addWidget(sidebar_card)
+
+        # Khu vuc phai: Buong quang hoc toi noi bat + Khu vuc Tab quy trinh & nhat ky
         stage = QWidget()
         stage_lay = QVBoxLayout(stage)
         stage_lay.setContentsMargins(0, 0, 0, 0)
-        stage_lay.setSpacing(10)
+        stage_lay.setSpacing(12)
 
-        # Hang 1: Banner bao mat 3 mau + 3 the KPI
-        top_stage = QHBoxLayout()
-        top_stage.setSpacing(10)
+        # 1. Hero Dark Optical Chamber
+        hero_card, hero_lay = self._make_card("HeroChamber", margins=(14, 12, 14, 12), spacing=10)
+        hero_card.setFixedHeight(304)
 
-        self.status_banner = QLabel("TRẠNG THÁI KÊNH: Sẵn sàng  |  Chưa chạy phiên đo")
+        hero_top = QHBoxLayout()
+        hero_top.setSpacing(8)
+        step_titles = [
+            "1 Kết nối",
+            "2 Đo BB84",
+            "3 Kiểm kênh",
+            "4 Parity",
+            "5 AES-256",
+        ]
+        self.step_labels: List[QLabel] = []
+        for title in step_titles:
+            lbl = QLabel(title)
+            lbl.setObjectName("HeroStep")
+            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl.setProperty("stepState", "idle")
+            hero_top.addWidget(lbl, stretch=1)
+            self.step_labels.append(lbl)
+
+        self.status_banner = QLabel("SẴN SÀNG  |  Chưa chạy phiên đo")
         self.status_banner.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.status_banner.setWordWrap(True)
-        self.status_banner.setFixedHeight(88)
-        self.status_banner.setFont(QFont("Be Vietnam Pro", 12, QFont.Weight.Bold))
+        self.status_banner.setMinimumWidth(366)
+        self.status_banner.setFixedHeight(46)
+        self.status_banner.setFont(QFont("Be Vietnam Pro", 10, QFont.Weight.Bold))
         self.status_banner.setStyleSheet(
-            "padding: 8px 14px; border: 2px solid #8F9BFF; border-radius: 14px; "
-            "background: #0B0F3F; color: #EEF0FF; font-weight: 700;"
+            "padding: 4px 12px; border: 1.5px solid #4A59C7; border-radius: 10px; "
+            "background: #0B1045; color: #E9ECFF; font-weight: 700;"
         )
-        top_stage.addWidget(self.status_banner, stretch=3)
+        hero_top.addWidget(self.status_banner)
+        hero_lay.addLayout(hero_top)
 
-        qber_card, self.metric_qber_val, self.metric_qber_sub = self._make_metric_card(
-            "QBER MẪU", "- %", "Ngưỡng t_Q: 11.0%"
-        )
-        l_card, self.metric_l_val, self.metric_l_sub = self._make_metric_card(
-            "MỨC SÁNG L", "-", "Ngưỡng t_L: 0.80"
-        )
-        key_card, self.metric_key_val, self.metric_key_sub = self._make_metric_card(
-            "KHÓA / PARITY", "- bit", "Sifting & sửa lỗi"
-        )
-        top_stage.addWidget(qber_card, stretch=1)
-        top_stage.addWidget(l_card, stretch=1)
-        top_stage.addWidget(key_card, stretch=1)
-        stage_lay.addLayout(top_stage)
+        hero_body = QHBoxLayout()
+        hero_body.setSpacing(12)
+        self.semaphore_label = OpticalBenchLabel()
+        hero_body.addWidget(self.semaphore_label, stretch=3)
 
-        # Hang 2: Dong ho phan cuc + 3 khung quy trinh ma hoa tep
+        kpi_col = QVBoxLayout()
+        kpi_col.setSpacing(8)
+        qber_card, self.metric_qber_val, self.metric_qber_sub, self.qber_bar = self._make_metric_card(
+            "QBER MẪU", "- %", "Ngưỡng cho phép: <= 11.0%", with_bar=True
+        )
+        l_card, self.metric_l_val, self.metric_l_sub, self.l_bar = self._make_metric_card(
+            "MỨC SÁNG L (BIT 0)", "-", "Ngưỡng an toàn: >= 0.80", with_bar=True
+        )
+        key_card, self.metric_key_val, self.metric_key_sub, _ = self._make_metric_card(
+            "KHÓA BÍ MẬT & PARITY", "- bit", "Sifting & sửa lỗi", with_bar=False
+        )
+        kpi_col.addWidget(qber_card, stretch=1)
+        kpi_col.addWidget(l_card, stretch=1)
+        kpi_col.addWidget(key_card, stretch=1)
+
+        kpi_wrap = QWidget()
+        kpi_wrap.setMinimumWidth(246)
+        kpi_wrap.setMaximumWidth(290)
+        kpi_wrap.setLayout(kpi_col)
+        kpi_col.setContentsMargins(0, 0, 0, 0)
+        hero_body.addWidget(kpi_wrap, stretch=2)
+        hero_lay.addLayout(hero_body, stretch=1)
+        stage_lay.addWidget(hero_card)
+
+        # 2. Tabbed Workspace: (1) Quy trinh Ma hoa & Truyen tep | (2) Nhat ky & Goi tin TCP
+        self.workspace_tabs = QTabWidget()
+        self.workspace_tabs.setObjectName("WorkspaceTabs")
+
+        # Tab 1: Crypto Pipeline & Live Ticker
+        tab_crypto = QWidget()
+        tab_c_lay = QVBoxLayout(tab_crypto)
+        tab_c_lay.setContentsMargins(14, 14, 14, 12)
+        tab_c_lay.setSpacing(10)
+
         pipe_row = QHBoxLayout()
-        pipe_row.setSpacing(10)
-
-        dial_card, dial_lay = self._make_card("DarkCard", margins=(10, 10, 10, 10), spacing=6)
-        dial_card.setFixedWidth(222)
-        dial_title = QLabel("GÓC PHÂN CỰC SERVO")
-        dial_title.setObjectName("DarkCardEyebrow")
-        dial_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.semaphore_label = PolarizerDialLabel()
-        dial_lay.addWidget(dial_title)
-        dial_lay.addWidget(self.semaphore_label, stretch=1)
-        pipe_row.addWidget(dial_card)
-
+        pipe_row.setSpacing(8)
         self.panel_labels: Dict[str, QLabel] = {}
         panel_specs = [
-            ("original", "SurfaceCard", "CardEyebrow", "PreviewWell", "1. TỆP / ẢNH GỐC (ALICE)", "Chưa chọn tệp"),
-            ("encrypted", "DarkCard", "DarkCardEyebrow", "PreviewWellDark", "2. BẢN MÃ AES-256-GCM", "Chờ mã hóa"),
-            ("decrypted", "SurfaceCard", "CardEyebrow", "PreviewWell", "3. GIẢI MÃ & SHA-256 (BOB)", "Chờ giải mã"),
+            ("original", "LightPipeCard", "CardEyebrow", "StagePillLight", "PreviewWell", "1. TỆP / ẢNH GỐC", "ALICE", "Chưa chọn tệp"),
+            ("encrypted", "DarkPipeCard", "DarkCardEyebrow", "StagePillDark", "PreviewWellDark", "2. BẢN MÃ AES-256-GCM", "LAN TCP", "Chờ mã hóa"),
+            ("decrypted", "LightPipeCard", "CardEyebrow", "StagePillLight", "PreviewWell", "3. GIẢI MÃ & SHA-256", "BOB", "Chờ giải mã"),
         ]
-        for key, card_obj, eye_obj, well_obj, caption, placeholder in panel_specs:
-            p_card, p_lay = self._make_card(card_obj, margins=(10, 10, 10, 10), spacing=6)
+        for idx_p, (key, card_obj, eye_obj, pill_obj, well_obj, caption, badge_txt, placeholder) in enumerate(panel_specs):
+            if idx_p > 0:
+                arrow = QLabel("->")
+                arrow.setObjectName("FlowArrowBadge")
+                arrow.setFixedSize(28, 28)
+                arrow.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                pipe_row.addWidget(arrow)
+            p_card, p_lay = self._make_card(card_obj, margins=(11, 10, 11, 11), spacing=7)
+            hdr = QHBoxLayout()
             p_title = QLabel(caption)
             p_title.setObjectName(eye_obj)
-            p_lay.addWidget(p_title)
+            p_badge = QLabel(badge_txt)
+            p_badge.setObjectName(pill_obj)
+            hdr.addWidget(p_title)
+            hdr.addStretch(1)
+            hdr.addWidget(p_badge)
+            p_lay.addLayout(hdr)
             lbl = QLabel(placeholder)
             lbl.setObjectName(well_obj)
-            lbl.setMinimumSize(175, 146)
+            lbl.setMinimumSize(175, 196)
             lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
             lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lbl.setWordWrap(True)
             p_lay.addWidget(lbl, stretch=1)
             self.panel_labels[key] = lbl
             pipe_row.addWidget(p_card, stretch=1)
+        tab_c_lay.addLayout(pipe_row, stretch=1)
 
-        stage_lay.addLayout(pipe_row)
+        ticker = QFrame()
+        ticker.setObjectName("LiveTicker")
+        ticker.setFixedHeight(36)
+        tk_lay = QHBoxLayout(ticker)
+        tk_lay.setContentsMargins(12, 4, 8, 4)
+        tk_lay.setSpacing(8)
+        dot = QLabel()
+        dot.setObjectName("TickerDot")
+        dot.setFixedSize(8, 8)
+        tk_lay.addWidget(dot)
+        self.latest_log_label = QLabel("Hệ thống sẵn sàng - chọn vai trò Alice hoặc Bob và nhấn Tự dò ESP32.")
+        self.latest_log_label.setObjectName("LiveTickerText")
+        tk_lay.addWidget(self.latest_log_label, stretch=1)
+        self.open_logs_btn = QPushButton("Xem Nhật ký && Gói tin TCP ->")
+        self.open_logs_btn.setObjectName("LinkBtn")
+        self.open_logs_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        tk_lay.addWidget(self.open_logs_btn)
+        tab_c_lay.addWidget(ticker)
+        self.workspace_tabs.addTab(tab_crypto, "Quy trình Mã hóa && Truyền tệp (AES-256-GCM)")
 
-        # Hang 3: Hai cua so nhat ky keo gian duoc
+        # Tab 2: Hardware Log & TCP Packet Inspector
+        tab_logs = QWidget()
+        tab_l_lay = QVBoxLayout(tab_logs)
+        tab_l_lay.setContentsMargins(14, 14, 14, 14)
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.setHandleWidth(6)
 
-        left_card, left_lay = self._make_card("DarkCard", margins=(10, 9, 10, 10), spacing=6)
+        left_card, left_lay = self._make_card("DarkPipeCard", margins=(10, 9, 10, 10), spacing=6)
         left_hdr = QHBoxLayout()
         left_title = QLabel("NHẬT KÝ PHẦN CỨNG & GIAO THỨC BB84")
         left_title.setObjectName("DarkCardEyebrow")
@@ -1301,7 +1759,7 @@ class MainWindow(QMainWindow):
         left_lay.addWidget(self.log_console, stretch=1)
         splitter.addWidget(left_card)
 
-        right_card, right_lay = self._make_card("DarkCard", margins=(10, 9, 10, 10), spacing=6)
+        right_card, right_lay = self._make_card("DarkPipeCard", margins=(10, 9, 10, 10), spacing=6)
         right_hdr = QHBoxLayout()
         right_title = QLabel("GÓI TIN MẠNG TCP (KHÔNG LỘ BIT / KHÓA)")
         right_title.setObjectName("DarkCardEyebrow")
@@ -1322,8 +1780,10 @@ class MainWindow(QMainWindow):
 
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 1)
-        stage_lay.addWidget(splitter, stretch=1)
+        tab_l_lay.addWidget(splitter, stretch=1)
+        self.workspace_tabs.addTab(tab_logs, "Nhật ký phần cứng && Gói tin TCP (0)")
 
+        stage_lay.addWidget(self.workspace_tabs, stretch=1)
         ws_lay.addWidget(stage, stretch=1)
         outer.addWidget(workspace, stretch=1)
         self._refresh_com_ports()
@@ -1351,6 +1811,9 @@ class MainWindow(QMainWindow):
         self.start_btn.clicked.connect(self._on_start_clicked)
         self.save_tn5_btn.clicked.connect(self._on_save_tn5_clicked)
         self.role_combo.currentIndexChanged.connect(self._on_role_changed)
+        self.alice_role_btn.clicked.connect(lambda: self.role_combo.setCurrentIndex(0))
+        self.bob_role_btn.clicked.connect(lambda: self.role_combo.setCurrentIndex(1))
+        self.open_logs_btn.clicked.connect(lambda: self.workspace_tabs.setCurrentIndex(1))
         self._on_role_changed()
 
     def _current_role(self) -> str:
@@ -1358,13 +1821,32 @@ class MainWindow(QMainWindow):
 
     def _on_role_changed(self):
         is_alice = self._current_role() == "Alice"
+        self.alice_role_btn.blockSignals(True)
+        self.bob_role_btn.blockSignals(True)
+        self.alice_role_btn.setChecked(is_alice)
+        self.bob_role_btn.setChecked(not is_alice)
+        self.alice_role_btn.blockSignals(False)
+        self.bob_role_btn.blockSignals(False)
+
         self.select_file_btn.setEnabled(is_alice)
+        self.select_file_btn.setVisible(is_alice)
         self.nbits_input.setEnabled(is_alice)
         self.dark_btn.setEnabled(not is_alice)
-        if hasattr(self, "role_badge"):
-            self.role_badge.setText("ALICE - TRẠM GỬI" if is_alice else "BOB - TRẠM NHẬN")
-            self.role_badge.setObjectName("RoleBadgeAlice" if is_alice else "RoleBadgeBob")
-            _repolish(self.role_badge)
+        self.dark_btn.setVisible(not is_alice)
+
+        if hasattr(self, "ip_hint_label"):
+            self.ip_hint_label.setText(
+                "Alice lắng nghe mọi kết nối LAN (0.0.0.0)"
+                if is_alice
+                else "Bob nhập địa chỉ IP LAN của máy Alice"
+            )
+        if not self._session_running and hasattr(self, "start_btn"):
+            self.start_btn.setText(self._default_start_btn_text())
+        if not is_alice and not self.selected_file_path:
+            self.file_path_label.setText("Bob tự giải mã & lưu vào received_files/")
+        elif is_alice and not self.selected_file_path:
+            self.file_path_label.setText("Chưa chọn tệp")
+
         if is_alice and self.ip_input.text().strip() == "127.0.0.1":
             self.ip_input.setText("0.0.0.0")
         elif not is_alice and self.ip_input.text().strip() == "0.0.0.0":
@@ -1372,12 +1854,20 @@ class MainWindow(QMainWindow):
 
     def log(self, text: str):
         self.log_console.appendPlainText(text)
+        self._log_count += 1
+        if hasattr(self, "latest_log_label"):
+            self.latest_log_label.setText(text)
+        if hasattr(self, "workspace_tabs"):
+            self.workspace_tabs.setTabText(1, f"Nhật ký phần cứng && Gói tin TCP ({self._log_count})")
 
     def log_packet(self, direction: str, msg: dict, nbytes: int):
         keys = ", ".join(k for k in msg.keys() if k != "type")
         mtype = msg.get("type", "?")
         stamp = datetime.now().strftime("%H:%M:%S")
         self.packet_console.appendPlainText(f"[{stamp}] {direction} {mtype} ({nbytes}B) | fields: [{keys}]")
+        self._log_count += 1
+        if hasattr(self, "workspace_tabs"):
+            self.workspace_tabs.setTabText(1, f"Nhật ký phần cứng && Gói tin TCP ({self._log_count})")
 
     def _send_tcp(self, payload: dict) -> None:
         if self.network_worker is None:
@@ -1389,7 +1879,7 @@ class MainWindow(QMainWindow):
     def _refresh_calib_label(self):
         if self.calib_2d:
             self.calib_label.setText(
-                f"2D OK | I_dark={self.i_dark_session:.0f} | t_Q={self.t_q:.1f}% | t_L={self.t_l:.2f}"
+                f"2D OK · I_dark={self.i_dark_session:.0f} · t_Q={self.t_q:.1f}% · t_L={self.t_l:.2f}"
             )
             self.calib_label.setObjectName("CalibChipOk")
         else:
@@ -1397,9 +1887,9 @@ class MainWindow(QMainWindow):
             self.calib_label.setObjectName("CalibChipWarn")
         _repolish(self.calib_label)
         if hasattr(self, "params_note_label"):
-            self.params_note_label.setText(f"wait={self.wait_ms}ms | t_Q={self.t_q:.1f}% | t_L={self.t_l:.2f}")
-            self.metric_qber_sub.setText(f"Ngưỡng t_Q: {self.t_q:.1f}%")
-            self.metric_l_sub.setText(f"Ngưỡng t_L: {self.t_l:.2f}")
+            self.params_note_label.setText(f"wait={self.wait_ms}ms · t_Q={self.t_q:.1f}% · t_L={self.t_l:.2f}")
+            self.metric_qber_sub.setText(f"Ngưỡng cho phép: <= {self.t_q:.1f}%")
+            self.metric_l_sub.setText(f"Ngưỡng an toàn: >= {self.t_l:.2f}")
 
     def _refresh_com_ports(self):
         self.com_combo.clear()
@@ -1473,26 +1963,40 @@ class MainWindow(QMainWindow):
             pix = QPixmap(path)
             if not pix.isNull():
                 self.panel_labels["original"].setPixmap(
-                    pix.scaled(240, 148, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                    pix.scaled(256, 178, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
                 )
                 return
         self.panel_labels["original"].setPixmap(QPixmap())
         self.panel_labels["original"].setText(f"Tệp đã chọn:\n{safe_name}\n({size_kb:.1f} KB)")
 
     def _set_channel_banner(self, status: str, qber: float, mean_l: float, status_vi: str):
-        self.status_banner.setText(f"{status_vi}\nQBER: {qber:.2f}%   |   L (bit 0): {mean_l:.3f}")
+        self.status_banner.setText(status_vi)
         self.metric_qber_val.setText(f"{qber:.2f}%")
         self.metric_l_val.setText(f"{mean_l:.3f}")
+
+        q_ok = qber <= self.t_q
+        self.metric_qber_val.setStyleSheet(f"color: {'#6FE3B4' if q_ok else '#FF6B86'};")
+        l_col = "#FFD43B" if status == "YELLOW" else ("#6FE3B4" if mean_l >= self.t_l else "#FF6B86")
+        self.metric_l_val.setStyleSheet(f"color: {l_col};")
+
+        if hasattr(self, "qber_bar") and self.qber_bar is not None:
+            self.qber_bar.set_value(min(1.0, qber / 50.0), min(1.0, self.t_q / 50.0), "GREEN" if q_ok else "RED")
+        if hasattr(self, "l_bar") and self.l_bar is not None:
+            l_state = "YELLOW" if status == "YELLOW" else ("GREEN" if mean_l >= self.t_l else "RED")
+            self.l_bar.set_value(min(1.0, mean_l), self.t_l, l_state)
+        if hasattr(self.semaphore_label, "set_channel_state"):
+            self.semaphore_label.set_channel_state(status, mean_l)
+
         if status == "GREEN":
             self.flash_timer.stop()
             self.status_banner.setStyleSheet(
-                "padding: 8px 14px; border: 2px solid #0B7A53; border-radius: 14px; "
-                "background: #E0F8EE; color: #05563A; font-weight: 800;"
+                "padding: 4px 12px; border: 1.5px solid #10B981; border-radius: 10px; "
+                "background: #0B4036; color: #6FE3B4; font-weight: 800;"
             )
         elif status == "YELLOW":
             self.flash_timer.stop()
             self.status_banner.setStyleSheet(
-                "padding: 8px 14px; border: 2px solid #080B33; border-radius: 14px; "
+                "padding: 4px 12px; border: 1.5px solid #FFD43B; border-radius: 10px; "
                 "background: #FFD43B; color: #080B33; font-weight: 800;"
             )
         else:
@@ -1505,12 +2009,12 @@ class MainWindow(QMainWindow):
         self.flash_state = not self.flash_state
         if self.flash_state:
             self.status_banner.setStyleSheet(
-                "padding: 8px 14px; border: 2px solid #FFD43B; border-radius: 14px; "
+                "padding: 4px 12px; border: 1.5px solid #FFD43B; border-radius: 10px; "
                 "background: #B00E37; color: #FFFFFF; font-weight: 800;"
             )
         else:
             self.status_banner.setStyleSheet(
-                "padding: 8px 14px; border: 2px solid #FF4D6D; border-radius: 14px; "
+                "padding: 4px 12px; border: 1.5px solid #FF4D6D; border-radius: 10px; "
                 "background: #5E061C; color: #FFE0E5; font-weight: 800;"
             )
 
@@ -1545,8 +2049,16 @@ class MainWindow(QMainWindow):
         self._refresh_calib_label()
         self.flash_timer.stop()
         self.semaphore_label.setText("- °")
+        if hasattr(self.semaphore_label, "set_channel_state"):
+            self.semaphore_label.set_channel_state("IDLE", None)
         self.metric_qber_val.setText("- %")
+        self.metric_qber_val.setStyleSheet("")
         self.metric_l_val.setText("-")
+        self.metric_l_val.setStyleSheet("")
+        if hasattr(self, "qber_bar") and self.qber_bar is not None:
+            self.qber_bar.set_value(0.0, min(1.0, self.t_q / 50.0), "IDLE")
+        if hasattr(self, "l_bar") and self.l_bar is not None:
+            self.l_bar.set_value(0.0, self.t_l, "IDLE")
         self.metric_key_val.setText("- bit")
         self.metric_key_sub.setText("Sifting & sửa lỗi")
         self.panel_labels["encrypted"].setPixmap(QPixmap())
@@ -1557,14 +2069,15 @@ class MainWindow(QMainWindow):
             self.panel_labels["original"].setPixmap(QPixmap())
             self.panel_labels["original"].setText("-")
         self.status_banner.setStyleSheet(
-            "padding: 8px 14px; border: 2px solid #FFD43B; border-radius: 14px; "
-            "background: #080B33; color: #FFD43B; font-weight: 800;"
+            "padding: 4px 12px; border: 1.5px solid #FFD43B; border-radius: 10px; "
+            "background: #141A5E; color: #FFD43B; font-weight: 800;"
         )
         self.status_banner.setText("ĐANG KẾT NỐI PHẦN CỨNG ESP32-C3 & TCP...")
         self.save_tn5_btn.setEnabled(False)
         self.progress_bar.setFormat("Lượt %v/%m (%p%)")
         self.progress_bar.setValue(0)
         self.start_btn.setEnabled(False)
+        self.start_btn.setText("Đang thực thi phiên QKD...")
         self._session_running = True
         self._set_pipeline_step(0)
 
@@ -1630,6 +2143,7 @@ class MainWindow(QMainWindow):
             self.log(note)
         self._session_running = False
         self.start_btn.setEnabled(True)
+        self.start_btn.setText(self._default_start_btn_text())
         if self.hw_worker is not None:
             self.hw_worker.stop()
             self.hw_worker = None
@@ -1915,7 +2429,7 @@ class MainWindow(QMainWindow):
 
         enc_bytes = bytes.fromhex(pkg["ciphertext_hex"])
         self.panel_labels["encrypted"].setPixmap(
-            bytes_to_noise_pixmap(enc_bytes).scaled(240, 148, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            bytes_to_noise_pixmap(enc_bytes).scaled(256, 178, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
         )
         self.panel_labels["decrypted"].setPixmap(QPixmap())
         self.panel_labels["decrypted"].setText(f"Đang gửi tới Bob:\n{pkg['filename']}\n({pkg['size']} B)")
@@ -1940,7 +2454,7 @@ class MainWindow(QMainWindow):
         expected_sha = msg["sha256_hex"]
 
         self.panel_labels["encrypted"].setPixmap(
-            bytes_to_noise_pixmap(ciphertext).scaled(240, 148, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            bytes_to_noise_pixmap(ciphertext).scaled(256, 178, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
         )
 
         try:
@@ -1963,7 +2477,7 @@ class MainWindow(QMainWindow):
             pix = QPixmap(out_path)
             if not pix.isNull():
                 self.panel_labels["decrypted"].setPixmap(
-                    pix.scaled(240, 148, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                    pix.scaled(256, 178, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
                 )
         else:
             self.panel_labels["decrypted"].setPixmap(QPixmap())
