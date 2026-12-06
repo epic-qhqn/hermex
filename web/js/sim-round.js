@@ -234,7 +234,7 @@
     } else {
       verdictEl.className = "verdict danger";
       verdictEl.textContent =
-        "Cảnh báo — QBER vượt ngưỡng 11%, nghi ngờ có nghe lén!" + caveat;
+        "Cảnh báo — QBER vượt ngưỡng mô phỏng 11%, nghi ngờ có nghe lén!" + caveat;
     }
   }
 

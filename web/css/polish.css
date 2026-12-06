@@ -156,8 +156,11 @@ p.lead {
 .agenda-inner { max-width: 1200px; margin: 0 auto; }
 .agenda h3 { font-family: var(--font-display); font-size: 1.5rem; margin-bottom: 4px; }
 .agenda .agenda-sub { color: var(--ink-mute); font-size: .92rem; margin-bottom: 22px; }
-.agenda-cols { columns: 3 320px; column-gap: 22px; }
-.agenda-group { break-inside: avoid; margin-bottom: 18px; background: var(--bg-card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+.agenda-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; align-items: stretch; }
+.agenda-group:last-child { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 14px; align-content: start; align-items: start; }
+.agenda-group:last-child h4 { grid-column: 1 / -1; }
+@media (max-width: 700px) { .agenda-cols, .agenda-group:last-child { grid-template-columns: minmax(0, 1fr); } }
+.agenda-group { min-width: 0; background: var(--bg-card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
 .agenda-group h4 { font-family: var(--font-mono); font-size: .78rem; letter-spacing: .1em; text-transform: uppercase; color: var(--accent-deep); margin-bottom: 8px; }
 .agenda-group button {
   display: flex; gap: 10px; width: 100%; text-align: left; background: none; border: 0; cursor: pointer;
