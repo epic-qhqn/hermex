@@ -1,5 +1,6 @@
 """Giao dien PyQt6 cho he thong Hermex (BB84 dong bo phan cung that tren 2 may LAN)."""
 import hashlib
+import ipaddress
 import json
 import math
 import os
@@ -16,7 +17,7 @@ from typing import Dict, List, Optional
 
 import cv2
 import numpy as np
-from PyQt6.QtCore import QPointF, QRectF, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtCore import QEasingCurve, QPointF, QPropertyAnimation, QRectF, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import (
     QBrush, QColor, QFont, QIcon, QImage, QLinearGradient,
     QPainter, QPen, QPixmap, QPolygonF, QRadialGradient,
@@ -24,7 +25,7 @@ from PyQt6.QtGui import (
 from PyQt6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout,
     QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
-    QPushButton, QSizePolicy, QSpinBox, QSplitter, QTabWidget, QVBoxLayout, QWidget,
+    QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from esp32_serial import (
@@ -45,6 +46,19 @@ from qkd_logic import (
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(APP_DIR)
+CONDITION_PRESETS = [
+    ("Demo LAN (mặc định)", "lan_demo"),
+    ("Kênh sạch, tắt đèn phòng", "den_tat"),
+    ("Kênh sạch, bật đèn phòng", "den_bat"),
+    ("Tấm nhựa trong (đối chứng)", "nhua_trong"),
+    ("Vật cản đục (tay, giấy)", "vat_can"),
+    ("Eve kính 22,5°", "eve_22.5"),
+    ("Eve kính 45°", "eve_45"),
+    ("Eve kính 67,5°", "eve_67.5"),
+    ("Eve kính 90°", "eve_90"),
+    ("Thử mù (không báo trước)", "blind_test"),
+]
+ROLE_BACKGROUND = {"Alice": "#B00E37", "Bob": "#1E2A8C"}
 ALICE_ANGLE_MAP = {("+", 0): 0, ("+", 1): 90, ("x", 0): 45, ("x", 1): 135}
 BOB_ANGLE_MAP = {"+": 0, "x": 45}
 
@@ -121,6 +135,67 @@ def decode_bob_2d(
     bob_bit = 0 if passed_bright else 1
     norm_l = (net_val / i_ref_net) if i_ref_net > 0 else 0.0
     return bob_bit, round(norm_l, 4), int(norm_l < t_block)
+
+
+def identify_channel_case(
+    status: str,
+    qber: float,
+    mean_l: float,
+    blocked_ratio: float,
+    t_q: float,
+    t_l: float,
+    i_dark_session: Optional[float] = None,
+    calib: Optional[dict] = None,
+) -> dict:
+    """Goi ten ro tung truong hop cua kenh (kem goi y xu ly) dua tren ket qua classify_channel."""
+    if status == "GREEN":
+        if mean_l >= 0.90:
+            code, title = "CLEAN", "XANH - Kênh sạch"
+            hint = "Không thấy bất thường. Tiếp tục sửa lỗi và mã hóa tệp."
+        else:
+            code, title = "DIM_OK", "XANH - Kênh sạch, sáng hơi giảm"
+            hint = (
+                "Ánh sáng giảm nhẹ nhưng còn trên ngưỡng (vật trong suốt không phân cực "
+                "hoặc đèn phòng đổi). Không báo nhầm."
+            )
+    elif status == "YELLOW":
+        if blocked_ratio >= 0.95 or mean_l < 0.05:
+            code, title = "LOST_BEAM", "VÀNG - Mất tia"
+            hint = (
+                "Gần như không còn ánh sáng tới LDR. Kiểm tra laser đã bật, tia thẳng vào "
+                "cảm biến, cáp Bob. Tạm dừng, chạy lại phiên sau khi sửa."
+            )
+        else:
+            code, title = "OBSTACLE", "VÀNG - Vật cản che tia"
+            hint = "Có vật đục che ngang tia (tay, giấy). Tạm dừng, bỏ vật cản ra rồi chạy lại phiên."
+    else:
+        if qber > t_q and mean_l < t_l:
+            code, title = "EVE_FULL", "ĐỎ - Nghi Eve chèn kính phân cực"
+            hint = "Sai số bit vượt ngưỡng và ánh sáng L giảm. Hủy khóa, chặn gửi tệp."
+        elif mean_l < t_l:
+            code, title = "EVE_BLIND", "ĐỎ - Nghi Eve góc nhỏ (L giảm)"
+            hint = (
+                "Sai số bit còn thấp nhưng ánh sáng L dưới ngưỡng, đúng dấu hiệu kính góc 22,5°. "
+                "Hủy khóa, chặn gửi tệp."
+            )
+        else:
+            code, title = "BIT_ERROR", "ĐỎ - Sai số bit cao, sáng bình thường"
+            hint = (
+                "Có thể lệch hiệu chuẩn, nhiễu cơ khí hoặc đèn phòng đổi, cũng có thể là Eve. "
+                "Khóa vẫn bị hủy. Đo lại nền tối rồi chạy lại."
+            )
+
+    notes: List[str] = []
+    if calib is None:
+        notes.append("Chưa có calib_2d.json nên đang dùng ngưỡng mặc định.")
+    elif i_dark_session is not None:
+        i_dark_cal = float(calib.get("i_dark_cal", i_dark_session))
+        shift = abs(i_dark_session - i_dark_cal)
+        if shift > max(150.0, 0.15 * i_dark_cal):
+            notes.append(
+                f"Nền tối phiên ({i_dark_session:.0f}) lệch {shift:.0f} so với lúc hiệu chuẩn ({i_dark_cal:.0f}), nên đo lại nền tối."
+            )
+    return {"code": code, "title": title, "hint": " ".join([hint] + notes)}
 
 
 def cv2_image_to_qpixmap(image_bgr: np.ndarray) -> QPixmap:
@@ -495,13 +570,13 @@ QLabel#FileNameChip {
 }
 
 QFrame#HeroChamber {
-    background: #0B0F2E;
+    background: #16206A;
     border: 2px solid #FFD43B;
     border-radius: 6px;
 }
 
 QLabel#HeroStep[stepState="idle"] {
-    background-color: #11185E;
+    background-color: #1E2A8C;
     color: #9EA9EE;
     border: 1px solid #2B3798;
     border-radius: 4px;
@@ -541,7 +616,7 @@ QLabel#HeroStep[stepState="error"] {
 }
 
 QFrame#HeroKpiCard {
-    background-color: rgba(5, 8, 38, 0.72);
+    background-color: rgba(14, 22, 84, 0.9);
     border: 1px solid #2E3BA8;
     border-left: 4px solid #FFD43B;
     border-radius: 4px;
@@ -591,6 +666,14 @@ QTabWidget#WorkspaceTabs QTabBar::tab {
     font-weight: 700;
 }
 
+QMainWindow[role="bob"] QTabWidget#WorkspaceTabs QTabBar::tab:!selected {
+    color: #D6DBFF;
+}
+
+QMainWindow[role="bob"] QFrame#HeroChamber {
+    background: #B00E37;
+}
+
 QTabWidget#WorkspaceTabs QTabBar::tab:hover:!selected {
     color: #FFFFFF;
     border: 2px solid rgba(255, 255, 255, 0.45);
@@ -615,6 +698,14 @@ QFrame#DarkPipeCard {
     background-color: #080B33;
     border: 2px solid #080B33;
     border-radius: 6px;
+}
+
+QFrame#LightPipeCard[flow="on"] {
+    border: 2px solid #2B2FE8;
+}
+
+QFrame#DarkPipeCard[flow="on"] {
+    border: 2px solid #FFD43B;
 }
 
 QLabel#CardEyebrow {
@@ -658,6 +749,11 @@ QLabel#FlowArrowBadge {
     border-radius: 4px;
     font-size: 15px;
     font-weight: 800;
+}
+
+QLabel#FlowArrowBadge[flow="on"] {
+    background-color: #2B2FE8;
+    color: #FFFFFF;
 }
 
 QLabel#PreviewWell {
@@ -1114,10 +1210,17 @@ class _ThresholdBar(QWidget):
 class _Backdrop(QWidget):
     """Nen chinh: do tham chuyen dan, co vet sang goc tren va viền toi (vignette) tao chieu sau."""
 
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.color = "#B00E37"
+
+    def set_color(self, color: str) -> None:
+        self.color = color
+        self.update()
+
     def paintEvent(self, event):
         p = QPainter(self)
-        w, h = float(self.width()), float(self.height())
-        p.fillRect(self.rect(), QColor("#B00E37"))
+        p.fillRect(self.rect(), QColor(self.color))
         p.end()
 
 
@@ -1203,6 +1306,7 @@ class OpticalBenchLabel(QLabel):
         self._channel_status = "IDLE"
         self._mean_l: Optional[float] = None
         self._phase = 0.0
+        self.bench_bg = "#0E1648"
         self._anim = QTimer(self)
         self._anim.setInterval(33)
         self._anim.timeout.connect(self._tick)
@@ -1242,6 +1346,10 @@ class OpticalBenchLabel(QLabel):
             p.setBrush(QBrush(glow))
             p.drawEllipse(QPointF(x, y), 9.0, 9.0)
 
+    def set_bench_bg(self, color: str) -> None:
+        self.bench_bg = color
+        self.update()
+
     def setText(self, text: str) -> None:
         super().setText(text)
         digits = "".join(ch for ch in text if ch.isdigit())
@@ -1271,11 +1379,11 @@ class OpticalBenchLabel(QLabel):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = float(self.width()), float(self.height())
 
-        p.setBrush(QColor("#050826"))
+        p.setBrush(QColor(self.bench_bg))
         p.setPen(QPen(QColor(255, 255, 255, 28), 1.0))
         p.drawRoundedRect(QRectF(1.0, 1.0, w - 2.0, h - 2.0), 4.0, 4.0)
 
-        p.setPen(QPen(QColor(90, 110, 225, 24), 1.0))
+        p.setPen(QPen(QColor(110, 130, 240, 40), 1.0))
         gx = 24.0
         while gx < w - 12:
             p.drawLine(QPointF(gx, 10.0), QPointF(gx, h - 10.0))
@@ -1347,7 +1455,7 @@ class OpticalBenchLabel(QLabel):
             "YELLOW": QColor("#FFD43B"),
             "RED": QColor("#FF4D6D"),
         }.get(self._channel_status, QColor("#7E8CF2" if active else "#4754B8"))
-        p.setBrush(QBrush(QColor("#0F175E")))
+        p.setBrush(QBrush(QColor("#18237A")))
         p.setPen(QPen(ring_col, 2.2))
         p.drawEllipse(QPointF(pol_cx, beam_y), pol_r, pol_r)
 
@@ -1370,12 +1478,12 @@ class OpticalBenchLabel(QLabel):
         slit_r = pol_r * 0.78
         dx = slit_r * math.sin(rad)
         dy = -slit_r * math.cos(rad)
-        slit_col = QColor("#FFD43B") if self._angle is not None else QColor("#6773C8")
+        slit_col = QColor("#FFD43B") if self._angle is not None else QColor("#7F8CDC")
         p.setPen(QPen(slit_col, 4.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.drawLine(QPointF(pol_cx - dx, beam_y - dy), QPointF(pol_cx + dx, beam_y + dy))
 
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(QColor("#FF2E55") if active else QColor("#646D9E")))
+        p.setBrush(QBrush(QColor("#FF2E55") if active else QColor("#8791C4")))
         p.drawEllipse(QPointF(pol_cx, beam_y), 4.6, 4.6)
 
         basis_txt = ""
@@ -1431,7 +1539,7 @@ class OpticalBenchLabel(QLabel):
             p.setFont(QFont("Be Vietnam Pro", 8, QFont.Weight.Bold))
             p.drawText(badge_ok, Qt.AlignmentFlag.AlignCenter, "KÊNH AN TOÀN")
         else:
-            p.setPen(QPen(QColor("#7884CC")))
+            p.setPen(QPen(QColor("#9AA5E6")))
             p.setFont(QFont("Be Vietnam Pro", 8, QFont.Weight.Medium))
             p.drawText(QRectF(mid_x - 56.0, beam_y + 16.0, 112.0, 20.0), Qt.AlignmentFlag.AlignCenter, "Kênh truyền tự do")
 
@@ -1439,7 +1547,7 @@ class OpticalBenchLabel(QLabel):
         det_cx = det_x + 30.0
         ldr_col = {
             "GREEN": QColor("#8F9BFF"),
-            "YELLOW": QColor("#565E8A"),
+            "YELLOW": QColor("#7E89BC"),
             "RED": QColor("#FF6B86"),
         }.get(self._channel_status, QColor("#FFD43B" if active else "#4F5AA6"))
         ldr_glow = QRadialGradient(det_cx - 10.0, beam_y, 26.0)
@@ -1482,6 +1590,15 @@ class MainWindow(QMainWindow):
 
         self.calib_2d = load_calib_2d()
         self.i_dark_session = float(self.calib_2d["i_dark_cal"]) if self.calib_2d else 500.0
+        self.n_samples = 5
+        self._dark_measured = False
+        self._round_flying = False
+        self._flow_step = -1
+        self._flow_failed = False
+        self._flow_phase = 0
+        self._noise_on = False
+        self.flow_timer = QTimer(self)
+        self.flow_timer.timeout.connect(self._flow_tick)
 
         self.network_worker: Optional[NetworkWorker] = None
         self.hw_worker: Optional[HardwareSessionWorker] = None
@@ -1570,6 +1687,16 @@ class MainWindow(QMainWindow):
         lay.addWidget(sub_lbl)
         return card, val_lbl, sub_lbl, bar
 
+    def _make_param_spin(self, lo: int, hi: int, step: int, value: int, prefix: str, suffix: str, tip: str) -> "_ArrowSpinBox":
+        sp = _ArrowSpinBox()
+        sp.setRange(lo, hi)
+        sp.setSingleStep(step)
+        sp.setValue(value)
+        sp.setPrefix(prefix)
+        sp.setSuffix(suffix)
+        sp.setToolTip(tip)
+        return sp
+
     def _make_step_header(self, num: str, title: str) -> QHBoxLayout:
         row = QHBoxLayout()
         row.setSpacing(8)
@@ -1594,6 +1721,7 @@ class MainWindow(QMainWindow):
     def _build_ui(self):
         central = _Backdrop()
         central.setObjectName("CentralRoot")
+        self.backdrop = central
         self.setCentralWidget(central)
         outer = QVBoxLayout(central)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -1652,8 +1780,25 @@ class MainWindow(QMainWindow):
         ws_lay.setSpacing(24)
 
         sidebar_card, side_lay = self._make_card("SidebarCard", margins=(14, 14, 14, 14), spacing=10)
-        sidebar_card.setFixedWidth(330)
+        sidebar_card.setFixedWidth(372)
         _add_shadow(sidebar_card, blur=0, dy=6, alpha=255, color=(8, 11, 51))
+
+        card_lay = side_lay
+        side_scroll = QScrollArea()
+        side_scroll.setWidgetResizable(True)
+        side_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        side_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        side_scroll.setStyleSheet("QScrollArea { background: transparent; border: none; } QScrollArea > QWidget > QWidget { background: transparent; } "
+            "QScrollBar:vertical { width: 8px; background: transparent; margin: 0; } "
+            "QScrollBar::handle:vertical { background: #080B33; border-radius: 3px; min-height: 28px; } "
+            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; } "
+            "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }")
+        side_body = QWidget()
+        side_lay = QVBoxLayout(side_body)
+        side_lay.setContentsMargins(0, 0, 14, 0)
+        side_lay.setSpacing(10)
+        side_scroll.setWidget(side_body)
+        card_lay.addWidget(side_scroll, stretch=1)
 
         # Buoc 1: Phan cung ESP32-C3
         side_lay.addLayout(self._make_step_header("1", "PHẦN CỨNG ESP32-C3"))
@@ -1665,8 +1810,12 @@ class MainWindow(QMainWindow):
         com_row.setSpacing(6)
         self.com_combo = _ArrowComboBox()
         self.refresh_com_btn = QPushButton("Làm mới")
-        self.refresh_com_btn.setMaximumWidth(78)
+        self.refresh_com_btn.setMinimumWidth(84)
+        self.refresh_com_btn.setMaximumWidth(120)
         self.refresh_com_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.com_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.com_combo.setMinimumContentsLength(6)
+        self.com_combo.setMinimumWidth(0)
         com_row.addWidget(self.com_combo, stretch=1)
         com_row.addWidget(self.refresh_com_btn)
         side_lay.addLayout(com_row)
@@ -1723,7 +1872,46 @@ class MainWindow(QMainWindow):
         self.params_note_label = QLabel("t<sub>wait</sub> = 200 ms · t<sub>Q</sub> ≤ 11.0% · t<sub>L</sub> ≥ 0.80")
         self.params_note_label.setObjectName("ParamsPill")
         self.params_note_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.params_note_label.setVisible(False)
         side_lay.addWidget(self.params_note_label)
+
+        self.adv_toggle_btn = QPushButton("Điều kiện chạy nâng cao  ▾")
+        self.adv_toggle_btn.setObjectName("SoftCobaltBtn")
+        self.adv_toggle_btn.setCheckable(True)
+        self.adv_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        side_lay.addWidget(self.adv_toggle_btn)
+
+        adv_body = QWidget()
+        adv_lay = QVBoxLayout(adv_body)
+        adv_lay.setContentsMargins(0, 0, 0, 0)
+        adv_lay.setSpacing(6)
+        params_grid = QGridLayout()
+        params_grid.setHorizontalSpacing(8)
+        params_grid.setVerticalSpacing(6)
+        self.wait_input = self._make_param_spin(150, 400, 50, 200, "Chờ ", " ms", "Thời gian chờ LDR ổn định mỗi lượt (Alice quyết định, Bob nhận theo).")
+        self.samples_input = self._make_param_spin(3, 9, 2, 5, "Mẫu ", "", "Số lần đọc LDR mỗi lượt, lấy giá trị giữa (mỗi máy tự đặt).")
+        self.tq_input = self._make_param_spin(5, 15, 1, 11, "QBER ≤ ", " %", "Ngưỡng sai số bit tối đa (Alice quyết định, Bob nhận theo).")
+        self.tl_input = self._make_param_spin(60, 95, 1, 80, "L ≥ ", " %", "Ngưỡng ánh sáng chuẩn hóa tối thiểu (Alice quyết định, Bob nhận theo).")
+        for sp in (self.wait_input, self.samples_input, self.tq_input, self.tl_input):
+            sp.setMinimumHeight(34)
+            sp.setMinimumWidth(0)
+        params_grid.addWidget(self.wait_input, 0, 0)
+        params_grid.addWidget(self.samples_input, 1, 0)
+        params_grid.addWidget(self.tq_input, 2, 0)
+        params_grid.addWidget(self.tl_input, 3, 0)
+        adv_lay.addLayout(params_grid)
+
+        self.case_label = QLabel("Tình huống thực tế (ghi vào TN5)")
+        self.case_label.setObjectName("FieldLabel")
+        adv_lay.addWidget(self.case_label)
+        self.case_combo = _ArrowComboBox()
+        for text, key in CONDITION_PRESETS:
+            self.case_combo.addItem(text, key)
+        adv_lay.addWidget(self.case_combo)
+
+        self.adv_scroll = adv_body
+        self.adv_scroll.setVisible(False)
+        side_lay.addWidget(self.adv_scroll)
 
         div2 = QFrame()
         div2.setObjectName("StepDivider")
@@ -1743,6 +1931,7 @@ class MainWindow(QMainWindow):
         side_lay.addWidget(file_box)
 
         side_lay.addStretch(1)
+        side_lay = card_lay
 
         self.start_btn = QPushButton(self._default_start_btn_text())
         self.start_btn.setObjectName("PrimaryBtn")
@@ -1838,6 +2027,7 @@ class MainWindow(QMainWindow):
 
         # Tab 1: Crypto Pipeline & Live Ticker
         tab_crypto = QWidget()
+        self.pipe_host = tab_crypto
         tab_c_lay = QVBoxLayout(tab_crypto)
         tab_c_lay.setContentsMargins(14, 14, 14, 12)
         tab_c_lay.setSpacing(10)
@@ -1845,6 +2035,8 @@ class MainWindow(QMainWindow):
         pipe_row = QHBoxLayout()
         pipe_row.setSpacing(8)
         self.panel_labels: Dict[str, QLabel] = {}
+        self.flow_widgets: List[QWidget] = []
+        self.flow_badges: List[tuple] = []
         panel_specs = [
             ("original", "LightPipeCard", "CardEyebrow", "StagePillLight", "PreviewWell", "1. TỆP / ẢNH GỐC", "ALICE", "Chưa chọn tệp"),
             ("encrypted", "DarkPipeCard", "DarkCardEyebrow", "StagePillDark", "PreviewWellDark", "2. BẢN MÃ AES-256-GCM", "LAN TCP", "Chờ mã hóa"),
@@ -1856,13 +2048,16 @@ class MainWindow(QMainWindow):
                 arrow.setObjectName("FlowArrowBadge")
                 arrow.setFixedSize(28, 28)
                 arrow.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.flow_widgets.append(arrow)
                 pipe_row.addWidget(arrow)
             p_card, p_lay = self._make_card(card_obj, margins=(11, 10, 11, 11), spacing=7)
             _add_shadow(p_card, blur=0, dy=4, alpha=255, color=(8, 11, 51))
+            self.flow_widgets.append(p_card)
             hdr = QHBoxLayout()
             p_title = QLabel(caption)
             p_title.setObjectName(eye_obj)
             p_badge = QLabel(badge_txt)
+            self.flow_badges.append((p_badge, badge_txt))
             p_badge.setObjectName(pill_obj)
             if key == "encrypted":
                 p_badge.setStyleSheet("background-color: rgba(143, 155, 255, 0.22); color: #AAB6FA;")
@@ -1976,6 +2171,135 @@ class MainWindow(QMainWindow):
                 state = "idle"
             lbl.setProperty("stepState", state)
             _repolish(lbl)
+        self._flow_step = active_idx
+        self._flow_failed = failed
+        self._flow_update()
+
+    def _flow_update(self):
+        """Bat/tat hieu ung dong chay tin hieu tren 3 the quy trinh (phang, khong gradient)."""
+        if not hasattr(self, "flow_widgets"):
+            return
+        active = self._session_running and 0 <= self._flow_step <= 4 and not self._flow_failed
+        if active:
+            if not self.flow_timer.isActive():
+                self._flow_phase = 0
+                self.flow_timer.start(220)
+            if self._flow_step >= 4:
+                self._noise_on = False
+            return
+        self.flow_timer.stop()
+        for wdg in self.flow_widgets:
+            if wdg.property("flow") != "off":
+                wdg.setProperty("flow", "off")
+                _repolish(wdg)
+        for wdg in self.flow_widgets:
+            if isinstance(wdg, QLabel):
+                wdg.setText("→")
+        if self._noise_on:
+            self._noise_on = False
+            if self._flow_failed or self._flow_step < 4:
+                self.panel_labels["encrypted"].setPixmap(QPixmap())
+                self.panel_labels["encrypted"].setText("Chờ mã hóa")
+
+    def _flow_message(self, direction: str, msg: dict):
+        """Moi goi tin gui/nhan: mot bong bong nho bay qua 3 the, giong tin nhan dang chuyen di."""
+        if not hasattr(self, "flow_badges") or len(self.flow_widgets) < 5:
+            return
+        mine = direction.startswith("TX")
+        role = self._current_role()
+        alice_sends = (mine and role == "Alice") or ((not mine) and role == "Bob")
+        if msg.get("type") in ("ROUND_READY", "ROUND_ACK"):
+            if self._round_flying:
+                return
+            self._round_flying = True
+        self._fly_packet(alice_sends, mine, is_round=msg.get("type") in ("ROUND_READY", "ROUND_ACK"))
+
+    def _fly_packet(self, left_to_right: bool, mine: bool, is_round: bool):
+        host = self.pipe_host
+        card_a, card_b = self.flow_widgets[0], self.flow_widgets[4]
+        src, dst = (card_a, card_b) if left_to_right else (card_b, card_a)
+        w_, h_ = 46, 26
+        sp = src.mapTo(host, src.rect().center())
+        dp = dst.mapTo(host, dst.rect().center())
+        y = sp.y() - h_ // 2
+        x0 = sp.x() - w_ // 2
+        x1 = dp.x() - w_ // 2
+
+        bg, fg = ("#FFD43B", "#080B33") if mine else ("#2B2FE8", "#FFFFFF")
+        tail = "border-bottom-right-radius: 0px;" if left_to_right else "border-bottom-left-radius: 0px;"
+        bubble = QLabel("···", host)
+        bubble.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        bubble.setFixedSize(w_, h_)
+        bubble.setStyleSheet(
+            f"background: {bg}; color: {fg}; border: 2px solid #080B33; border-radius: 6px; {tail} "
+            "font-size: 15px; font-weight: 800;"
+        )
+        bubble.move(x0, y)
+        bubble.show()
+        bubble.raise_()
+
+        src_i = 0 if left_to_right else 2
+        dst_i = 2 if left_to_right else 0
+        if not is_round:
+            self._flash_badge(src_i, "ĐANG GỬI", 650)
+
+        dots = {"n": 0}
+        dot_timer = QTimer(bubble)
+
+        def _dots():
+            dots["n"] = (dots["n"] + 1) % 3
+            bubble.setText("·" * (dots["n"] + 1))
+
+        dot_timer.timeout.connect(_dots)
+        dot_timer.start(90)
+
+        anim = QPropertyAnimation(bubble, b"pos", bubble)
+        anim.setDuration(520 if is_round else 700)
+        anim.setStartValue(QPointF(x0, y).toPoint())
+        anim.setEndValue(QPointF(x1, y).toPoint())
+        anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
+
+        def _done():
+            dot_timer.stop()
+            bubble.deleteLater()
+            if is_round:
+                self._round_flying = False
+            else:
+                self._flash_badge(dst_i, "ĐÃ NHẬN", 800)
+
+        anim.finished.connect(_done)
+        anim.start()
+
+    def _flash_badge(self, idx: int, text: str, ms: int):
+        badge, original = self.flow_badges[idx]
+        badge.setText(text)
+
+        def _restore(b=badge, o=original):
+            try:
+                b.setText(o)
+            except RuntimeError:
+                pass
+
+        QTimer.singleShot(ms, _restore)
+
+    def _flow_tick(self):
+        n = len(self.flow_widgets)
+        if n == 0:
+            return
+        self._flow_phase = (self._flow_phase + 1) % n
+        for i, wdg in enumerate(self.flow_widgets):
+            on = (i == self._flow_phase)
+            wdg.setProperty("flow", "on" if on else "off")
+            if isinstance(wdg, QLabel):
+                wdg.setText("›››" if on else "→")
+            _repolish(wdg)
+        if 1 <= self._flow_step <= 3:
+            self._noise_on = True
+            palette = np.array([(51, 11, 8), (232, 47, 43), (59, 212, 255), (55, 14, 176)], dtype=np.uint8)
+            noise = cv2_image_to_qpixmap(palette[np.random.randint(0, 4, (34, 48))])
+            self.panel_labels["encrypted"].setPixmap(
+                noise.scaled(256, 178, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.FastTransformation)
+            )
 
     def _wire_events(self):
         self.refresh_com_btn.clicked.connect(self._refresh_com_ports)
@@ -1984,6 +2308,9 @@ class MainWindow(QMainWindow):
         self.select_file_btn.clicked.connect(self._choose_file)
         self.start_btn.clicked.connect(self._on_start_clicked)
         self.save_tn5_btn.clicked.connect(self._on_save_tn5_clicked)
+        self.adv_toggle_btn.toggled.connect(self._on_adv_toggled)
+        for sp in (self.wait_input, self.tq_input, self.tl_input):
+            sp.valueChanged.connect(self._on_params_edited)
         self.role_combo.currentIndexChanged.connect(self._on_role_changed)
         self.alice_role_btn.clicked.connect(lambda: self.role_combo.setCurrentIndex(0))
         self.bob_role_btn.clicked.connect(lambda: self.role_combo.setCurrentIndex(1))
@@ -2002,9 +2329,21 @@ class MainWindow(QMainWindow):
         self.alice_role_btn.blockSignals(False)
         self.bob_role_btn.blockSignals(False)
 
+        self.backdrop.set_color(ROLE_BACKGROUND["Alice" if is_alice else "Bob"])
+        if hasattr(self.semaphore_label, "set_bench_bg"):
+            self.semaphore_label.set_bench_bg("#0E1648" if is_alice else "#6E0922")
+        self.setProperty("role", "alice" if is_alice else "bob")
+        _repolish(self)
+        _repolish(self.workspace_tabs.tabBar())
+        for hero in self.findChildren(QFrame, "HeroChamber"):
+            _repolish(hero)
         self.select_file_btn.setEnabled(is_alice)
         self.select_file_btn.setVisible(is_alice)
         self.nbits_input.setEnabled(is_alice)
+        for sp in (self.wait_input, self.tq_input, self.tl_input):
+            sp.setEnabled(is_alice)
+        self.case_label.setVisible(not is_alice)
+        self.case_combo.setVisible(not is_alice)
         self.dark_btn.setEnabled(not is_alice)
         self.dark_btn.setVisible(not is_alice)
 
@@ -2039,6 +2378,7 @@ class MainWindow(QMainWindow):
         mtype = msg.get("type", "?")
         stamp = datetime.now().strftime("%H:%M:%S")
         self.packet_console.appendPlainText(f"[{stamp}] {direction} {mtype} ({nbytes}B) | fields: [{keys}]")
+        self._flow_message(direction, msg)
         self._log_count += 1
         if hasattr(self, "workspace_tabs"):
             self.workspace_tabs.setTabText(1, f"Nhật ký phần cứng && Gói tin TCP ({self._log_count})")
@@ -2064,6 +2404,26 @@ class MainWindow(QMainWindow):
             self.params_note_label.setText(f"t<sub>wait</sub> = {self.wait_ms} ms · t<sub>Q</sub> ≤ {self.t_q:.1f}% · t<sub>L</sub> ≥ {self.t_l:.2f}")
             self.metric_qber_sub.setText(f"Ngưỡng cho phép: ≤ {self.t_q:.1f}%")
             self.metric_l_sub.setText(f"Ngưỡng an toàn: ≥ {self.t_l:.2f}")
+            for sp, val in (
+                (self.wait_input, self.wait_ms),
+                (self.tq_input, round(self.t_q)),
+                (self.tl_input, round(self.t_l * 100)),
+                (self.samples_input, self.n_samples),
+            ):
+                sp.blockSignals(True)
+                sp.setValue(int(val))
+                sp.blockSignals(False)
+
+    def _on_adv_toggled(self, on: bool):
+        self.adv_scroll.setVisible(on)
+        self.adv_toggle_btn.setText("Điều kiện chạy nâng cao  ▴" if on else "Điều kiện chạy nâng cao  ▾")
+
+    def _on_params_edited(self):
+        if self._session_running:
+            return
+        self.params_note_label.setText(
+            f"t<sub>wait</sub> = {self.wait_input.value()} ms · t<sub>Q</sub> ≤ {self.tq_input.value()}% · t<sub>L</sub> ≥ {self.tl_input.value() / 100:.2f}"
+        )
 
     def _refresh_com_ports(self):
         self.com_combo.clear()
@@ -2116,6 +2476,7 @@ class MainWindow(QMainWindow):
     def _on_dark_measured(self, med: float, sd: float):
         self.dark_btn.setEnabled(True)
         self.i_dark_session = med
+        self._dark_measured = True
         self._refresh_calib_label()
         self.log(f"[Bob] Đã đo nền tối phiên: I_dark = {med:.1f} (stdev = {sd:.1f}). Nhớ BẬT lại laser trước khi chạy!")
 
@@ -2143,8 +2504,9 @@ class MainWindow(QMainWindow):
         self.panel_labels["original"].setPixmap(QPixmap())
         self.panel_labels["original"].setText(f"Tệp đã chọn:\n{safe_name}\n({size_kb:.1f} KB)")
 
-    def _set_channel_banner(self, status: str, qber: float, mean_l: float, status_vi: str):
+    def _set_channel_banner(self, status: str, qber: float, mean_l: float, status_vi: str, hint: str = ""):
         self.status_banner.setText(status_vi)
+        self.status_banner.setToolTip(hint)
         self.metric_qber_val.setText(f"{qber:.2f}%")
         self.metric_l_val.setText(f"{mean_l:.3f}")
 
@@ -2199,6 +2561,31 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Thiếu tệp", "Alice cần chọn 1 tệp tin bất kỳ (ảnh/PDF/TXT...) trước khi bắt đầu.")
             return
 
+        errors, warnings = self._preflight_checks(role, com_port, self.ip_input.text().strip(), port)
+        for msg in errors:
+            self.log(f"[Kiểm tra] LỖI: {msg}")
+        for msg in warnings:
+            self.log(f"[Kiểm tra] Cảnh báo: {msg}")
+        if errors:
+            QMessageBox.warning(self, "Chưa thể chạy", "\n".join(f"• {m}" for m in errors))
+            return
+        if warnings:
+            reply = QMessageBox.question(
+                self,
+                "Cảnh báo trước khi chạy",
+                "\n".join(f"• {m}" for m in warnings) + "\n\nVẫn chạy phiên này?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return
+        user_params = (
+            self.wait_input.value(),
+            float(self.tq_input.value()),
+            self.tl_input.value() / 100.0,
+            self.samples_input.value(),
+        )
+
         if self.network_worker is not None:
             self.network_worker.stop()
             self.network_worker = None
@@ -2208,6 +2595,9 @@ class MainWindow(QMainWindow):
 
         self.calib_2d = load_calib_2d()
         self._reset_session_state()
+        self.n_samples = user_params[3]
+        if role == "Alice":
+            self.wait_ms, self.t_q, self.t_l = user_params[0], user_params[1], user_params[2]
         self._refresh_calib_label()
         self.flash_timer.stop()
         self.semaphore_label.setText("- °")
@@ -2232,6 +2622,7 @@ class MainWindow(QMainWindow):
             self.panel_labels["original"].setText("-")
         self.status_banner.setStyleSheet(_banner_css("#FFF9DB", "#080B33", "#080B33"))
         self.status_banner.setText("ĐANG KẾT NỐI PHẦN CỨNG ESP32-C3 & TCP...")
+        self.status_banner.setToolTip("")
         self.save_tn5_btn.setEnabled(False)
         self.progress_bar.setFormat("Lượt %v/%m (%p%)")
         self.progress_bar.setValue(0)
@@ -2259,6 +2650,50 @@ class MainWindow(QMainWindow):
         self.network_worker.error_occurred.connect(self._on_fatal_error)
         self.network_worker.disconnected.connect(lambda: self._finish_session_ui("[Mạng] Kết nối TCP đã đóng."))
         self.network_worker.start()
+
+    def _preflight_checks(self, role: str, com_port: str, ip: str, port: int) -> tuple[List[str], List[str]]:
+        """Kiem tra dieu kien truoc khi chay: loi chan phien, canh bao cho phep chay tiep."""
+        errors: List[str] = []
+        warnings: List[str] = []
+
+        if com_port not in list_available_ports():
+            errors.append(f"Cổng {com_port} không còn trong danh sách cổng COM. Cắm lại ESP32 rồi bấm Làm mới.")
+        if not (1024 <= port <= 65535):
+            errors.append("Port TCP nên nằm trong khoảng 1024 đến 65535.")
+
+        if role == "Alice":
+            try:
+                ipaddress.ip_address(ip)
+            except ValueError:
+                errors.append("Địa chỉ IP lắng nghe không hợp lệ (Alice dùng 0.0.0.0).")
+            path = self.selected_file_path or ""
+            if not os.path.isfile(path):
+                errors.append("Không tìm thấy tệp cần gửi, hãy chọn lại.")
+            else:
+                size = os.path.getsize(path)
+                if size == 0:
+                    errors.append("Tệp cần gửi đang rỗng.")
+                elif size > 20 * 1024 * 1024:
+                    warnings.append(f"Tệp nặng {size / 1048576:.1f} MB, gửi qua gói JSON có thể chậm.")
+            if self.nbits_input.value() < 60:
+                warnings.append("Dưới 60 lượt thì khóa sau sifting và lấy mẫu rất ngắn, dễ báo sai.")
+            if self.tl_input.value() < 50:
+                warnings.append("Ngưỡng L dưới 50% khó bắt Eve kính góc nhỏ.")
+        else:
+            try:
+                addr = ipaddress.ip_address(ip)
+                if addr.is_unspecified:
+                    errors.append("Bob cần nhập IP LAN của máy Alice, không dùng 0.0.0.0.")
+            except ValueError:
+                errors.append("Địa chỉ IP của máy Alice không hợp lệ.")
+            if not self._dark_measured:
+                warnings.append("Chưa đo nền tối trong phiên này, đang dùng I_dark lấy từ hiệu chuẩn hoặc mặc định.")
+
+        if load_calib_2d() is None:
+            warnings.append("Chưa có calib_2d.json, app dùng ngưỡng mặc định nên độ chính xác thấp hơn.")
+        if self.samples_input.value() % 2 == 0:
+            warnings.append("Số mẫu LDR chẵn thì giá trị giữa là trung bình hai mẫu, nên dùng số lẻ.")
+        return errors, warnings
 
     def _on_hw_ready(self, supports_f1: bool):
         self._hw_is_ready = True
@@ -2301,6 +2736,7 @@ class MainWindow(QMainWindow):
         if note:
             self.log(note)
         self._session_running = False
+        self._flow_update()
         self.start_btn.setEnabled(True)
         self.start_btn.setText(self._default_start_btn_text())
         if self.hw_worker is not None:
@@ -2373,6 +2809,7 @@ class MainWindow(QMainWindow):
         self.t_q = float(msg["t_q"])
         self.t_l = float(msg["t_l"])
         self.t_block_l = float(msg["t_block_l"])
+        self._refresh_calib_label()
         self.bob_bases = [random.choice(["+", "x"]) for _ in range(self.n_rounds)]
         self.bob_angles = [BOB_ANGLE_MAP[b] for b in self.bob_bases]
         self.progress_bar.setMaximum(self.n_rounds)
@@ -2385,7 +2822,7 @@ class MainWindow(QMainWindow):
         ang = self.bob_angles[r_idx]
         self.semaphore_label.setText(f"{ang}°")
         if self.hw_worker:
-            self.hw_worker.enqueue_bob_measure(r_idx, ang, self.wait_ms, n_samples=5)
+            self.hw_worker.enqueue_bob_measure(r_idx, ang, self.wait_ms, n_samples=self.n_samples)
 
     def _on_bob_measure_done(self, r_idx: int, adc_med: int):
         ang = self.bob_angles[r_idx]
@@ -2456,11 +2893,23 @@ class MainWindow(QMainWindow):
             t_block_l=self.t_block_l,
         )
 
-        self._set_channel_banner(status, metrics["qber_percent"], metrics["mean_L_bit0"], status_vi)
+        case = identify_channel_case(
+            status,
+            metrics["qber_percent"],
+            metrics["mean_L_bit0"],
+            blocked_ratio,
+            self.t_q,
+            self.t_l,
+            i_dark_session=self.i_dark_session,
+            calib=self.calib_2d,
+        )
+
+        self._set_channel_banner(status, metrics["qber_percent"], metrics["mean_L_bit0"], case["title"], case["hint"])
         self.metric_key_val.setText(f"{len(self.bob_remaining)} bit")
         self.metric_key_sub.setText(f"Sifted {len(self.bob_sifted)}/{self.n_rounds} lượt")
         self._set_pipeline_step(2, failed=(status != "GREEN"))
-        self.log(f"[Bob] {status_vi} | QBER={metrics['qber_percent']:.2f}% | L={metrics['mean_L_bit0']:.3f} | Tỉ lệ mất sáng={blocked_ratio*100:.1f}%")
+        self.log(f"[Bob] {case['title']} | QBER={metrics['qber_percent']:.2f}% | L={metrics['mean_L_bit0']:.3f} | Tỉ lệ mất sáng={blocked_ratio*100:.1f}%")
+        self.log(f"[Bob] Gợi ý: {case['hint']}")
 
         self.last_session_summary = {
             "n_rounds": self.n_rounds,
@@ -2470,6 +2919,8 @@ class MainWindow(QMainWindow):
             "blocked_ratio": round(blocked_ratio, 4),
             "channel_status": status,
             "channel_status_vi": status_vi,
+            "channel_case": case["code"],
+            "channel_case_vi": case["title"],
             "file_transferred": False,
             "parity_corrected_bits": 0,
             "sha256_match": False,
@@ -2482,20 +2933,41 @@ class MainWindow(QMainWindow):
             "blocked_ratio": round(blocked_ratio, 4),
             "status": status,
             "status_vi": status_vi,
+            "case": case["code"],
+            "case_vi": case["title"],
+            "hint": case["hint"],
         })
 
         if status != "GREEN":
             self.bob_remaining = []
             self.save_tn5_btn.setEnabled(True)
-            self._finish_session_ui("[Bob] Đã HỦY khóa và chặn nhận tệp theo quy tắc an toàn.")
+            if status == "YELLOW":
+                self._finish_session_ui("[Bob] Tạm dừng phiên, không dùng khóa này và chặn nhận tệp. Kiểm tra đường sáng rồi chạy lại.")
+            else:
+                self._finish_session_ui("[Bob] Đã HỦY khóa và chặn nhận tệp theo quy tắc an toàn.")
 
     def _alice_on_channel_check(self, msg: dict):
         status = msg["status"]
         qber = float(msg["qber"])
         mean_l = float(msg["mean_L_bit0"])
         status_vi = msg["status_vi"]
-        self._set_channel_banner(status, qber, mean_l, status_vi)
-        self.log(f"[Alice] Kết quả kênh từ Bob: {status_vi} (QBER={qber:.2f}%, L={mean_l:.3f})")
+        case_vi = msg.get("case_vi")
+        hint = msg.get("hint")
+        if not case_vi:
+            case = identify_channel_case(
+                status, qber, mean_l, float(msg.get("blocked_ratio", 0.0)), self.t_q, self.t_l
+            )
+            case_vi, hint = case["title"], case["hint"]
+        self._set_channel_banner(status, qber, mean_l, case_vi, hint or "")
+        self.log(f"[Alice] Kết quả kênh từ Bob: {case_vi} (QBER={qber:.2f}%, L={mean_l:.3f})")
+        if hint:
+            self.log(f"[Alice] Gợi ý: {hint}")
+
+        if status == "YELLOW":
+            self.alice_remaining = []
+            self._set_pipeline_step(2, failed=True)
+            self._finish_session_ui("[Alice] Tia bị che hoặc mất tín hiệu -> Tạm dừng, không dùng khóa này, CHẶN gửi tệp. Kiểm tra đường sáng rồi chạy lại.")
+            return
 
         if status != "GREEN":
             self.alice_remaining = []
@@ -2668,6 +3140,7 @@ class MainWindow(QMainWindow):
         a_bits = msg["alice_bits"]
         a_angles = msg["alice_angles"]
 
+        cond_key = str(self.case_combo.currentData() or "lan_demo")
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         out_dir = os.path.join(ROOT_DIR, "data", f"TN5_{stamp}")
         os.makedirs(out_dir, exist_ok=True)
@@ -2706,14 +3179,15 @@ class MainWindow(QMainWindow):
         qber_full = round((sum(sifted_err) / len(sifted_err) * 100.0), 2) if sifted_err else 0.0
         meta = {
             "experiment": "TN5",
-            "condition": "lan_demo",
+            "condition": cond_key,
             "rounds": self.n_rounds,
             "wait_ms": self.wait_ms,
+            "n_samples": self.n_samples,
             "dark_baseline": {"i_dark_median": self.i_dark_session},
             "qber_full_pct": qber_full,
             **self.last_session_summary,
             "tn5": {
-                "ground_truth": "lan_demo",
+                "ground_truth": cond_key,
                 "file_transferred": self.last_session_summary.get("file_transferred", False),
                 "parity_corrected_bits": self.last_session_summary.get("parity_corrected_bits", 0),
                 "sha256_match": self.last_session_summary.get("sha256_match", False),
