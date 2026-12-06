@@ -103,9 +103,9 @@ def check_files():
 
 
 def check_simulation():
-    script = os.path.join(HERE, "hermex_hw_experiment.py")
+    script = os.path.join(os.path.dirname(HERE), "experiments", "hermex_hw_experiment.py")
     if not os.path.exists(script):
-        report(False, "Chay thu mo phong", "chua co hermex_hw_experiment.py")
+        report(False, "Chay thu mo phong", "chua co experiments/hermex_hw_experiment.py")
         return
     tmp = tempfile.mkdtemp(prefix="hermex_check_")
     try:

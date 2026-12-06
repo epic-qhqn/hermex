@@ -21,7 +21,7 @@ import serial.tools.list_ports
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_CALIB_PATH = os.path.join(ROOT_DIR, "calib_2d.json")
 DEFAULT_DATA_DIR = os.path.join(ROOT_DIR, "data")
 

@@ -219,3 +219,7 @@ __marimo__/
 
 # --- Hermex: cau hinh rieng tung may, KHONG duoc chia se ---
 config_local.py
+
+# Du lieu sinh ra khi chay ung dung
+received_files/
+app/hermex_settings.json

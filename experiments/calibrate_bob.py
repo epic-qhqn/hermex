@@ -1,5 +1,9 @@
+import os
+import sys
 import time
 import serial
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import SERIAL_CONFIG
 from ldr_calibration import run_calibration
 
