@@ -806,10 +806,12 @@ class HardwareSessionWorker(QThread):
             board.disconnect()
 
 
+ROLE_BG = {"Alice": "#B00E37", "Bob": "#1F2FBF"}  # Alice nen do, Bob nen xanh
+
 HERMEX_THEME_QSS = """
 /* Bang mau theo web slide: night #080B33, deep #131C7A, cobalt #2B2FE8, sun #FFD43B, crimson #B00E37, mint #6FE3B4 */
 QMainWindow {
-    background-color: #A80E34;
+    background-color: #B00E37;
 }
 
 QWidget#CentralRoot {
@@ -1581,10 +1583,15 @@ class _ThresholdBar(QWidget):
 class _Backdrop(QWidget):
     """Nen chinh: do tham chuyen dan, co vet sang goc tren va viền toi (vignette) tao chieu sau."""
 
+    bg_color = ROLE_BG["Alice"]
+
+    def set_bg_color(self, color: str) -> None:
+        self.bg_color = color
+        self.update()
+
     def paintEvent(self, event):
         p = QPainter(self)
-        w, h = float(self.width()), float(self.height())
-        p.fillRect(self.rect(), QColor("#B00E37"))
+        p.fillRect(self.rect(), QColor(self.bg_color))
         p.end()
 
 
@@ -2066,6 +2073,7 @@ class MainWindow(QMainWindow):
 
     def _build_ui(self):
         central = _Backdrop()
+        self._backdrop = central
         central.setObjectName("CentralRoot")
         self.setCentralWidget(central)
         outer = QVBoxLayout(central)
@@ -2521,11 +2529,22 @@ class MainWindow(QMainWindow):
     def _fill_local_ip(self) -> None:
         self.ip_input.setText("0.0.0.0" if self._current_role() == "Alice" else "127.0.0.1")
 
+    def _apply_role_theme(self, role: str) -> None:
+        color = ROLE_BG.get(role, ROLE_BG["Alice"])
+        if hasattr(self, "_backdrop"):
+            self._backdrop.set_bg_color(color)
+        self.setStyleSheet(HERMEX_THEME_QSS.replace(
+            "QMainWindow {\n    background-color: " + ROLE_BG["Alice"] + ";",
+            "QMainWindow {\n    background-color: " + color + ";",
+            1,
+        ))
+
     def _on_role_changed(self):
         new_role = self._current_role()
         if self._ui_ready and self._active_role and self._active_role != new_role:
             self._save_settings(self._active_role)
         is_alice = new_role == "Alice"
+        self._apply_role_theme(new_role)
         self.alice_role_btn.blockSignals(True)
         self.bob_role_btn.blockSignals(True)
         self.alice_role_btn.setChecked(is_alice)
