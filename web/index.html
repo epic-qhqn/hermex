@@ -344,7 +344,7 @@
     <section class="slide" data-section="3. Ba lớp bảo mật">
       <div class="eyebrow">Lớp 1 - Lọc khoá</div>
       <h2 class="slide-title">So tên nhóm góc công khai - <em>lọc khoá (sifting)</em></h2>
-      <p class="lead">Qua mạng nội bộ, hai máy chỉ trao đổi tên nhóm góc, một phần bit mẫu để kiểm tra lỗi (kiểm xong là bỏ) và thông tin sửa lỗi. Bit giữ làm khoá <strong>tuyệt đối không gửi qua Wi-Fi</strong>.</p>
+      <p class="lead">Qua mạng nội bộ, hai máy chỉ trao đổi tên nhóm góc, một phần bit mẫu để kiểm tra lỗi (kiểm xong là bỏ) và thông tin sửa lỗi. Bit giữ làm khoá <strong>không gửi qua Wi-Fi</strong>.</p>
       <div class="callout">Hai bên chỉ giữ lại những lượt trùng nhóm góc - do chọn ngẫu nhiên nên trung bình giữ lại khoảng một nửa số lượt.</div>
     </section>
 
@@ -476,7 +476,7 @@
         <div class="card"><h3>Lê Ngọc Bảo Châu</h3><p>Đọc tài liệu gốc, đặt mua linh kiện, lắp khung, căn tia sáng, viết phần mạng - lọc khoá - tính lỗi, trực tiếp chạy đo và tổng hợp báo cáo.</p></div>
         <div class="card"><h3>Phan Anh Khoa</h3><p>Đo linh kiện, vẽ 3D trên FreeCAD rồi gửi in, lắp mạch và kiểm tra nguồn, viết code điều khiển hai mạch và giao diện trên máy tính.</p></div>
       </div>
-      <div class="callout" style="margin-top:18px;">Phần code và ảnh mẫu 3D ban đầu nhóm có dùng AI hỗ trợ và đã khai báo trong Phụ lục VI; nhóm tự chạy thử, kiểm tra và hiệu chỉnh trực tiếp trên hai máy tính thật.</div>
+      <div class="callout" style="margin-top:18px;">Phần code và ảnh mẫu 3D ban đầu nhóm có dùng AI hỗ trợ và đã khai báo trong Phụ lục VI; nhóm tự chạy thử, kiểm tra và hiệu chỉnh trực tiếp trên máy tính thật.</div>
     </section>
 
     <!-- ===== SLIDE 22 ===== -->
@@ -488,7 +488,7 @@
         <div class="card"><h3>2. Tạo khoá &amp; truyền tệp</h3><p>Chọn tệp, có chế độ chạy nhanh và dài, hiện 3 màu đèn kèm nhật ký gói tin để thấy khoá không đi qua Wi-Fi.</p></div>
         <div class="card"><h3>3. Lưu lịch sử đo</h3><p>Ghi lại toàn bộ quá trình thử nghiệm ra tệp CSV để đối chiếu.</p></div>
       </div>
-      <div class="callout" style="margin-top:18px;">Mạch ESP32 chỉ lo xoay động cơ và đọc cảm biến; mọi bước xử lý khoá và truyền tệp đều nằm gọn trên ứng dụng Python ở hai máy.</div>
+      <div class="callout" style="margin-top:18px;">Mạch ESP32 phụ trách xoay động cơ và đọc cảm biến; các bước xử lý khoá và truyền tệp đều nằm gọn trên ứng dụng Python.</div>
     </section>
 
     <!-- ===== SLIDE 23 ===== -->
@@ -514,9 +514,9 @@
         <table class="cmp-table t-w4">
           <thead><tr><th scope="col">Tình huống</th><th scope="col">Thao tác trên bàn</th><th scope="col">Đèn</th><th scope="col">Máy xử lý</th></tr></thead>
           <tbody>
-            <tr><th scope="row">1. Đường truyền sạch</th><td>Chọn tệp đề kiểm tra mẫu, bấm chạy chế độ nhanh</td><td><span class="tag ok">Xanh</span></td><td>Mã hoá, gửi sang máy Bob, mở tệp kiểm tra nguyên vẹn</td></tr>
-            <tr><th scope="row">2. Vật cản vô tình</th><td>Giám khảo đưa tay hay tờ giấy che ngang tia</td><td><span class="tag fog">Vàng</span></td><td>Tạm dừng, nhắc kiểm tra đường sáng, không báo nhầm</td></tr>
-            <tr><th scope="row">3. Kính nghe lén</th><td>Giám khảo thả kính phân cực vào khe giữa (kể cả góc 22,5°)</td><td><span class="tag bad">Đỏ</span></td><td>Huỷ khoá ngay, khoá luôn nút gửi tệp</td></tr>
+            <tr><th scope="row">1. Đường truyền sạch</th><td>Chọn tệp đề kiểm tra mẫu, bấm chạy chế độ nhanh</td><td><span class="tag ok">Xanh</span></td><td>Mã hoá, gửi sang máy Bob, mở tệp kiểm tra</td></tr>
+            <tr><th scope="row">2. Vật cản vô tình</th><td>Giám khảo đưa tay hay tờ giấy che ngang tia</td><td><span class="tag fog">Vàng</span></td><td>Tạm dừng, nhắc kiểm tra đường sáng</td></tr>
+            <tr><th scope="row">3. Kính nghe lén</th><td>Giám khảo thả kính phân cực vào khe giữa (kể cả góc 22,5°)</td><td><span class="tag bad">Đỏ</span></td><td>Huỷ khoá ngay, khoá nút gửi tệp</td></tr>
           </tbody>
         </table>
       </div>
@@ -535,11 +535,11 @@
             <tr><th scope="row">Tấm nhựa trong không phân cực (đối chứng)</th><td>Ánh sáng còn khoảng 85% - 90%</td><td><span class="tag ok">Xanh</span> Không báo nhầm</td></tr>
             <tr><th scope="row">Vật cản đục (tay, giấy che ngang tia)</th><td>Ánh sáng tụt sâu, mất tín hiệu</td><td><span class="tag fog">Vàng</span> Tạm dừng, nhắc kiểm tra</td></tr>
             <tr><th scope="row">Chèn kính phân cực nghe lén (kể cả góc 22,5°)</th><td>Phát hiện đúng khoảng 90% - 95% nhờ kết hợp QBER và độ giảm sáng L</td><td><span class="tag bad">Đỏ</span> Huỷ khoá, chặn gửi tệp</td></tr>
-            <tr><th scope="row">Thời gian &amp; độ ổn định vận hành</th><td>Mỗi phiên khoảng 35 - 50 giây; không treo hay khởi động lại</td><td>Đạt chỉ tiêu dưới 1 phút</td></tr>
+            <tr><th scope="row">Thời gian &amp; độ ổn định vận hành</th><td>Mỗi phiên khoảng 35 - 50 giây</td><td>Đạt chỉ tiêu dưới 1 phút</td></tr>
           </tbody>
         </table>
       </div>
-      <div class="callout" style="margin-top:16px;">Tổng chi phí 837.000 đồng (đạt Yêu cầu 1 dưới 1.000.000 đồng); laser đỏ Class 2 dưới 1 mW, nguồn 5V ổn định.</div>
+      <div class="callout" style="margin-top:16px;">Tổng chi phí 837.000 đồng (đạt Yêu cầu 1 dưới 1.000.000 đồng); laser đỏ Class 2 dưới 5 mW, nguồn 5V ổn định.</div>
     </section>
 
     <!-- ===== SLIDE 26 ===== -->
