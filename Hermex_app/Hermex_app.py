@@ -6,6 +6,7 @@ Moi vai giu rieng cau hinh (IP, port, COM, so bit, tep) trong hermex_settings.js
 """
 import argparse
 import hashlib
+import ipaddress
 import json
 import math
 import os
@@ -25,15 +26,15 @@ import numpy as np
 import serial
 import serial.tools.list_ports
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from PyQt6.QtCore import QPoint, QPointF, QRectF, Qt, QThread, QTimer, QVariantAnimation, pyqtSignal
+from PyQt6.QtCore import QPoint, QPointF, QRectF, Qt, QThread, QTimer, QUrl, QVariantAnimation, pyqtSignal
 from PyQt6.QtGui import (
-    QBrush, QColor, QFont, QIcon, QImage, QLinearGradient,
+    QBrush, QColor, QDesktopServices, QFont, QIcon, QImage, QLinearGradient,
     QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QRadialGradient,
 )
 from PyQt6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout,
     QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
-    QPushButton, QSizePolicy, QSpinBox, QSplitter, QTabWidget, QVBoxLayout, QWidget,
+    QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter, QTabWidget, QVBoxLayout, QWidget,
 )
 
 
@@ -158,21 +159,82 @@ def calculate_qber_and_L(
     }
 
 
+DEFAULT_WAIT_MS = 250
+DEFAULT_N_SAMPLES = 5
+DEFAULT_T_Q = 15.0
+DEFAULT_T_L = 0.78
+DEFAULT_T_BLOCK = 0.24
+DEFAULT_T_BLOCK_RATIO = 0.72
+PARITY_BLOCK_SIZE = 8
+PARITY_MAX_PASSES = 4
+
+
 def classify_channel(
     qber_percent: float,
     mean_l_bit0: float,
     blocked_ratio_all: float,
-    t_q: float = 11.0,
-    t_l: float = 0.80,
-    t_block_ratio: float = 0.50,
-    t_block_l: float = 0.20,
+    t_q: float = DEFAULT_T_Q,
+    t_l: float = DEFAULT_T_L,
+    t_block_ratio: float = DEFAULT_T_BLOCK_RATIO,
+    t_block_l: float = DEFAULT_T_BLOCK,
 ) -> Tuple[str, str]:
     """Phan loai 3 trang thai: YELLOW (mat tin hieu), RED (bat thuong/Eve), GREEN (an toan)."""
-    if blocked_ratio_all >= t_block_ratio or mean_l_bit0 < t_block_l:
+    if (blocked_ratio_all >= t_block_ratio and mean_l_bit0 < 0.40) or mean_l_bit0 < t_block_l:
         return "YELLOW", "VÀNG - Mất tín hiệu / Vật cản đục"
     if qber_percent > t_q or mean_l_bit0 < t_l:
-        return "RED", "ĐỎ - Bất thường phân cực (nghi ngờ Eve) → Hủy khóa"
+        return "RED", "ĐỎ - Bất thường phân cực (nghi ngờ Eve) -> Hủy khóa"
     return "GREEN", "XANH - Kênh truyền an toàn"
+
+
+def identify_channel_case(
+    status: str,
+    qber: float,
+    mean_l: float,
+    blocked_ratio: float,
+    t_q: float,
+    t_l: float,
+    i_dark_session: Optional[float] = None,
+    calib: Optional[dict] = None,
+) -> Dict[str, str]:
+    """Phan tich nguyen nhan chi tiet cho bang trang thai va goi y thao tac khi trinh dien."""
+    if status == "GREEN":
+        if calib is None:
+            return {
+                "code": "GREEN_NOCAL",
+                "title": "XANH - Kênh an toàn (chế độ dự phòng)",
+                "hint": "Tệp đã sẵn sàng mã hóa. Nên chạy Hiệu chuẩn nhanh (~6s) nếu chưa hiệu chuẩn trong hội trường.",
+            }
+        return {
+            "code": "GREEN_OK",
+            "title": "XANH - Kênh truyền an toàn",
+            "hint": "QBER và mức sáng L đạt ngưỡng. Tiến hành sửa lỗi Parity và mã hóa AES-256-GCM.",
+        }
+    if status == "YELLOW":
+        return {
+            "code": "YELLOW_OBSTACLE",
+            "title": "VÀNG - Mất tín hiệu / Vật cản đục",
+            "hint": (
+                f"Ánh sáng tụt sâu (L={mean_l:.2f}, mất sáng {blocked_ratio*100:.0f}%). "
+                "Tạm dừng, không báo nhầm Eve; bỏ vật cản hoặc kiểm tra tia laser rồi chạy lại."
+            ),
+        }
+    if qber <= t_q and mean_l < t_l:
+        return {
+            "code": "RED_EVE_22_5",
+            "title": "ĐỎ - Nghi ngờ Eve góc nhỏ (điểm mù ~22.5°)",
+            "hint": (
+                f"QBER thấp ({qber:.1f}% ≤ {t_q:.1f}%) nhưng độ sáng giảm L={mean_l:.2f} < {t_l:.2f}. "
+                "Hủy khóa và khóa truyền tệp!"
+            ),
+        }
+    return {
+        "code": "RED_EVE_POL",
+        "title": "ĐỎ - Bất thường phân cực (nghi ngờ Eve)",
+        "hint": (
+            f"QBER={qber:.1f}% (ngưỡng ≤ {t_q:.1f}%), L={mean_l:.2f} (ngưỡng ≥ {t_l:.2f}). "
+            "Hủy khóa ngay, chặn gửi tệp! Nếu phòng quá gắt sáng, thử Hiệu chuẩn nhanh lại hoặc nới hồ sơ Hội trường."
+        ),
+    }
 
 
 def parity_of(bits: Sequence[int]) -> int:
@@ -200,7 +262,10 @@ def compute_block_parities(
 
 
 def parity_reconcile_local(
-    alice_bits: Sequence[int], bob_bits: Sequence[int], block_size: int = 8, passes: int = 2
+    alice_bits: Sequence[int],
+    bob_bits: Sequence[int],
+    block_size: int = PARITY_BLOCK_SIZE,
+    passes: int = PARITY_MAX_PASSES,
 ) -> Tuple[List[int], int, int]:
     """Sua loi bit giua Alice va Bob bang so sanh parity tung nhom + tim nhi phan."""
     n = min(len(alice_bits), len(bob_bits))
@@ -401,16 +466,19 @@ class SyncESP32Board:
     def connect(self, detect_f1: bool = True) -> None:
         try:
             self.ser = serial.Serial(self.port, self.baudrate, timeout=1.0, write_timeout=1.0)
-            time.sleep(1.8)
+            time.sleep(2.0)  # Cho ESP32-C3 USB CDC khoi dong on dinh sau khi mo cong
             self.ser.reset_input_buffer()
             if detect_f1:
-                self.ser.write(b"R\n")
-                self.ser.flush()
-                deadline = time.monotonic() + 0.8
-                while time.monotonic() < deadline:
-                    line = self.ser.readline().decode("utf-8", errors="ignore").strip()
-                    if line.startswith("LDR:"):
-                        self.supports_f1 = True
+                for _attempt in range(2):
+                    self.ser.write(b"R\n")
+                    self.ser.flush()
+                    deadline = time.monotonic() + 0.9
+                    while time.monotonic() < deadline:
+                        line = self.ser.readline().decode("utf-8", errors="ignore").strip()
+                        if line.startswith("LDR:"):
+                            self.supports_f1 = True
+                            break
+                    if self.supports_f1:
                         break
                 self.ser.reset_input_buffer()
         except serial.SerialException as e:
@@ -486,10 +554,62 @@ class SyncESP32Board:
 # ======================================================================
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
-ROOT_DIR = os.path.dirname(APP_DIR)
-SETTINGS_PATH = os.path.join(APP_DIR, "hermex_settings.json")
+ROOT_DIR = os.path.dirname(APP_DIR) if os.path.basename(APP_DIR).lower() in ("pyqt6", "hermex_app") else APP_DIR
+_SETTINGS_NAME = (
+    "Hermex_settings.json"
+    if os.path.isfile(os.path.join(APP_DIR, "Hermex_settings.json"))
+    else "hermex_settings.json"
+)
+SETTINGS_PATH = os.path.join(APP_DIR, _SETTINGS_NAME)
 ALICE_ANGLE_MAP = {("+", 0): 0, ("+", 1): 90, ("x", 0): 45, ("x", 1): 135}
 BOB_ANGLE_MAP = {"+": 0, "x": 45}
+CONDITION_PRESETS = [
+    ("Demo LAN thuyết trình", "lan_demo"),
+    ("Kênh sạch · Đèn phòng tắt", "den_tat"),
+    ("Kênh sạch · Đèn hội trường bật", "den_bat"),
+    ("Đối chứng · Tấm nhựa trong", "nhua_trong"),
+    ("Vật cản đục · Che tia / Tay", "vat_can"),
+    ("Nghe lén · Kính Eve 22.5° (điểm mù)", "eve_22.5"),
+    ("Nghe lén · Kính Eve 45°", "eve_45"),
+    ("Nghe lén · Kính Eve 67.5°", "eve_67.5"),
+    ("Nghe lén · Kính Eve 90°", "eve_90"),
+    ("Kiểm tra mù (TN5)", "blind_test"),
+]
+ENVIRONMENT_PROFILES = [
+    ("Hội trường (nới rộng: Q ≤ 15%, L ≥ 78%, chờ 250 ms)", "hall", 250, 5, 15, 78),
+    ("Ánh sáng gắt / nhiễu cao (Q ≤ 16%, L ≥ 74%, chờ 300 ms)", "harsh", 300, 7, 16, 74),
+    ("Chuẩn chặt phòng lab (Q ≤ 11%, L ≥ 80%, chờ 200 ms)", "standard", 200, 5, 11, 80),
+]
+
+
+def get_local_lan_ips() -> List[str]:
+    """Liet ke IPv4 LAN kha dung tren may hien tai (uu tien IP mac dinh ra mang/hotspot)."""
+    found: List[str] = []
+    for target in (("8.8.8.8", 80), ("192.168.1.1", 80), ("192.168.137.1", 80)):
+        sock = None
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.settimeout(0.2)
+            sock.connect(target)
+            ip = sock.getsockname()[0]
+            if ip and not ip.startswith("127.") and not ip.startswith("169.254.") and ip not in found:
+                found.append(ip)
+        except OSError:
+            pass
+        finally:
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip and not ip.startswith("127.") and not ip.startswith("169.254.") and ip not in found:
+                found.append(ip)
+    except OSError:
+        pass
+    return found
 
 
 def load_settings(path: str) -> dict:
@@ -520,6 +640,7 @@ def find_calib_2d_path() -> Optional[str]:
     for candidate in (
         os.path.join(ROOT_DIR, "calib_2d.json"),
         os.path.join(APP_DIR, "calib_2d.json"),
+        os.path.join(ROOT_DIR, "PyQt6", "calib_2d.json"),
     ):
         if os.path.isfile(candidate):
             return candidate
@@ -537,57 +658,211 @@ def load_calib_2d() -> Optional[dict]:
         return None
 
 
+def save_calib_2d(calib: dict, path: Optional[str] = None) -> str:
+    """Luu bang hieu chuan calib_2d.json o thu muc goc du an de dung chung toan he thong."""
+    dst = path or os.path.join(ROOT_DIR, "calib_2d.json")
+    tmp = dst + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(calib, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, dst)
+    return dst
+
+
+def _adc_to_conductance_proxy(adc: float, polarity: int) -> float:
+    """Chuyen gia tri ADC (0..4095) sang dai luong ty le do dan LDR (tuyen tinh hoa cau chia ap)."""
+    if polarity == -1:
+        denom = min(4095.0, max(120.0, float(adc)))
+    else:
+        denom = min(4095.0, max(120.0, 4095.0 - float(adc)))
+    return 4095.0 / denom
+
+
 def _adjust_ref_for_ambient(
     entry: dict, polarity: int, i_dark_cal: float, i_dark_session: float
 ) -> tuple[float, float]:
-    """Bu phi tuyen cau chia ap khi polarity=-1 va anh sang phong lam giam i_dark_session."""
+    """
+    Bu phi tuyen cau chia ap khi anh sang hoi truong thay doi (tang hoac giam so voi luc calib).
+    Giu nguyen i_ref_net & threshold_net neu delta I_dark <= 20 ADC.
+    """
     i_ref_net = float(entry["i_ref_net"])
     thr_net = float(entry["threshold_net"])
     i_bright_raw = float(entry.get("i_bright_raw", 0.0))
+    i_ext_raw = float(entry.get("i_extinct_raw", 0.0))
+
+    if abs(i_dark_session - i_dark_cal) <= 20.0 or i_ref_net <= 0:
+        return i_ref_net, thr_net
 
     if (
         polarity == -1
-        and i_ref_net > 0
         and i_bright_raw > 100.0
         and i_dark_cal > i_bright_raw
-        and 100.0 < i_dark_session < i_dark_cal - 20.0
+        and i_dark_session > 100.0
     ):
-        g_dark_cal = 4095.0 / min(4095.0, max(100.0, i_dark_cal))
-        g_dark_sess = 4095.0 / min(4095.0, max(100.0, i_dark_session))
-        delta_g_room = max(0.0, g_dark_sess - g_dark_cal)
-        g_bright_pred = (4095.0 / i_bright_raw) + delta_g_room
-        i_bright_pred = 4095.0 / g_bright_pred if g_bright_pred > 0 else i_bright_raw
-        i_ref_adj = max(max(80.0, 0.45 * i_ref_net), i_dark_session - i_bright_pred)
-        scale = i_ref_adj / i_ref_net
-        return i_ref_adj, thr_net * scale
+        g_dark_cal = _adc_to_conductance_proxy(i_dark_cal, -1)
+        g_dark_sess = _adc_to_conductance_proxy(i_dark_session, -1)
+        delta_g_room = g_dark_sess - g_dark_cal
+        g_bright_pred = max(g_dark_sess + 0.05, _adc_to_conductance_proxy(i_bright_raw, -1) + delta_g_room)
+        i_bright_pred = 4095.0 / g_bright_pred
+        i_ref_adj = max(max(50.0, 0.12 * i_ref_net), i_dark_session - i_bright_pred)
+
+        if i_ext_raw > 100.0 and i_dark_cal >= i_ext_raw:
+            g_ext_pred = max(g_dark_sess, _adc_to_conductance_proxy(i_ext_raw, -1) + delta_g_room)
+            i_ext_pred = 4095.0 / g_ext_pred
+            i_ext_net_pred = max(0.0, i_dark_session - i_ext_pred)
+            thr_adj = (i_ref_adj + i_ext_net_pred) / 2.0
+        else:
+            thr_adj = thr_net * (i_ref_adj / i_ref_net)
+        return i_ref_adj, thr_adj
+
+    if polarity == 1 and (4095.0 - i_dark_cal) > 200.0:
+        scale = max(0.20, min(2.50, (4095.0 - i_dark_session) / (4095.0 - i_dark_cal)))
+        return max(50.0, i_ref_net * scale), thr_net * scale
+
     return i_ref_net, thr_net
 
 
 def decode_bob_2d(
-    adc_median: int, bob_angle: int, i_dark_session: float, calib: Optional[dict]
+    adc_median: int,
+    bob_angle: int,
+    i_dark_session: float,
+    calib: Optional[dict],
+    t_block_override: Optional[float] = None,
 ) -> tuple[int, float, int]:
-    """Gan bit cho moi luot do Bob bang nguong 2D + tinh norm_L va co is_blocked."""
+    """Gan bit cho moi luot do Bob bang nguong 2D + tinh norm_L (tuyen tinh hoa do dan LDR) va co is_blocked."""
     entry = calib.get("per_bob_angle", {}).get(str(bob_angle)) if calib else None
+    t_block_default = DEFAULT_T_BLOCK if t_block_override is None else float(t_block_override)
     if not calib or not entry or float(entry.get("i_ref_net", 0.0)) <= 0:
-        polarity = int(calib.get("polarity", -1 if i_dark_session >= 2500 else 1)) if calib else (-1 if i_dark_session >= 2500 else 1)
+        inferred_pol = -1 if i_dark_session >= 350 else 1
+        polarity = int(calib.get("polarity", inferred_pol)) if calib else inferred_pol
         span_fb = float(calib.get("global_span_net", 0.0)) if calib else 0.0
         if span_fb < 120.0:
-            span_fb = 500.0 if i_dark_session >= 2500 else 1500.0
+            span_fb = max(220.0, min(1800.0, 0.55 * i_dark_session)) if polarity == -1 else 500.0
         net = polarity * (adc_median - i_dark_session)
-        bob_bit = 0 if net >= (span_fb * 0.50) else 1
+        passed_bright = net >= (span_fb * 0.45)
+        bob_bit = (1 if passed_bright else 0) if bob_angle in (90, 135) else (0 if passed_bright else 1)
         norm_l = round(max(0.0, net / span_fb), 4)
-        return bob_bit, norm_l, int(norm_l < 0.20)
+        return bob_bit, norm_l, int(norm_l < t_block_default)
 
-    polarity = int(calib.get("polarity", 1))
+    polarity = int(calib.get("polarity", -1))
     i_dark_cal = float(calib.get("i_dark_cal", i_dark_session))
     i_ref_net, thr_net = _adjust_ref_for_ambient(entry, polarity, i_dark_cal, i_dark_session)
     net_val = polarity * (adc_median - i_dark_session)
-    t_block = float(calib.get("t_block", 0.20))
+    t_block = float(calib.get("t_block", t_block_default)) if t_block_override is None else float(t_block_override)
 
     passed_bright = net_val >= thr_net
-    bob_bit = 0 if passed_bright else 1
-    norm_l = (net_val / i_ref_net) if i_ref_net > 0 else 0.0
+    if bob_angle in (90, 135):
+        bob_bit = 1 if passed_bright else 0
+    else:
+        bob_bit = 0 if passed_bright else 1
+
+    i_bright_raw = float(entry.get("i_bright_raw", 0.0))
+    use_cond = (
+        (polarity == -1 and 120.0 <= i_bright_raw < i_dark_cal - 20.0 and i_dark_session > 120.0)
+        or (polarity == 1 and 4095.0 - 120.0 >= i_bright_raw > i_dark_cal + 20.0 and i_dark_session < 3975.0)
+    )
+    if use_cond:
+        g_ref = _adc_to_conductance_proxy(i_bright_raw, polarity) - _adc_to_conductance_proxy(i_dark_cal, polarity)
+        if g_ref > 0.05:
+            g_net = _adc_to_conductance_proxy(adc_median, polarity) - _adc_to_conductance_proxy(i_dark_session, polarity)
+            norm_l = max(0.0, g_net / g_ref)
+        else:
+            norm_l = max(0.0, (net_val / i_ref_net) if i_ref_net > 0 else 0.0)
+    else:
+        norm_l = max(0.0, (net_val / i_ref_net) if i_ref_net > 0 else 0.0)
+
     return bob_bit, round(norm_l, 4), int(norm_l < t_block)
+
+
+def compute_quick_calib_2d(
+    samples_by_pair: Dict[Tuple[int, int], List[float]],
+    i_dark_cal: float,
+    alice_map: Optional[Dict[Tuple[str, int], int]] = None,
+    wait_ms: int = DEFAULT_WAIT_MS,
+    existing_calib: Optional[dict] = None,
+) -> dict:
+    """Tinh bang hieu chuan nhanh 2D ngay tai hoi truong tu 4 cap goc BB84 (0/90/45/135)."""
+    amap = dict(ALICE_ANGLE_MAP)
+    if alice_map:
+        amap.update(alice_map)
+
+    pairs_cfg = [
+        ("0", amap[("+", 0)], amap[("+", 1)]),
+        ("45", amap[("x", 0)], amap[("x", 1)]),
+    ]
+    bright_means: List[float] = []
+    dark_means: List[float] = []
+    for b_str, a_br, a_dk in pairs_cfg:
+        b_int = int(b_str)
+        if (a_br, b_int) in samples_by_pair:
+            bright_means.append(statistics.mean(samples_by_pair[(a_br, b_int)]))
+        if (a_dk, b_int) in samples_by_pair:
+            dark_means.append(statistics.mean(samples_by_pair[(a_dk, b_int)]))
+
+    if bright_means and dark_means and abs(statistics.mean(bright_means) - statistics.mean(dark_means)) >= 20.0:
+        polarity = -1 if statistics.mean(bright_means) < statistics.mean(dark_means) else 1
+    else:
+        polarity = -1 if i_dark_cal >= 350 else 1
+
+    merged = dict(existing_calib) if isinstance(existing_calib, dict) else {}
+    per_bob = dict(merged.get("per_bob_angle", {}))
+    bright_nets: List[float] = []
+    extinct_nets: List[float] = []
+    bright_raws: List[float] = []
+
+    for b_str, a_br, a_dk in pairs_cfg:
+        b_int = int(b_str)
+        vals_br = samples_by_pair.get((a_br, b_int), [])
+        vals_dk = samples_by_pair.get((a_dk, b_int), [])
+        if not vals_br or not vals_dk:
+            continue
+        i_br_raw = statistics.mean(vals_br)
+        i_dk_raw = statistics.mean(vals_dk)
+        i_ref_net = polarity * (i_br_raw - i_dark_cal)
+        i_ext_net = polarity * (i_dk_raw - i_dark_cal)
+        thr_raw = (i_br_raw + i_dk_raw) / 2.0
+        thr_net = (i_ref_net + i_ext_net) / 2.0
+        leakage = max(0.0, (i_ext_net / i_ref_net * 100.0)) if i_ref_net > 0 else 0.0
+        per_bob[b_str] = {
+            "i_bright_raw": round(i_br_raw, 2),
+            "i_extinct_raw": round(i_dk_raw, 2),
+            "i_ref_net": round(i_ref_net, 2),
+            "i_extinct_net": round(i_ext_net, 2),
+            "threshold_raw": round(thr_raw, 2),
+            "threshold_net": round(thr_net, 2),
+            "leakage_pct": round(leakage, 2),
+            "best_alice_angle": int(a_br),
+            "col_span_net": round(polarity * (i_br_raw - i_dk_raw), 2),
+        }
+        bright_nets.append(i_ref_net)
+        extinct_nets.append(i_ext_net)
+        bright_raws.append(i_br_raw)
+
+    global_best_raw = (min(bright_raws) if polarity == -1 else max(bright_raws)) if bright_raws else i_dark_cal
+    global_span_net = max(bright_nets) if bright_nets else 0.0
+    static_thr_net = (statistics.mean(bright_nets) + statistics.mean(extinct_nets)) / 2.0 if bright_nets else 0.0
+
+    merged.update({
+        "calibrated_at": datetime.now().isoformat(timespec="seconds"),
+        "source": "quick_hall_calib",
+        "i_dark_cal": round(i_dark_cal, 2),
+        "polarity": polarity,
+        "alice_offset_deg": int(merged.get("alice_offset_deg", 0)),
+        "alice_angle_map": {
+            "+,0": amap[("+", 0)],
+            "+,1": amap[("+", 1)],
+            "x,0": amap[("x", 0)],
+            "x,1": amap[("x", 1)],
+        },
+        "global_best_bright_raw": round(global_best_raw, 2),
+        "global_span_net": round(global_span_net, 2),
+        "per_bob_angle": per_bob,
+        "static_threshold_net": round(static_thr_net, 2),
+        "optimal_wait_ms": int(wait_ms),
+        "t_q": float(DEFAULT_T_Q),
+        "t_l": float(DEFAULT_T_L),
+        "t_block": float(DEFAULT_T_BLOCK),
+    })
+    return merged
 
 
 def cv2_image_to_qpixmap(image_bgr: np.ndarray) -> QPixmap:
@@ -631,12 +906,15 @@ def _recv_exact(sock: socket.socket, n: int) -> bytes:
 def _recv_json(sock: socket.socket) -> dict:
     header = _recv_exact(sock, 4)
     length = struct.unpack(">I", header)[0]
+    if length == 0 or length > 64 * 1024 * 1024:
+        raise ConnectionError(f"Do dai goi tin khong hop le: {length}")
     payload = _recv_exact(sock, length)
     return json.loads(payload.decode("utf-8"))
 
 
 class NetworkWorker(QThread):
     connected = pyqtSignal(str)
+    status_note = pyqtSignal(str)
     message_received = pyqtSignal(dict, int)  # payload, byte_len
     error_occurred = pyqtSignal(str)
     disconnected = pyqtSignal()
@@ -648,40 +926,97 @@ class NetworkWorker(QThread):
         self.port = port
         self._sock: Optional[socket.socket] = None
         self._server_sock: Optional[socket.socket] = None
+        self._connecting_sock: Optional[socket.socket] = None
         self._running = False
+        self._stop_event = threading.Event()
         self._send_lock = threading.Lock()
+
+    @staticmethod
+    def _tune_socket(sock: socket.socket) -> None:
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        except OSError:
+            pass
 
     def run(self):
         self._running = True
+        self._stop_event.clear()
         try:
             if self.role == "Alice":
                 self._server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 self._server_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 self._server_sock.bind((self.ip, self.port))
                 self._server_sock.listen(1)
-                self._sock, addr = self._server_sock.accept()
-            else:
-                self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                self._sock.settimeout(10)
-                self._sock.connect((self.ip, self.port))
+                self._server_sock.settimeout(0.4)
+                while self._running:
+                    try:
+                        self._sock, addr = self._server_sock.accept()
+                        break
+                    except socket.timeout:
+                        continue
+                srv = self._server_sock
+                self._server_sock = None
+                if srv is not None:
+                    try:
+                        srv.close()
+                    except OSError:
+                        pass
+                if not self._running or self._sock is None:
+                    return
                 self._sock.settimeout(None)
-                addr = (self.ip, self.port)
+                self._tune_socket(self._sock)
+            else:
+                deadline = time.monotonic() + 25.0
+                notified_wait = False
+                while self._running:
+                    cli = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                    cli.settimeout(1.5)
+                    self._connecting_sock = cli
+                    try:
+                        cli.connect((self.ip, self.port))
+                        cli.settimeout(None)
+                        self._tune_socket(cli)
+                        self._sock = cli
+                        self._connecting_sock = None
+                        addr = (self.ip, self.port)
+                        break
+                    except OSError as e:
+                        self._connecting_sock = None
+                        try:
+                            cli.close()
+                        except OSError:
+                            pass
+                        if not self._running:
+                            return
+                        if time.monotonic() >= deadline:
+                            raise OSError(f"Quá thời gian chờ Alice tại {self.ip}:{self.port} ({e})") from e
+                        if not notified_wait:
+                            notified_wait = True
+                            self.status_note.emit(f"[Bob] Chưa thấy cổng Alice {self.ip}:{self.port}, đang tự thử kết nối lại...")
+                        self._stop_event.wait(0.35)
+                if not self._running or self._sock is None:
+                    return
             self.connected.emit(f"{addr[0]}:{addr[1]}")
         except OSError as e:
-            self.error_occurred.emit(f"Không thể kết nối TCP: {e}")
+            if self._running:
+                self.error_occurred.emit(f"Không thể kết nối TCP: {e}")
             return
 
         while self._running:
             try:
                 raw_header = _recv_exact(self._sock, 4)
                 length = struct.unpack(">I", raw_header)[0]
+                if length == 0 or length > 64 * 1024 * 1024:
+                    raise ConnectionError("Gói tin TCP sai độ dài")
                 raw_body = _recv_exact(self._sock, length)
                 msg = json.loads(raw_body.decode("utf-8"))
             except (ConnectionError, OSError, json.JSONDecodeError):
                 if self._running:
                     self.disconnected.emit()
                 break
-            self.message_received.emit(msg, length + 4)
+            if self._running:
+                self.message_received.emit(msg, length + 4)
 
     def send(self, payload: dict) -> int:
         if self._sock is None:
@@ -693,18 +1028,30 @@ class NetworkWorker(QThread):
                 self._sock.sendall(frame)
                 return len(frame)
             except OSError as e:
-                self.error_occurred.emit(f"Lỗi gửi TCP: {e}")
+                if self._running:
+                    self.error_occurred.emit(f"Lỗi gửi TCP: {e}")
                 return 0
+
+    def is_connected(self) -> bool:
+        return self._running and self._sock is not None
 
     def stop(self):
         self._running = False
-        for s in (self._sock, self._server_sock):
+        self._stop_event.set()
+        for s in (self._sock, self._connecting_sock, self._server_sock):
             if s is not None:
+                try:
+                    s.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
                 try:
                     s.close()
                 except OSError:
                     pass
-        self.wait(2000)
+        self._sock = None
+        self._connecting_sock = None
+        self._server_sock = None
+        self.wait(4000)
 
 
 class AutoDetectComWorker(QThread):
@@ -732,7 +1079,11 @@ class DarkMeasureWorker(QThread):
         try:
             board.connect(detect_f1=True)
             board.measure_bob_median(0, wait_ms=200, n_samples=1)
-            vals = [board.read_bob_fast() for _ in range(self.samples)]
+            vals: List[int] = []
+            for i in range(self.samples):
+                vals.append(board.read_bob_fast())
+                if i < self.samples - 1:
+                    time.sleep(0.025)
             med = float(statistics.median(vals))
             sd = float(statistics.stdev(vals)) if len(vals) > 1 else 0.0
             self.finished_dark.emit(round(med, 2), round(sd, 2))
@@ -1730,11 +2081,16 @@ class OpticalBenchLabel(QLabel):
         self._channel_status = "IDLE"
         self._mean_l: Optional[float] = None
         self._phase = 0.0
+        self.bench_bg = "#050826"
         self._anim = QTimer(self)
         self._anim.setInterval(33)
         self._anim.timeout.connect(self._tick)
-        self.setMinimumSize(400, 186)
+        self.setMinimumSize(380, 176)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+    def set_bench_bg(self, color: str) -> None:
+        self.bench_bg = color
+        self.update()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -1798,7 +2154,7 @@ class OpticalBenchLabel(QLabel):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = float(self.width()), float(self.height())
 
-        p.setBrush(QColor("#050826"))
+        p.setBrush(QColor(self.bench_bg))
         p.setPen(QPen(QColor(255, 255, 255, 28), 1.0))
         p.drawRoundedRect(QRectF(1.0, 1.0, w - 2.0, h - 2.0), 4.0, 4.0)
 
@@ -2004,16 +2360,29 @@ class MainWindow(QMainWindow):
         self._active_role: Optional[str] = None
         self._ui_ready = False
         self.setWindowTitle("Hermex - Hệ thống QKD BB84 (2 trạm LAN)")
-        self.resize(1320, 880)
-        self.setMinimumSize(1180, 800)
         app = QApplication.instance()
-        if app is not None and app.style().objectName().lower() != "fusion":
-            app.setStyle("Fusion")
+        if app is not None:
+            if app.style().objectName().lower() != "fusion":
+                app.setStyle("Fusion")
+            screen = QApplication.primaryScreen()
+            if screen is not None:
+                avail = screen.availableGeometry()
+                w = min(1320, max(1040, avail.width() - 32))
+                h = min(880, max(640, avail.height() - 40))
+                self.resize(w, h)
+            else:
+                self.resize(1320, 880)
+        else:
+            self.resize(1320, 880)
+        self.setMinimumSize(1000, 640)
         self.setWindowIcon(_build_hermex_app_icon())
         self.setStyleSheet(HERMEX_THEME_QSS)
 
         self.calib_2d = load_calib_2d()
         self.i_dark_session = float(self.calib_2d["i_dark_cal"]) if self.calib_2d else 500.0
+        self.n_samples = DEFAULT_N_SAMPLES
+        self._dark_measured = False
+        self.last_decrypted_path: Optional[str] = None
 
         self.network_worker: Optional[NetworkWorker] = None
         self.hw_worker: Optional[HardwareSessionWorker] = None
@@ -2034,6 +2403,11 @@ class MainWindow(QMainWindow):
         self._flight_reset_timer = QTimer(self)
         self._flight_reset_timer.setSingleShot(True)
         self._flight_reset_timer.timeout.connect(self._flight_reset)
+        self._file_ack_timer = QTimer(self)
+        self._file_ack_timer.setSingleShot(True)
+        self._file_ack_timer.timeout.connect(self._on_file_ack_timer)
+        self._pending_file_ack_sha = True
+        self._pending_file_ack_net: Optional[NetworkWorker] = None
 
         self._log_count = 0
         self._build_ui()
@@ -2043,10 +2417,21 @@ class MainWindow(QMainWindow):
 
     def _reset_session_state(self):
         self.n_rounds = 120
-        self.wait_ms = int(self.calib_2d.get("optimal_wait_ms", 200)) if self.calib_2d else 200
-        self.t_q = float(self.calib_2d.get("t_q", 11.0)) if self.calib_2d else 11.0
-        self.t_l = float(self.calib_2d.get("t_l", 0.80)) if self.calib_2d else 0.80
-        self.t_block_l = float(self.calib_2d.get("t_block", 0.20)) if self.calib_2d else 0.20
+        cal_wait = int(self.calib_2d.get("optimal_wait_ms", DEFAULT_WAIT_MS)) if self.calib_2d else DEFAULT_WAIT_MS
+        self.wait_ms = max(DEFAULT_WAIT_MS, cal_wait)
+        self.t_q = float(DEFAULT_T_Q)
+        self.t_l = float(DEFAULT_T_L)
+        cal_blk = float(self.calib_2d.get("t_block", DEFAULT_T_BLOCK)) if self.calib_2d else DEFAULT_T_BLOCK
+        self.t_block_l = max(cal_blk, DEFAULT_T_BLOCK)
+        self.t_block_ratio = DEFAULT_T_BLOCK_RATIO
+
+        self._calib_mode = False
+        self._pending_calib_mode = False
+        self._calib_pairs: List[Tuple[int, int]] = []
+        self._calib_step_idx = 0
+        self._calib_wait_ms = DEFAULT_WAIT_MS
+        self._calib_samples: Dict[Tuple[int, int], List[float]] = {}
+        self._calib_map_sent: Dict[str, int] = {}
 
         self.current_round = 0
         self.alice_bits: List[int] = []
@@ -2111,6 +2496,16 @@ class MainWindow(QMainWindow):
             lay.addWidget(bar)
         lay.addWidget(sub_lbl)
         return card, val_lbl, sub_lbl, bar
+
+    def _make_param_spin(self, lo: int, hi: int, step: int, value: int, prefix: str, suffix: str, tip: str) -> "_ArrowSpinBox":
+        sp = _ArrowSpinBox()
+        sp.setRange(lo, hi)
+        sp.setSingleStep(step)
+        sp.setValue(value)
+        sp.setPrefix(prefix)
+        sp.setSuffix(suffix)
+        sp.setToolTip(tip)
+        return sp
 
     def _make_step_header(self, num: str, title: str) -> QHBoxLayout:
         row = QHBoxLayout()
@@ -2191,12 +2586,27 @@ class MainWindow(QMainWindow):
         # Khong gian lam viec: Sidebar huong dan 3 buoc (trai) + Buong quang hoc & Tab quy trinh (phai)
         workspace = QWidget()
         ws_lay = QHBoxLayout(workspace)
-        ws_lay.setContentsMargins(20, 20, 26, 26)
-        ws_lay.setSpacing(24)
+        ws_lay.setContentsMargins(16, 16, 20, 18)
+        ws_lay.setSpacing(18)
 
-        sidebar_card, side_lay = self._make_card("SidebarCard", margins=(14, 14, 14, 14), spacing=10)
-        sidebar_card.setFixedWidth(330)
+        sidebar_card, card_lay = self._make_card("SidebarCard", margins=(14, 12, 14, 12), spacing=8)
+        sidebar_card.setFixedWidth(366)
         _add_shadow(sidebar_card, blur=0, dy=6, alpha=255, color=(8, 11, 51))
+
+        side_scroll = QScrollArea()
+        side_scroll.setWidgetResizable(True)
+        side_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        side_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        side_scroll.setStyleSheet(
+            "QScrollArea { background: transparent; border: none; } "
+            "QScrollArea > QWidget > QWidget { background: transparent; }"
+        )
+        side_body = QWidget()
+        side_lay = QVBoxLayout(side_body)
+        side_lay.setContentsMargins(0, 0, 8, 0)
+        side_lay.setSpacing(8)
+        side_scroll.setWidget(side_body)
+        card_lay.addWidget(side_scroll, stretch=1)
 
         # Buoc 1: Phan cung ESP32-C3
         side_lay.addLayout(self._make_step_header("1", "PHẦN CỨNG ESP32-C3"))
@@ -2207,8 +2617,12 @@ class MainWindow(QMainWindow):
         com_row = QHBoxLayout()
         com_row.setSpacing(6)
         self.com_combo = _ArrowComboBox()
+        self.com_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.com_combo.setMinimumContentsLength(6)
+        self.com_combo.setMinimumWidth(0)
         self.refresh_com_btn = QPushButton("Làm mới")
-        self.refresh_com_btn.setMaximumWidth(78)
+        self.refresh_com_btn.setMinimumWidth(82)
+        self.refresh_com_btn.setMaximumWidth(104)
         self.refresh_com_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         com_row.addWidget(self.com_combo, stretch=1)
         com_row.addWidget(self.refresh_com_btn)
@@ -2218,6 +2632,14 @@ class MainWindow(QMainWindow):
         self.detect_com_btn.setObjectName("SoftCobaltBtn")
         self.detect_com_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         side_lay.addWidget(self.detect_com_btn)
+
+        self.quick_calib_btn = QPushButton("Hiệu chuẩn nhanh tại hội trường (~6s)")
+        self.quick_calib_btn.setToolTip(
+            "Dùng trước 3 bài demo: quét nhanh 4 cặp góc BB84 qua LAN để cập nhật calib_2d.json "
+            "theo đúng ánh sáng hội trường (yêu cầu Bob đã đo nền tối và tia laser đang thông suốt)."
+        )
+        self.quick_calib_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        side_lay.addWidget(self.quick_calib_btn)
 
         self.dark_btn = QPushButton("Đo nền tối LDR (15 mẫu)")
         self.dark_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -2230,16 +2652,16 @@ class MainWindow(QMainWindow):
         # Buoc 2: Mang LAN & Tham so BB84
         side_lay.addLayout(self._make_step_header("2", "MẠNG LAN & THAM SỐ BB84"))
         net_grid = QGridLayout()
-        net_grid.setHorizontalSpacing(8)
+        net_grid.setHorizontalSpacing(6)
         net_grid.setVerticalSpacing(5)
         lbl_ip = QLabel("Địa chỉ IP")
         lbl_ip.setObjectName("FieldLabel")
         lbl_port = QLabel("Port")
         lbl_port.setObjectName("FieldLabel")
         self.ip_input = QLineEdit("0.0.0.0")
-        self.ip_input.setToolTip("Alice: nhập 0.0.0.0 (lắng nghe LAN). Bob: nhập IP LAN của máy Alice.")
+        self.ip_input.setToolTip("Alice: dùng 0.0.0.0 (lắng nghe LAN). Bob: nhập IP LAN của máy Alice.")
         self.port_input = QLineEdit("5050")
-        self.port_input.setMaximumWidth(80)
+        self.port_input.setMaximumWidth(72)
         net_grid.addWidget(lbl_ip, 0, 0)
         net_grid.addWidget(lbl_port, 0, 1)
         net_grid.addWidget(self.ip_input, 1, 0)
@@ -2253,24 +2675,92 @@ class MainWindow(QMainWindow):
 
         self.ip_hint_label = QLabel("Alice lắng nghe mọi kết nối LAN (0.0.0.0)")
         self.ip_hint_label.setObjectName("MutedNote")
+        self.ip_hint_label.setWordWrap(True)
         side_lay.addWidget(self.ip_hint_label)
 
         rounds_row = QHBoxLayout()
-        rounds_row.setSpacing(8)
+        rounds_row.setSpacing(6)
         lbl_bits = QLabel("Số lượt BB84")
         lbl_bits.setObjectName("FieldLabel")
         self.nbits_input = _ArrowSpinBox()
         self.nbits_input.setRange(20, 1000)
         self.nbits_input.setValue(120)
-        self.nbits_input.setMinimumWidth(88)
+        self.nbits_input.setMinimumWidth(84)
+        self.fast_rounds_btn = QPushButton("80 lượt")
+        self.fast_rounds_btn.setObjectName("SoftCobaltBtn")
+        self.fast_rounds_btn.setCheckable(True)
+        self.fast_rounds_btn.setToolTip("Chế độ trình diễn nhanh (~35s) với 80 lượt, bỏ chọn để về 120 lượt (~48s).")
+        self.fast_rounds_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         rounds_row.addWidget(lbl_bits)
         rounds_row.addWidget(self.nbits_input, stretch=1)
+        rounds_row.addWidget(self.fast_rounds_btn)
         side_lay.addLayout(rounds_row)
 
-        self.params_note_label = QLabel("t<sub>wait</sub> = 200 ms · t<sub>Q</sub> ≤ 11.0% · t<sub>L</sub> ≥ 0.80")
+        self.params_note_label = QLabel(
+            f"t<sub>wait</sub> = {DEFAULT_WAIT_MS} ms · t<sub>Q</sub> ≤ {DEFAULT_T_Q:.1f}% · t<sub>L</sub> ≥ {DEFAULT_T_L:.2f}"
+        )
         self.params_note_label.setObjectName("ParamsPill")
         self.params_note_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         side_lay.addWidget(self.params_note_label)
+
+        self.adv_toggle_btn = QPushButton("Điều kiện ánh sáng & nâng cao  ▾")
+        self.adv_toggle_btn.setObjectName("SoftCobaltBtn")
+        self.adv_toggle_btn.setCheckable(True)
+        self.adv_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        side_lay.addWidget(self.adv_toggle_btn)
+
+        adv_body = QWidget()
+        adv_lay = QVBoxLayout(adv_body)
+        adv_lay.setContentsMargins(0, 2, 0, 2)
+        adv_lay.setSpacing(6)
+
+        self.env_label = QLabel("Hồ sơ ánh sáng")
+        self.env_label.setObjectName("FieldLabel")
+        adv_lay.addWidget(self.env_label)
+        self.env_combo = _ArrowComboBox()
+        for label, key, *_ in ENVIRONMENT_PROFILES:
+            self.env_combo.addItem(label, key)
+        adv_lay.addWidget(self.env_combo)
+
+        params_grid = QGridLayout()
+        params_grid.setHorizontalSpacing(6)
+        params_grid.setVerticalSpacing(6)
+        self.wait_input = self._make_param_spin(
+            150, 400, 25, DEFAULT_WAIT_MS, "Chờ ", " ms",
+            "Thời gian chờ LDR ổn định mỗi lượt (Alice quyết định, Bob nhận theo).",
+        )
+        self.samples_input = self._make_param_spin(
+            3, 9, 2, DEFAULT_N_SAMPLES, "Mẫu ", "",
+            "Số lần đọc LDR mỗi lượt để lấy trung vị (mỗi trạm tự đặt).",
+        )
+        self.tq_input = self._make_param_spin(
+            5, 22, 1, round(DEFAULT_T_Q), "QBER ≤ ", " %",
+            "Ngưỡng QBER tối đa (hội trường nên để 14-16%, vẫn dưới mức Eve ~25%).",
+        )
+        self.tl_input = self._make_param_spin(
+            55, 90, 1, round(DEFAULT_T_L * 100), "L ≥ ", " %",
+            "Ngưỡng sáng chuẩn hóa L tối thiểu (78% bắt tốt Eve 22.5° và không báo nhầm nhựa trong / đèn hội trường).",
+        )
+        for sp in (self.wait_input, self.samples_input, self.tq_input, self.tl_input):
+            sp.setMinimumHeight(32)
+            sp.setMinimumWidth(0)
+        params_grid.addWidget(self.wait_input, 0, 0)
+        params_grid.addWidget(self.samples_input, 0, 1)
+        params_grid.addWidget(self.tq_input, 1, 0)
+        params_grid.addWidget(self.tl_input, 1, 1)
+        adv_lay.addLayout(params_grid)
+
+        self.case_label = QLabel("Tình huống thực tế (ghi vào TN5)")
+        self.case_label.setObjectName("FieldLabel")
+        adv_lay.addWidget(self.case_label)
+        self.case_combo = _ArrowComboBox()
+        for text, key in CONDITION_PRESETS:
+            self.case_combo.addItem(text, key)
+        adv_lay.addWidget(self.case_combo)
+
+        self.adv_scroll = adv_body
+        self.adv_scroll.setVisible(False)
+        side_lay.addWidget(self.adv_scroll)
 
         div2 = QFrame()
         div2.setObjectName("StepDivider")
@@ -2278,35 +2768,57 @@ class MainWindow(QMainWindow):
 
         # Buoc 3: Tep tin & Khoi chay phien QKD
         side_lay.addLayout(self._make_step_header("3", "TỆP BÍ MẬT & KHỞI CHẠY"))
-        file_box, file_lay = self._make_card("FileDropBox", margins=(10, 10, 10, 10), spacing=6)
+        file_box, file_lay = self._make_card("FileDropBox", margins=(10, 8, 10, 8), spacing=6)
         self.select_file_btn = QPushButton("Chọn tệp gửi (Ảnh / PDF / TXT)")
         self.select_file_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         file_lay.addWidget(self.select_file_btn)
         self.file_path_label = QLabel("Chưa chọn tệp")
         self.file_path_label.setObjectName("FileNameChip")
         self.file_path_label.setWordWrap(True)
-        self.file_path_label.setMinimumHeight(34)
+        self.file_path_label.setMinimumHeight(32)
         file_lay.addWidget(self.file_path_label)
         side_lay.addWidget(file_box)
 
         side_lay.addStretch(1)
 
+        action_row = QHBoxLayout()
+        action_row.setSpacing(6)
         self.start_btn = QPushButton(self._default_start_btn_text())
         self.start_btn.setObjectName("PrimaryBtn")
         self.start_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        side_lay.addWidget(self.start_btn)
+        self.cancel_btn = QPushButton("Hủy")
+        self.cancel_btn.setEnabled(False)
+        self.cancel_btn.setToolTip("Dừng phiên đang chờ hoặc đang chạy ngay lập tức")
+        self.cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.cancel_btn.setStyleSheet(
+            "QPushButton { background-color: #B00E37; color: #FFFFFF; border: 2px solid #080B33; border-bottom: 4px solid #080B33; padding: 11px 12px; font-weight: 800; }"
+            "QPushButton:hover { background-color: #FF2E55; }"
+            "QPushButton:disabled { background-color: #F1F3FA; color: #8E96BC; border: 1.5px solid #DCE2F2; }"
+        )
+        action_row.addWidget(self.start_btn, stretch=1)
+        action_row.addWidget(self.cancel_btn)
+        card_lay.addLayout(action_row)
 
         self.progress_bar = QProgressBar()
         self.progress_bar.setObjectName("LaserProgress")
         self.progress_bar.setValue(0)
         self.progress_bar.setFormat("Sẵn sàng")
         self.progress_bar.setTextVisible(True)
-        side_lay.addWidget(self.progress_bar)
+        card_lay.addWidget(self.progress_bar)
 
-        self.save_tn5_btn = QPushButton("Lưu dữ liệu TN5 (CSV)")
+        post_row = QHBoxLayout()
+        post_row.setSpacing(6)
+        self.open_file_btn = QPushButton("Mở tệp đã nhận")
+        self.open_file_btn.setObjectName("SoftCobaltBtn")
+        self.open_file_btn.setEnabled(False)
+        self.open_file_btn.setToolTip("Mở nhanh tệp Bob vừa giải mã bằng ứng dụng mặc định của Windows")
+        self.open_file_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.save_tn5_btn = QPushButton("Lưu TN5 (CSV)")
         self.save_tn5_btn.setEnabled(False)
         self.save_tn5_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        side_lay.addWidget(self.save_tn5_btn)
+        post_row.addWidget(self.open_file_btn, stretch=1)
+        post_row.addWidget(self.save_tn5_btn, stretch=1)
+        card_lay.addLayout(post_row)
 
         ws_lay.addWidget(sidebar_card)
 
@@ -2358,10 +2870,10 @@ class MainWindow(QMainWindow):
         kpi_col = QVBoxLayout()
         kpi_col.setSpacing(8)
         qber_card, self.metric_qber_val, self.metric_qber_sub, self.qber_bar = self._make_metric_card(
-            "QBER MẪU", "- %", "Ngưỡng cho phép: ≤ 11.0%", with_bar=True, accent="#FFD43B"
+            "QBER MẪU", "- %", f"Ngưỡng cho phép: ≤ {DEFAULT_T_Q:.1f}%", with_bar=True, accent="#FFD43B"
         )
         l_card, self.metric_l_val, self.metric_l_sub, self.l_bar = self._make_metric_card(
-            "MỨC SÁNG L (BIT 0)", "-", "Ngưỡng an toàn: ≥ 0.80", with_bar=True, accent="#10B981"
+            "MỨC SÁNG L (BIT 0)", "-", f"Ngưỡng an toàn: ≥ {DEFAULT_T_L:.2f}", with_bar=True, accent="#10B981"
         )
         key_card, self.metric_key_val, self.metric_key_sub, _ = self._make_metric_card(
             "KHÓA BÍ MẬT & PARITY", "- bit", "Sifting & sửa lỗi", with_bar=False, accent="#8F9BFF"
@@ -2681,10 +3193,19 @@ class MainWindow(QMainWindow):
     def _wire_events(self):
         self.refresh_com_btn.clicked.connect(self._refresh_com_ports)
         self.detect_com_btn.clicked.connect(self._auto_detect_ports)
+        self.quick_calib_btn.clicked.connect(self._on_quick_calib_clicked)
         self.dark_btn.clicked.connect(self._measure_dark_baseline)
         self.select_file_btn.clicked.connect(self._choose_file)
         self.start_btn.clicked.connect(self._on_start_clicked)
+        self.cancel_btn.clicked.connect(self._on_cancel_clicked)
         self.local_btn.clicked.connect(self._fill_local_ip)
+        self.fast_rounds_btn.toggled.connect(self._on_fast_rounds_toggled)
+        self.nbits_input.valueChanged.connect(self._sync_fast_rounds_chip)
+        self.adv_toggle_btn.toggled.connect(self._on_adv_toggled)
+        self.env_combo.currentIndexChanged.connect(self._on_env_profile_changed)
+        for sp in (self.wait_input, self.samples_input, self.tq_input, self.tl_input):
+            sp.valueChanged.connect(self._on_params_edited)
+        self.open_file_btn.clicked.connect(self._on_open_decrypted_clicked)
         self.save_tn5_btn.clicked.connect(self._on_save_tn5_clicked)
         self.role_combo.currentIndexChanged.connect(self._on_role_changed)
         self.alice_role_btn.clicked.connect(lambda: self.role_combo.setCurrentIndex(0))
@@ -2702,6 +3223,11 @@ class MainWindow(QMainWindow):
             "port": self.port_input.text().strip(),
             "com": "" if (not com or com.startswith("(")) else com,
             "n_bits": self.nbits_input.value(),
+            "wait_ms": self.wait_input.value(),
+            "n_samples": self.samples_input.value(),
+            "t_q": self.tq_input.value(),
+            "t_l": self.tl_input.value(),
+            "env_profile": str(self.env_combo.currentData() or "hall"),
             "file": self.selected_file_path or "",
         }
 
@@ -2724,11 +3250,35 @@ class MainWindow(QMainWindow):
             idx = self.com_combo.findText(str(cfg["com"]))
             if idx >= 0:
                 self.com_combo.setCurrentIndex(idx)
+        try:
+            if cfg.get("n_samples") is not None:
+                self.samples_input.blockSignals(True)
+                self.samples_input.setValue(int(cfg["n_samples"]))
+                self.samples_input.blockSignals(False)
+                self.n_samples = self.samples_input.value()
+        except (TypeError, ValueError):
+            pass
         if role == "Alice":
             try:
-                self.nbits_input.setValue(int(cfg.get("n_bits", self.nbits_input.value())))
+                if cfg.get("n_bits") is not None:
+                    self.nbits_input.setValue(int(cfg["n_bits"]))
             except (TypeError, ValueError):
                 pass
+            if cfg.get("env_profile"):
+                eidx = self.env_combo.findData(str(cfg["env_profile"]))
+                if eidx >= 0:
+                    self.env_combo.blockSignals(True)
+                    self.env_combo.setCurrentIndex(eidx)
+                    self.env_combo.blockSignals(False)
+            for key, sp in (("wait_ms", self.wait_input), ("t_q", self.tq_input), ("t_l", self.tl_input)):
+                try:
+                    if cfg.get(key) is not None:
+                        sp.blockSignals(True)
+                        sp.setValue(int(round(float(cfg[key]))))
+                        sp.blockSignals(False)
+                except (TypeError, ValueError):
+                    pass
+            self._on_params_edited()
             path = cfg.get("file") or ""
             if path and os.path.isfile(path):
                 self._set_selected_file(path)
@@ -2744,6 +3294,36 @@ class MainWindow(QMainWindow):
 
     def _fill_local_ip(self) -> None:
         self.ip_input.setText("0.0.0.0" if self._current_role() == "Alice" else "127.0.0.1")
+
+    def _on_fast_rounds_toggled(self, checked: bool) -> None:
+        target = 80 if checked else 120
+        if self.nbits_input.value() != target:
+            self.nbits_input.blockSignals(True)
+            self.nbits_input.setValue(target)
+            self.nbits_input.blockSignals(False)
+
+    def _sync_fast_rounds_chip(self, val: int) -> None:
+        self.fast_rounds_btn.blockSignals(True)
+        self.fast_rounds_btn.setChecked(val == 80)
+        self.fast_rounds_btn.blockSignals(False)
+
+    def _on_env_profile_changed(self) -> None:
+        if self._session_running:
+            return
+        idx = self.env_combo.currentIndex()
+        if idx < 0 or idx >= len(ENVIRONMENT_PROFILES):
+            return
+        _, _, w_ms, n_smp, t_q, t_l_pct = ENVIRONMENT_PROFILES[idx]
+        for sp, v in (
+            (self.wait_input, w_ms),
+            (self.samples_input, n_smp),
+            (self.tq_input, t_q),
+            (self.tl_input, t_l_pct),
+        ):
+            sp.blockSignals(True)
+            sp.setValue(int(v))
+            sp.blockSignals(False)
+        self._on_params_edited()
 
     def _apply_role_theme(self, role: str) -> None:
         color = ROLE_BG.get(role, ROLE_BG["Alice"])
@@ -2768,24 +3348,49 @@ class MainWindow(QMainWindow):
         self.alice_role_btn.blockSignals(False)
         self.bob_role_btn.blockSignals(False)
 
+        if hasattr(self.semaphore_label, "set_bench_bg"):
+            self.semaphore_label.set_bench_bg("#0E1648" if is_alice else "#050826")
+
         self.select_file_btn.setEnabled(is_alice)
         self.select_file_btn.setVisible(is_alice)
         self.nbits_input.setEnabled(is_alice)
-        self.dark_btn.setEnabled(not is_alice)
+        self.fast_rounds_btn.setEnabled(is_alice)
+        self.fast_rounds_btn.setVisible(is_alice)
+        self.quick_calib_btn.setEnabled(is_alice and not self._session_running)
+        self.quick_calib_btn.setVisible(is_alice)
+        self.env_label.setVisible(is_alice)
+        self.env_combo.setVisible(is_alice)
+        for sp in (self.wait_input, self.tq_input, self.tl_input):
+            sp.setEnabled(is_alice)
+        self.samples_input.setEnabled(True)
+
+        self.dark_btn.setEnabled((not is_alice) and not self._session_running)
         self.dark_btn.setVisible(not is_alice)
+        self.case_label.setVisible(not is_alice)
+        self.case_combo.setVisible(not is_alice)
+        self.open_file_btn.setVisible(not is_alice)
+        self.save_tn5_btn.setVisible(not is_alice)
 
         if hasattr(self, "ip_hint_label"):
-            self.ip_hint_label.setText(
-                "Alice lắng nghe mọi kết nối LAN (0.0.0.0)"
-                if is_alice
-                else "Bob nhập địa chỉ IP LAN của máy Alice"
-            )
+            if is_alice:
+                lan_ips = get_local_lan_ips()
+                ip_txt = ", ".join(lan_ips[:2]) if lan_ips else "Chưa thấy Wi-Fi/LAN (dùng 'Cùng máy' nếu test 1 máy)"
+                self.ip_hint_label.setText(f"Alice lắng nghe (0.0.0.0) · IP cho Bob: {ip_txt}")
+            else:
+                self.ip_hint_label.setText("Bob nhập địa chỉ IP LAN của máy Alice (hoặc bấm 'Cùng máy')")
         if not self._session_running and hasattr(self, "start_btn"):
             self.start_btn.setText(self._default_start_btn_text())
-        if not is_alice and not self.selected_file_path:
+
+        if not is_alice:
             self.file_path_label.setText("Bob tự giải mã & lưu vào received_files/")
-        elif is_alice and not self.selected_file_path:
+            self.panel_labels["original"].setPixmap(QPixmap())
+            self.panel_labels["original"].setText("Chờ Alice chọn &\nmã hóa tệp gửi")
+        elif self.selected_file_path and os.path.isfile(self.selected_file_path):
+            self._set_selected_file(self.selected_file_path)
+        else:
             self.file_path_label.setText("Chưa chọn tệp")
+            self.panel_labels["original"].setPixmap(QPixmap())
+            self.panel_labels["original"].setText("Chưa chọn tệp")
 
         if is_alice and self.ip_input.text().strip() == "127.0.0.1":
             self.ip_input.setText("0.0.0.0")
@@ -2822,8 +3427,9 @@ class MainWindow(QMainWindow):
 
     def _refresh_calib_label(self):
         if self.calib_2d:
+            src_tag = "Hội trường" if self.calib_2d.get("source") == "quick_hall_calib" else "2D OK"
             self.calib_label.setText(
-                f"2D OK · I<sub>dark</sub> = {self.i_dark_session:.0f} · t<sub>Q</sub> ≤ {self.t_q:.1f}% · t<sub>L</sub> ≥ {self.t_l:.2f}"
+                f"{src_tag} · I<sub>dark</sub> = {self.i_dark_session:.0f} · t<sub>Q</sub> ≤ {self.t_q:.1f}% · t<sub>L</sub> ≥ {self.t_l:.2f}"
             )
             self.calib_label.setObjectName("CalibChipOk")
         else:
@@ -2831,9 +3437,25 @@ class MainWindow(QMainWindow):
             self.calib_label.setObjectName("CalibChipWarn")
         _repolish(self.calib_label)
         if hasattr(self, "params_note_label"):
-            self.params_note_label.setText(f"t<sub>wait</sub> = {self.wait_ms} ms · t<sub>Q</sub> ≤ {self.t_q:.1f}% · t<sub>L</sub> ≥ {self.t_l:.2f}")
+            self.params_note_label.setText(
+                f"t<sub>wait</sub> = {self.wait_ms} ms · t<sub>Q</sub> ≤ {self.t_q:.1f}% · t<sub>L</sub> ≥ {self.t_l:.2f}"
+            )
             self.metric_qber_sub.setText(f"Ngưỡng cho phép: ≤ {self.t_q:.1f}%")
             self.metric_l_sub.setText(f"Ngưỡng an toàn: ≥ {self.t_l:.2f}")
+
+    def _on_adv_toggled(self, on: bool):
+        self.adv_scroll.setVisible(on)
+        self.adv_toggle_btn.setText("Điều kiện ánh sáng & nâng cao  ▴" if on else "Điều kiện ánh sáng & nâng cao  ▾")
+
+    def _on_params_edited(self):
+        if self._session_running:
+            return
+        w_ms = self.wait_input.value()
+        t_q = float(self.tq_input.value())
+        t_l = self.tl_input.value() / 100.0
+        self.n_samples = self.samples_input.value()
+        self.wait_ms, self.t_q, self.t_l = w_ms, t_q, t_l
+        self._refresh_calib_label()
 
     def _refresh_com_ports(self):
         self.com_combo.clear()
@@ -2886,8 +3508,13 @@ class MainWindow(QMainWindow):
     def _on_dark_measured(self, med: float, sd: float):
         self.dark_btn.setEnabled(True)
         self.i_dark_session = med
+        self._dark_measured = True
         self._refresh_calib_label()
         self.log(f"[Bob] Đã đo nền tối phiên: I_dark = {med:.1f} (stdev = {sd:.1f}). Nhớ BẬT lại laser trước khi chạy!")
+        if sd > 120.0:
+            self.log(f"[Cảnh báo ánh sáng] Độ dao động nền tối cao (stdev={sd:.1f}), kiểm tra phễu che LDR khỏi đèn trần hội trường.")
+        if med < 280.0:
+            self.log("[Cảnh báo ánh sáng] I_dark quá thấp (< 280), cảm biến LDR đang bị lóa đèn nền; nên che bớt sáng chiếu thẳng vào phễu.")
 
     def _choose_file(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -2916,8 +3543,9 @@ class MainWindow(QMainWindow):
         self.panel_labels["original"].setPixmap(QPixmap())
         self.panel_labels["original"].setText(f"Tệp đã chọn:\n{safe_name}\n({size_kb:.1f} KB)")
 
-    def _set_channel_banner(self, status: str, qber: float, mean_l: float, status_vi: str):
+    def _set_channel_banner(self, status: str, qber: float, mean_l: float, status_vi: str, hint: str = ""):
         self.status_banner.setText(status_vi)
+        self.status_banner.setToolTip(hint)
         self.metric_qber_val.setText(f"{qber:.2f}%")
         self.metric_l_val.setText(f"{mean_l:.3f}")
 
@@ -2953,7 +3581,74 @@ class MainWindow(QMainWindow):
         else:
             self.status_banner.setStyleSheet(_banner_css("#B00E37", "#FFFFFF", "#080B33"))
 
+    def _preflight_checks(
+        self, role: str, com_port: str, ip: str, port: int, require_file: bool = True
+    ) -> tuple[List[str], List[str]]:
+        """Kiem tra dieu kien truoc khi chay: loi chan phien, canh bao cho phep chay tiep."""
+        errors: List[str] = []
+        warnings: List[str] = []
+
+        if com_port not in list_available_ports():
+            errors.append(f"Cổng {com_port} không còn trong danh sách cổng COM. Cắm lại ESP32 rồi bấm Làm mới.")
+        if not (1024 <= port <= 65535):
+            errors.append("Port TCP nên nằm trong khoảng 1024 đến 65535.")
+
+        if role == "Alice":
+            try:
+                ipaddress.ip_address(ip)
+            except ValueError:
+                errors.append("Địa chỉ IP lắng nghe không hợp lệ (Alice dùng 0.0.0.0).")
+            if require_file:
+                path = self.selected_file_path or ""
+                if not os.path.isfile(path):
+                    errors.append("Không tìm thấy tệp cần gửi, hãy chọn lại.")
+                else:
+                    size = os.path.getsize(path)
+                    if size == 0:
+                        errors.append("Tệp cần gửi đang rỗng.")
+                    elif size > 20 * 1024 * 1024:
+                        warnings.append(f"Tệp nặng {size / 1048576:.1f} MB, gửi qua gói JSON có thể chậm.")
+                if self.nbits_input.value() < 60:
+                    warnings.append("Dưới 60 lượt thì khóa sau sifting và lấy mẫu rất ngắn, dễ báo sai.")
+                if self.tl_input.value() < 55:
+                    warnings.append("Ngưỡng L dưới 55% khó bắt Eve kính góc nhỏ.")
+        else:
+            try:
+                addr = ipaddress.ip_address(ip)
+                if addr.is_unspecified:
+                    errors.append("Bob cần nhập IP LAN của máy Alice, không dùng 0.0.0.0.")
+            except ValueError:
+                errors.append("Địa chỉ IP của máy Alice không hợp lệ.")
+            if not self._dark_measured:
+                warnings.append("Chưa đo nền tối tại chỗ (nút 'Đo nền tối LDR'). Khuyên đo 1 lần khi tới hội trường.")
+
+        if load_calib_2d() is None and require_file:
+            warnings.append("Chưa có calib_2d.json (khuyên chạy 'Hiệu chuẩn nhanh tại hội trường (~6s)' ở Alice trước khi demo).")
+        if self.samples_input.value() % 2 == 0:
+            warnings.append("Số mẫu LDR chẵn sẽ lấy trung bình hai mẫu giữa, nên dùng số lẻ (3/5/7).")
+        return errors, warnings
+
+    def _on_quick_calib_clicked(self):
+        if self._session_running or self._current_role() != "Alice":
+            return
+        reply = QMessageBox.information(
+            self,
+            "Hiệu chuẩn nhanh tại hội trường (~6 giây)",
+            "Quy trình cập nhật calib_2d.json qua 2 máy LAN:\n"
+            "1. Trên máy Bob: nhấn 'Đo nền tối LDR' lúc TẮT laser, sau đó BẬT lại laser.\n"
+            "2. Đảm bảo đường truyền SẠCH (không che tay, không đặt kính Eve).\n"
+            "3. Trên máy Bob: nhấn 'Kết nối & Chờ nhận khóa'.\n\n"
+            "Nhấn OK để Alice mở kết nối và tự quét 4 cặp góc BB84.",
+            QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
+        )
+        if reply != QMessageBox.StandardButton.Ok:
+            return
+        self._launch_session(calib_mode=True)
+
     def _on_start_clicked(self):
+        self._launch_session(calib_mode=False)
+
+    def _launch_session(self, calib_mode: bool = False):
         if self._session_running:
             return
         try:
@@ -2969,22 +3664,65 @@ class MainWindow(QMainWindow):
 
         role = self._current_role()
         self._save_settings(role)
-        if role == "Alice" and not self.selected_file_path:
+        if role == "Alice" and not calib_mode and not self.selected_file_path:
             QMessageBox.warning(self, "Thiếu tệp", "Alice cần chọn 1 tệp tin bất kỳ (ảnh/PDF/TXT...) trước khi bắt đầu.")
             return
 
+        errors, warnings = self._preflight_checks(
+            role, com_port, self.ip_input.text().strip(), port, require_file=(not calib_mode)
+        )
+        for msg in errors:
+            self.log(f"[Kiểm tra] LỖI: {msg}")
+        for msg in warnings:
+            self.log(f"[Kiểm tra] Cảnh báo: {msg}")
+        if errors:
+            QMessageBox.warning(self, "Chưa thể chạy", "\n".join(f"• {m}" for m in errors))
+            return
+        if warnings:
+            reply = QMessageBox.question(
+                self,
+                "Cảnh báo trước khi chạy",
+                "\n".join(f"• {m}" for m in warnings) + "\n\nVẫn tiếp tục?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return
+
+        user_wait = self.wait_input.value()
+        user_samples = self.samples_input.value()
+        user_tq = float(self.tq_input.value())
+        user_tl = self.tl_input.value() / 100.0
+        user_rounds = self.nbits_input.value()
+
+        self._file_ack_timer.stop()
+        self._pending_file_ack_net = None
+        self._flight_reset(run_pending=False)
+
         if self.network_worker is not None:
-            self.network_worker.stop()
+            old_net = self.network_worker
             self.network_worker = None
+            old_net.blockSignals(True)
+            old_net.stop()
         if self.hw_worker is not None:
-            self.hw_worker.stop()
+            old_hw = self.hw_worker
             self.hw_worker = None
+            old_hw.blockSignals(True)
+            old_hw.stop()
 
         self.calib_2d = load_calib_2d()
         self._reset_session_state()
+        self._calib_mode = calib_mode
+        self._pending_calib_mode = calib_mode
+        self.n_samples = user_samples
+        if role == "Alice":
+            self.wait_ms = max(250, user_wait) if calib_mode else user_wait
+            self.t_q = user_tq
+            self.t_l = user_tl
+            self.n_rounds = user_rounds
+
         self._refresh_calib_label()
         self.flash_timer.stop()
-        self._flight_reset(run_pending=False)
         self.semaphore_label.setText("- °")
         if hasattr(self.semaphore_label, "set_channel_state"):
             self.semaphore_label.set_channel_state("IDLE", None)
@@ -3004,19 +3742,24 @@ class MainWindow(QMainWindow):
         self.panel_labels["decrypted"].setText("Chờ giải mã")
         if role == "Bob":
             self.panel_labels["original"].setPixmap(QPixmap())
-            self.panel_labels["original"].setText("-")
+            self.panel_labels["original"].setText("Chờ Alice chọn &\nmã hóa tệp gửi")
+            self.last_decrypted_path = None
+            self.open_file_btn.setEnabled(False)
         self.status_banner.setStyleSheet(_banner_css("#FFF9DB", "#080B33", "#080B33"))
-        self.status_banner.setText("ĐANG KẾT NỐI PHẦN CỨNG ESP32-C3 & TCP...")
+        self.status_banner.setText(
+            "ĐANG HIỆU CHUẨN NHANH (MỞ ESP32 & TCP)..." if calib_mode else "ĐANG KẾT NỐI PHẦN CỨNG ESP32-C3 & TCP..."
+        )
+        self.status_banner.setToolTip("")
         self.save_tn5_btn.setEnabled(False)
         self.progress_bar.setFormat("Lượt %v/%m (%p%)")
         self.progress_bar.setValue(0)
         self.start_btn.setEnabled(False)
-        self.start_btn.setText("Đang thực thi phiên QKD...")
+        self.quick_calib_btn.setEnabled(False)
+        self.dark_btn.setEnabled(False)
+        self.cancel_btn.setEnabled(True)
+        self.start_btn.setText("Đang hiệu chuẩn..." if calib_mode else "Đang thực thi phiên QKD...")
         self._session_running = True
         self._set_pipeline_step(0)
-
-        if role == "Alice":
-            self.n_rounds = self.nbits_input.value()
 
         # Khoi dong dong thoi luong phan cung ESP32 va luong mang TCP
         self.hw_worker = HardwareSessionWorker(com_port, role, self)
@@ -3030,31 +3773,95 @@ class MainWindow(QMainWindow):
         self.log(f"[{role}] Mở ESP32 tại {com_port} và kết nối TCP {ip}:{port}...")
         self.network_worker = NetworkWorker(role, ip, port, self)
         self.network_worker.connected.connect(self._on_network_connected)
+        self.network_worker.status_note.connect(self.log)
         self.network_worker.message_received.connect(self._on_message_received)
         self.network_worker.error_occurred.connect(self._on_fatal_error)
-        self.network_worker.disconnected.connect(lambda: self._finish_session_ui("[Mạng] Kết nối TCP đã đóng."))
+        self.network_worker.disconnected.connect(self._on_network_disconnected)
         self.network_worker.start()
 
+    def _on_cancel_clicked(self):
+        if not self._session_running:
+            return
+        self.cancel_btn.setEnabled(False)
+        self._file_ack_timer.stop()
+        self._pending_file_ack_net = None
+        self._flight_reset(run_pending=False)
+        if self.network_worker is not None:
+            old_net = self.network_worker
+            self.network_worker = None
+            old_net.blockSignals(True)
+            old_net.stop()
+        if self.hw_worker is not None:
+            old_hw = self.hw_worker
+            self.hw_worker = None
+            old_hw.blockSignals(True)
+            old_hw.stop()
+        self.flash_timer.stop()
+        self.status_banner.setStyleSheet(_banner_css("#EEF0FA", "#080B33", "#080B33"))
+        self.status_banner.setText("ĐÃ HỦY PHIÊN  |  Sẵn sàng chạy lại")
+        self._set_pipeline_step(-1)
+        self._finish_session_ui("[Hủy] Đã dừng phiên theo yêu cầu.")
+
+    def _on_network_disconnected(self):
+        sender = self.sender()
+        if sender is not None and sender is not self.network_worker:
+            return
+        if self._session_running:
+            self._finish_session_ui("[Mạng] Kết nối TCP đã đóng giữa phiên.")
+        else:
+            self.log("[Mạng] Kết nối TCP đã đóng.")
+
     def _on_hw_ready(self, supports_f1: bool):
+        sender = self.sender()
+        if sender is not None and sender is not self.hw_worker:
+            return
         self._hw_is_ready = True
         self.log(f"[{self._current_role()}] ESP32-C3 sẵn sàng (F1={'CÓ' if supports_f1 else 'CŨ'}).")
         self._maybe_begin_protocol()
 
     def _on_network_connected(self, addr: str):
+        sender = self.sender()
+        if sender is not None and sender is not self.network_worker:
+            return
         self._net_is_ready = True
         self.log(f"[{self._current_role()}] Đã kết nối TCP với {addr}.")
         self._maybe_begin_protocol()
+
+    def _alice_resolved_angle_map(self) -> Dict[Tuple[str, int], int]:
+        alice_map = dict(ALICE_ANGLE_MAP)
+        if self.calib_2d and self.calib_2d.get("alice_angle_map"):
+            for k, v in self.calib_2d["alice_angle_map"].items():
+                bk, bit_k = k.split(",")
+                alice_map[(bk, int(bit_k))] = int(v)
+        return alice_map
 
     def _maybe_begin_protocol(self):
         if not (self._hw_is_ready and self._net_is_ready):
             return
         if self._current_role() == "Alice":
+            alice_map = self._alice_resolved_angle_map()
+            if self._pending_calib_mode:
+                base_pairs = [
+                    (alice_map[("+", 0)], 0),
+                    (alice_map[("+", 1)], 0),
+                    (alice_map[("x", 0)], 45),
+                    (alice_map[("x", 1)], 45),
+                ]
+                self._calib_pairs = base_pairs * 2
+                self._calib_step_idx = 0
+                self._calib_wait_ms = max(250, self.wait_ms)
+                self._calib_map_sent = {f"{k[0]},{k[1]}": v for k, v in alice_map.items()}
+                self.progress_bar.setMaximum(len(self._calib_pairs))
+                self.log(f"[Hiệu chuẩn nhanh] Quét {len(self._calib_pairs)} bước (0°/45° sáng-tối) với wait={self._calib_wait_ms}ms...")
+                self._send_tcp({
+                    "type": "CALIB_INIT",
+                    "pairs": [[a, b] for a, b in self._calib_pairs],
+                    "wait_ms": self._calib_wait_ms,
+                    "alice_angle_map": self._calib_map_sent,
+                })
+                return
+
             # Buoc 1: Khoi tao phien (CHI gui tham so cong khai, KHONG gui goc/bit)
-            alice_map = dict(ALICE_ANGLE_MAP)
-            if self.calib_2d and self.calib_2d.get("alice_angle_map"):
-                for k, v in self.calib_2d["alice_angle_map"].items():
-                    bk, bit_k = k.split(",")
-                    alice_map[(bk, int(bit_k))] = int(v)
             self.alice_bits = [random.randint(0, 1) for _ in range(self.n_rounds)]
             self.alice_bases = [random.choice(["+", "x"]) for _ in range(self.n_rounds)]
             self.alice_angles = [alice_map[(b, v)] for b, v in zip(self.alice_bases, self.alice_bits)]
@@ -3066,9 +3873,13 @@ class MainWindow(QMainWindow):
                 "t_q": self.t_q,
                 "t_l": self.t_l,
                 "t_block_l": self.t_block_l,
+                "t_block_ratio": self.t_block_ratio,
             })
 
     def _on_fatal_error(self, msg: str):
+        sender = self.sender()
+        if sender is not None and sender not in (self.network_worker, self.hw_worker):
+            return
         self.log(f"[LỖI] {msg}")
         self._finish_session_ui("Phiên dừng do lỗi.")
 
@@ -3076,18 +3887,41 @@ class MainWindow(QMainWindow):
         if note:
             self.log(note)
         self._session_running = False
+        self._calib_mode = False
+        self._pending_calib_mode = False
+        is_alice = self._current_role() == "Alice"
         self.start_btn.setEnabled(True)
         self.start_btn.setText(self._default_start_btn_text())
+        self.quick_calib_btn.setEnabled(is_alice)
+        self.dark_btn.setEnabled(not is_alice)
+        self.cancel_btn.setEnabled(False)
         if self.hw_worker is not None:
-            self.hw_worker.stop()
+            old_hw = self.hw_worker
             self.hw_worker = None
+            old_hw.blockSignals(True)
+            old_hw.stop()
 
     def _on_message_received(self, msg: dict, nbytes: int):
+        sender = self.sender()
+        if sender is not None and sender is not self.network_worker:
+            return
         self.log_packet("<- RX", msg, nbytes)
         role = self._current_role()
         mtype = msg.get("type")
 
-        if role == "Bob" and mtype == "SESSION_INIT":
+        if role == "Bob" and mtype == "CALIB_INIT":
+            self._bob_on_calib_init(msg)
+        elif role == "Alice" and mtype == "CALIB_READY":
+            self._alice_start_calib_step(0)
+        elif role == "Bob" and mtype == "CALIB_STEP":
+            self._bob_on_calib_step(int(msg["step"]), int(msg["alice_angle"]), int(msg["bob_angle"]))
+        elif role == "Alice" and mtype == "CALIB_ACK":
+            step_idx = int(msg["step"])
+            self.progress_bar.setValue(step_idx + 1)
+            self._alice_start_calib_step(step_idx + 1)
+        elif role == "Alice" and mtype == "CALIB_DONE":
+            self._alice_on_calib_done(msg)
+        elif role == "Bob" and mtype == "SESSION_INIT":
             self._bob_on_session_init(msg)
         elif role == "Alice" and mtype == "SESSION_READY":
             self._alice_start_next_round(0)
@@ -3125,6 +3959,54 @@ class MainWindow(QMainWindow):
         elif role == "Bob" and mtype == "TN5_AUDIT_DATA":
             self._bob_write_tn5_csv(msg)
 
+    def _alice_start_calib_step(self, step_idx: int):
+        if step_idx >= len(self._calib_pairs):
+            self.log("[Alice] Đã quét xong các góc hiệu chuẩn, chờ Bob tổng hợp calib_2d.json...")
+            return
+        if step_idx == 0:
+            self._set_pipeline_step(1)
+        self._calib_step_idx = step_idx
+        a_ang, _ = self._calib_pairs[step_idx]
+        self.semaphore_label.setText(f"{a_ang}°")
+        if self.hw_worker:
+            self.hw_worker.enqueue_alice_angle(step_idx, a_ang)
+
+    def _bob_on_calib_init(self, msg: dict):
+        self._calib_mode = True
+        self._calib_pairs = [(int(a), int(b)) for a, b in msg["pairs"]]
+        self._calib_wait_ms = int(msg.get("wait_ms", DEFAULT_WAIT_MS))
+        self._calib_samples = {}
+        self._calib_step_idx = 0
+        self._calib_map_sent = dict(msg.get("alice_angle_map") or {})
+        self.progress_bar.setMaximum(len(self._calib_pairs))
+        self.progress_bar.setValue(0)
+        self.status_banner.setStyleSheet(_banner_css("#FFF9DB", "#080B33", "#080B33"))
+        self.status_banner.setText("HIỆU CHUẨN NHANH TẠI HỘI TRƯỜNG...")
+        self.log(f"[Bob] Hiệu chuẩn nhanh {len(self._calib_pairs)} bước với I_dark = {self.i_dark_session:.1f}, wait = {self._calib_wait_ms}ms")
+        self._send_tcp({"type": "CALIB_READY", "i_dark": self.i_dark_session})
+
+    def _bob_on_calib_step(self, step_idx: int, a_ang: int, b_ang: int):
+        if step_idx == 0:
+            self._set_pipeline_step(1)
+        self._calib_step_idx = step_idx
+        self._calib_cur_alice_ang = a_ang
+        self.semaphore_label.setText(f"{b_ang}°")
+        if self.hw_worker:
+            self.hw_worker.enqueue_bob_measure(step_idx, b_ang, self._calib_wait_ms, n_samples=self.n_samples)
+
+    def _alice_on_calib_done(self, msg: dict):
+        new_calib = msg.get("calib_2d")
+        if isinstance(new_calib, dict):
+            dst = save_calib_2d(new_calib)
+            self.calib_2d = new_calib
+            self.i_dark_session = float(new_calib.get("i_dark_cal", self.i_dark_session))
+            self._refresh_calib_label()
+            self.log(f"[Alice] Đã đồng bộ & lưu hiệu chuẩn hội trường vào {os.path.basename(dst)} (polarity={new_calib.get('polarity')}).")
+        self._set_pipeline_step(5)
+        self.status_banner.setStyleSheet(_banner_css("#6FE3B4", "#080B33", "#080B33"))
+        self.status_banner.setText("HIỆU CHUẨN HỘI TRƯỜNG XONG  |  Sẵn sàng chạy 3 demo")
+        self._finish_session_ui("[Alice] Hoàn tất hiệu chuẩn nhanh 2 trạm.")
+
     def _alice_start_next_round(self, r_idx: int):
         if r_idx >= self.n_rounds:
             self.log("[Alice] Đã phát xong toàn bộ lượt lượng tử. Đang chờ cơ sở của Bob...")
@@ -3138,6 +4020,13 @@ class MainWindow(QMainWindow):
             self.hw_worker.enqueue_alice_angle(r_idx, ang)
 
     def _on_alice_angle_done(self, r_idx: int):
+        sender = self.sender()
+        if sender is not None and sender is not self.hw_worker:
+            return
+        if self._calib_mode:
+            a_ang, b_ang = self._calib_pairs[r_idx]
+            self._send_tcp({"type": "CALIB_STEP", "step": r_idx, "alice_angle": a_ang, "bob_angle": b_ang})
+            return
         self._send_tcp({"type": "ROUND_READY", "round": r_idx})
 
     def _alice_on_round_ack(self, r_idx: int):
@@ -3149,11 +4038,21 @@ class MainWindow(QMainWindow):
         self.wait_ms = int(msg["wait_ms"])
         self.t_q = float(msg["t_q"])
         self.t_l = float(msg["t_l"])
-        self.t_block_l = float(msg["t_block_l"])
+        self.t_block_l = float(msg.get("t_block_l", DEFAULT_T_BLOCK))
+        self.t_block_ratio = float(msg.get("t_block_ratio", DEFAULT_T_BLOCK_RATIO))
+        for sp, val in (
+            (self.wait_input, self.wait_ms),
+            (self.tq_input, round(self.t_q)),
+            (self.tl_input, round(self.t_l * 100)),
+        ):
+            sp.blockSignals(True)
+            sp.setValue(int(val))
+            sp.blockSignals(False)
+        self._refresh_calib_label()
         self.bob_bases = [random.choice(["+", "x"]) for _ in range(self.n_rounds)]
         self.bob_angles = [BOB_ANGLE_MAP[b] for b in self.bob_bases]
         self.progress_bar.setMaximum(self.n_rounds)
-        self.log(f"[Bob] Bắt đầu phiên {self.n_rounds} lượt | I_dark = {self.i_dark_session:.1f}")
+        self.log(f"[Bob] Bắt đầu phiên {self.n_rounds} lượt | I_dark = {self.i_dark_session:.1f} | Mẫu/lượt = {self.n_samples}")
         self._send_tcp({"type": "SESSION_READY", "n_rounds": self.n_rounds, "i_dark": self.i_dark_session})
 
     def _bob_on_round_ready(self, r_idx: int):
@@ -3162,11 +4061,49 @@ class MainWindow(QMainWindow):
         ang = self.bob_angles[r_idx]
         self.semaphore_label.setText(f"{ang}°")
         if self.hw_worker:
-            self.hw_worker.enqueue_bob_measure(r_idx, ang, self.wait_ms, n_samples=5)
+            self.hw_worker.enqueue_bob_measure(r_idx, ang, self.wait_ms, n_samples=self.n_samples)
 
     def _on_bob_measure_done(self, r_idx: int, adc_med: int):
+        sender = self.sender()
+        if sender is not None and sender is not self.hw_worker:
+            return
+        if self._calib_mode:
+            a_ang, b_ang = self._calib_pairs[r_idx]
+            self._calib_samples.setdefault((a_ang, b_ang), []).append(float(adc_med))
+            self.progress_bar.setValue(r_idx + 1)
+            self._send_tcp({"type": "CALIB_ACK", "step": r_idx, "adc": adc_med})
+            done_total = sum(len(v) for v in self._calib_samples.values())
+            if done_total >= len(self._calib_pairs):
+                amap = {}
+                for k, v in self._calib_map_sent.items():
+                    bk, bit_k = k.split(",")
+                    amap[(bk, int(bit_k))] = int(v)
+                new_calib = compute_quick_calib_2d(
+                    self._calib_samples,
+                    self.i_dark_session,
+                    alice_map=amap or None,
+                    wait_ms=self._calib_wait_ms,
+                    existing_calib=self.calib_2d,
+                )
+                save_calib_2d(new_calib)
+                self.calib_2d = new_calib
+                self._refresh_calib_label()
+                b0 = new_calib.get("per_bob_angle", {}).get("0", {})
+                b45 = new_calib.get("per_bob_angle", {}).get("45", {})
+                self.log(
+                    f"[Bob] Hiệu chuẩn xong (polarity={new_calib['polarity']}): "
+                    f"0° ref={b0.get('i_ref_net')} leak={b0.get('leakage_pct')}% | "
+                    f"45° ref={b45.get('i_ref_net')} leak={b45.get('leakage_pct')}%"
+                )
+                self._send_tcp({"type": "CALIB_DONE", "calib_2d": new_calib})
+                self._set_pipeline_step(5)
+                self.status_banner.setStyleSheet(_banner_css("#6FE3B4", "#080B33", "#080B33"))
+                self.status_banner.setText("HIỆU CHUẨN HỘI TRƯỜNG XONG  |  Sẵn sàng chạy 3 demo")
+                self._finish_session_ui("[Bob] Đã lưu calib_2d.json và đồng bộ với Alice.")
+            return
+
         ang = self.bob_angles[r_idx]
-        b_bit, norm_l, is_blk = decode_bob_2d(adc_med, ang, self.i_dark_session, self.calib_2d)
+        b_bit, norm_l, is_blk = decode_bob_2d(adc_med, ang, self.i_dark_session, self.calib_2d, t_block_override=self.t_block_l)
         self.bob_adcs.append(adc_med)
         self.bob_bits.append(b_bit)
         self.bob_norm_l.append(norm_l)
@@ -3230,14 +4167,26 @@ class MainWindow(QMainWindow):
             blocked_ratio,
             t_q=self.t_q,
             t_l=self.t_l,
+            t_block_ratio=self.t_block_ratio,
             t_block_l=self.t_block_l,
         )
+        case = identify_channel_case(
+            status,
+            metrics["qber_percent"],
+            metrics["mean_L_bit0"],
+            blocked_ratio,
+            self.t_q,
+            self.t_l,
+            i_dark_session=self.i_dark_session,
+            calib=self.calib_2d,
+        )
 
-        self._set_channel_banner(status, metrics["qber_percent"], metrics["mean_L_bit0"], status_vi)
+        self._set_channel_banner(status, metrics["qber_percent"], metrics["mean_L_bit0"], case["title"], case["hint"])
         self.metric_key_val.setText(f"{len(self.bob_remaining)} bit")
         self.metric_key_sub.setText(f"Sifted {len(self.bob_sifted)}/{self.n_rounds} lượt")
         self._set_pipeline_step(2, failed=(status != "GREEN"))
-        self.log(f"[Bob] {status_vi} | QBER={metrics['qber_percent']:.2f}% | L={metrics['mean_L_bit0']:.3f} | Tỉ lệ mất sáng={blocked_ratio*100:.1f}%")
+        self.log(f"[Bob] {case['title']} | QBER={metrics['qber_percent']:.2f}% | L={metrics['mean_L_bit0']:.3f} | Tỉ lệ mất sáng={blocked_ratio*100:.1f}%")
+        self.log(f"[Bob] Gợi ý: {case['hint']}")
 
         self.last_session_summary = {
             "n_rounds": self.n_rounds,
@@ -3247,6 +4196,8 @@ class MainWindow(QMainWindow):
             "blocked_ratio": round(blocked_ratio, 4),
             "channel_status": status,
             "channel_status_vi": status_vi,
+            "channel_case": case["code"],
+            "channel_case_vi": case["title"],
             "file_transferred": False,
             "parity_corrected_bits": 0,
             "sha256_match": False,
@@ -3259,20 +4210,41 @@ class MainWindow(QMainWindow):
             "blocked_ratio": round(blocked_ratio, 4),
             "status": status,
             "status_vi": status_vi,
+            "case": case["code"],
+            "case_vi": case["title"],
+            "hint": case["hint"],
         })
 
         if status != "GREEN":
             self.bob_remaining = []
             self.save_tn5_btn.setEnabled(True)
-            self._finish_session_ui("[Bob] Đã HỦY khóa và chặn nhận tệp theo quy tắc an toàn.")
+            if status == "YELLOW":
+                self._finish_session_ui("[Bob] Tạm dừng phiên, không dùng khóa này và chặn nhận tệp. Kiểm tra đường sáng rồi chạy lại.")
+            else:
+                self._finish_session_ui("[Bob] Đã HỦY khóa và chặn nhận tệp theo quy tắc an toàn.")
 
     def _alice_on_channel_check(self, msg: dict):
         status = msg["status"]
         qber = float(msg["qber"])
         mean_l = float(msg["mean_L_bit0"])
         status_vi = msg["status_vi"]
-        self._set_channel_banner(status, qber, mean_l, status_vi)
-        self.log(f"[Alice] Kết quả kênh từ Bob: {status_vi} (QBER={qber:.2f}%, L={mean_l:.3f})")
+        case_vi = msg.get("case_vi")
+        hint = msg.get("hint")
+        if not case_vi:
+            case = identify_channel_case(
+                status, qber, mean_l, float(msg.get("blocked_ratio", 0.0)), self.t_q, self.t_l
+            )
+            case_vi, hint = case["title"], case["hint"]
+        self._set_channel_banner(status, qber, mean_l, case_vi, hint or "")
+        self.log(f"[Alice] Kết quả kênh từ Bob: {case_vi} (QBER={qber:.2f}%, L={mean_l:.3f})")
+        if hint:
+            self.log(f"[Alice] Gợi ý: {hint}")
+
+        if status == "YELLOW":
+            self.alice_remaining = []
+            self._set_pipeline_step(2, failed=True)
+            self._finish_session_ui("[Alice] Tia bị che hoặc mất tín hiệu -> Tạm dừng, không dùng khóa này, CHẶN gửi tệp!")
+            return
 
         if status != "GREEN":
             self.alice_remaining = []
@@ -3285,17 +4257,17 @@ class MainWindow(QMainWindow):
             return
 
         self._set_pipeline_step(3)
-        self.log(f"[Alice] Bắt đầu sửa lỗi Parity check theo nhóm 8 bit trên {len(self.alice_remaining)} bit...")
+        self.log(f"[Alice] Bắt đầu sửa lỗi Parity check ({PARITY_MAX_PASSES} lượt, nhóm {PARITY_BLOCK_SIZE} bit) trên {len(self.alice_remaining)} bit...")
         self._alice_send_parity_blocks(pass_num=1)
 
     def _alice_send_parity_blocks(self, pass_num: int):
         order = permute_indices(len(self.alice_remaining), pass_num)
         self.alice_perm_cache[pass_num] = order
-        blocks = compute_block_parities(self.alice_remaining, order, block_size=8)
+        blocks = compute_block_parities(self.alice_remaining, order, block_size=PARITY_BLOCK_SIZE)
         self._send_tcp({
             "type": "PARITY_BLOCKS",
             "pass_num": pass_num,
-            "block_size": 8,
+            "block_size": PARITY_BLOCK_SIZE,
             "blocks": [[s, e, p] for s, e, p in blocks],
         })
 
@@ -3323,10 +4295,10 @@ class MainWindow(QMainWindow):
             self._send_tcp({"type": "PARITY_ASK", "pass_num": self.parity_pass, "ranges": ask})
             return
 
-        if self.parity_pass < 2:
+        if self.parity_pass < PARITY_MAX_PASSES:
             self._send_tcp({"type": "PARITY_NEXT", "pass_num": self.parity_pass + 1})
         else:
-            self.log(f"[Bob] Hoàn tất Parity check: đã sửa {self.parity_corrected_count} bit lỗi. Sẵn sàng tự tạo khóa AES-256 bằng SHA-256.")
+            self.log(f"[Bob] Hoàn tất Parity check ({PARITY_MAX_PASSES} lượt): đã sửa {self.parity_corrected_count} bit lỗi. Sẵn sàng tự tạo khóa AES-256 bằng SHA-256.")
             self._send_tcp({"type": "PARITY_DONE", "corrected_bits": self.parity_corrected_count})
 
     def _alice_on_parity_ask(self, msg: dict):
@@ -3410,18 +4382,30 @@ class MainWindow(QMainWindow):
         with open(out_path, "wb") as f:
             f.write(dec_bytes)
 
+        self.last_decrypted_path = out_path
+        self.open_file_btn.setEnabled(True)
+        ack_net = self.network_worker
+
         def _reveal():
             # Tin nhan bay toi o 3 thi moi hien ket qua giai ma, roi gui bao nhan ve cho Alice
-            if is_image_file(safe_name):
+            if not sha_ok:
+                self.panel_labels["decrypted"].setPixmap(QPixmap())
+                self.panel_labels["decrypted"].setText(f"CẢNH BÁO SHA-256 LỆCH!\nreceived_files/{safe_name}")
+            elif is_image_file(safe_name):
                 pix = QPixmap(out_path)
                 if not pix.isNull():
                     self.panel_labels["decrypted"].setPixmap(
                         pix.scaled(256, 178, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
                     )
+                else:
+                    self.panel_labels["decrypted"].setPixmap(QPixmap())
+                    self.panel_labels["decrypted"].setText(f"Đã lưu tệp:\nreceived_files/{safe_name}\nSHA-256: KHỚP 100%")
             else:
                 self.panel_labels["decrypted"].setPixmap(QPixmap())
-                self.panel_labels["decrypted"].setText(f"Đã lưu tệp:\nreceived_files/{safe_name}\nSHA-256: {'KHỚP 100%' if sha_ok else 'LỆCH'}")
-            QTimer.singleShot(500, lambda: self._bob_send_file_ack(sha_ok))
+                self.panel_labels["decrypted"].setText(f"Đã lưu tệp:\nreceived_files/{safe_name}\nSHA-256: KHỚP 100%")
+            self._pending_file_ack_sha = sha_ok
+            self._pending_file_ack_net = ack_net
+            self._file_ack_timer.start(500)
 
         self._fly_message("fwd", on_arrive=_reveal)
 
@@ -3433,12 +4417,23 @@ class MainWindow(QMainWindow):
 
         self.metric_key_val.setText(f"{len(self.bob_remaining)} bit")
         self.metric_key_sub.setText(f"Đã sửa Parity: {self.parity_corrected_count} bit")
-        self._set_pipeline_step(5)
+        if sha_ok:
+            self._set_pipeline_step(5)
+        else:
+            self._set_pipeline_step(4, failed=True)
+            self.log(f"[Bob] CẢNH BÁO: Giải mã xong '{safe_name}' nhưng SHA-256 KHÔNG KHỚP!")
         self.save_tn5_btn.setEnabled(True)
         self.log(f"[Bob] Giải mã thành công '{safe_name}' ({len(dec_bytes)} B) | SHA-256 khớp: {sha_ok} | Lưu tại received_files/{safe_name}")
         self._finish_session_ui("[Bob] Hoàn tất phiên.")
 
+    def _on_file_ack_timer(self):
+        if self._pending_file_ack_net is None or self._pending_file_ack_net is not self.network_worker:
+            return
+        self._bob_send_file_ack(self._pending_file_ack_sha)
+
     def _bob_send_file_ack(self, sha_ok: bool):
+        if self.network_worker is None or not self.network_worker.is_connected():
+            return
         self._send_tcp({"type": "FILE_ACK", "sha256_match": bool(sha_ok)})
         self._fly_message("back")
 
@@ -3447,8 +4442,17 @@ class MainWindow(QMainWindow):
         self.log(f"[Alice] Bob xác nhận đã nhận tệp (SHA-256 {'khớp' if ok else 'lệch'}).")
         self._fly_message("back")
 
+    def _on_open_decrypted_clicked(self):
+        if not self.last_decrypted_path or not os.path.isfile(self.last_decrypted_path):
+            QMessageBox.information(self, "Chưa có tệp", "Chưa có tệp nào được giải mã trong phiên này.")
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(self.last_decrypted_path))
+
     def _on_save_tn5_clicked(self):
         if not self.last_session_summary:
+            return
+        if self.network_worker is None or not self.network_worker.is_connected():
+            QMessageBox.warning(self, "Mất kết nối Alice", "Kết nối TCP tới Alice đã đóng nên không thể lấy dữ liệu đối chiếu 12 cột.")
             return
         self.save_tn5_btn.setEnabled(False)
         self.log("[TN5] Đang lấy dữ liệu đối chiếu từ Alice để ghi đủ 12 cột CSV...")
@@ -3460,6 +4464,7 @@ class MainWindow(QMainWindow):
         a_bits = msg["alice_bits"]
         a_angles = msg["alice_angles"]
 
+        cond_key = str(self.case_combo.currentData() or "lan_demo")
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         out_dir = os.path.join(ROOT_DIR, "data", f"TN5_{stamp}")
         os.makedirs(out_dir, exist_ok=True)
@@ -3498,14 +4503,15 @@ class MainWindow(QMainWindow):
         qber_full = round((sum(sifted_err) / len(sifted_err) * 100.0), 2) if sifted_err else 0.0
         meta = {
             "experiment": "TN5",
-            "condition": "lan_demo",
+            "condition": cond_key,
             "rounds": self.n_rounds,
             "wait_ms": self.wait_ms,
+            "n_samples": self.n_samples,
             "dark_baseline": {"i_dark_median": self.i_dark_session},
             "qber_full_pct": qber_full,
             **self.last_session_summary,
             "tn5": {
-                "ground_truth": "lan_demo",
+                "ground_truth": cond_key,
                 "file_transferred": self.last_session_summary.get("file_transferred", False),
                 "parity_corrected_bits": self.last_session_summary.get("parity_corrected_bits", 0),
                 "sha256_match": self.last_session_summary.get("sha256_match", False),
@@ -3518,10 +4524,22 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self._save_settings()
+        self.flash_timer.stop()
+        self._file_ack_timer.stop()
+        self._pending_file_ack_net = None
+        self._flight_reset(run_pending=False)
         if self.network_worker is not None:
+            self.network_worker.blockSignals(True)
             self.network_worker.stop()
+            self.network_worker = None
         if self.hw_worker is not None:
+            self.hw_worker.blockSignals(True)
             self.hw_worker.stop()
+            self.hw_worker = None
+        for w in (self.dark_worker, self.detect_worker):
+            if w is not None and w.isRunning():
+                w.blockSignals(True)
+                w.wait(4000)
         event.accept()
 
 
