@@ -18,17 +18,17 @@ import sys
 import threading
 import time
 from datetime import datetime
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
 import serial
 import serial.tools.list_ports
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from PyQt6.QtCore import QPointF, QRectF, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtCore import QPoint, QPointF, QRectF, Qt, QThread, QTimer, QVariantAnimation, pyqtSignal
 from PyQt6.QtGui import (
     QBrush, QColor, QFont, QIcon, QImage, QLinearGradient,
-    QPainter, QPen, QPixmap, QPolygonF, QRadialGradient,
+    QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QRadialGradient,
 )
 from PyQt6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout,
@@ -1459,6 +1459,51 @@ def _build_hermex_app_icon() -> QIcon:
     return QIcon(pix)
 
 
+def _bubble_path(rect: QRectF) -> QPainterPath:
+    """Bong bong tin nhan bo goc nho, goc duoi trai vuong de tao duoi."""
+    rad, tail = 5.0, 1.5
+    path = QPainterPath()
+    path.moveTo(rect.left() + rad, rect.top())
+    path.lineTo(rect.right() - rad, rect.top())
+    path.arcTo(rect.right() - 2 * rad, rect.top(), 2 * rad, 2 * rad, 90, -90)
+    path.lineTo(rect.right(), rect.bottom() - rad)
+    path.arcTo(rect.right() - 2 * rad, rect.bottom() - 2 * rad, 2 * rad, 2 * rad, 0, -90)
+    path.lineTo(rect.left() + tail, rect.bottom())
+    path.arcTo(rect.left(), rect.bottom() - 2 * tail, 2 * tail, 2 * tail, 270, -90)
+    path.lineTo(rect.left(), rect.top() + rad)
+    path.arcTo(rect.left(), rect.top(), 2 * rad, 2 * rad, 180, -90)
+    path.closeSubpath()
+    return path
+
+
+def _draw_msg_bubble(p: QPainter, center: QPointF, blue: bool = False) -> None:
+    """Ve tin nhan phang: vang (gui di) hoac xanh (bao nhan ve), 3 cham o giua."""
+    rect = QRectF(center.x() - 22.0, center.y() - 12.0, 44.0, 24.0)
+    p.setBrush(QBrush(QColor("#2B2FE8" if blue else "#FFD43B")))
+    p.setPen(QPen(QColor("#080B33"), 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    p.drawPath(_bubble_path(rect))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QBrush(QColor("#FFFFFF" if blue else "#080B33")))
+    for dx in (-8.0, 0.0, 8.0):
+        p.drawEllipse(QPointF(center.x() + dx, center.y()), 2.0, 2.0)
+
+
+class MsgChip(QWidget):
+    """Tin nhan nho bay giua 3 o quy trinh (nen trong suot, khong chan chuot)."""
+
+    def __init__(self, parent: QWidget, blue: bool = False):
+        super().__init__(parent)
+        self._blue = blue
+        self.setFixedSize(52, 32)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        _draw_msg_bubble(p, QPointF(self.width() / 2.0, self.height() / 2.0), self._blue)
+        p.end()
+
+
 class HermexLogoWidget(QWidget):
     """Bieu tuong kinh phan cuc nho giong thanh tieu de cua web/index.html."""
 
@@ -1617,7 +1662,13 @@ class PreviewWellLabel(QLabel):
         super().__init__(text, parent)
         self._kind = kind
         self._dark = dark
+        self._bubble = False
         self.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom)
+
+    def set_bubble(self, on: bool) -> None:
+        """Hien bong bong tin nhan (vang) dang cho gui tren icon tep."""
+        self._bubble = bool(on)
+        self.update()
 
     def setPixmap(self, pm) -> None:
         super().setPixmap(pm)
@@ -1665,6 +1716,8 @@ class PreviewWellLabel(QLabel):
             p.setBrush(QBrush(col))
             p.setPen(Qt.PenStyle.NoPen)
             p.drawEllipse(QPointF(cx, cy + 9), 2.6, 2.6)
+        if self._kind == "file" and self._bubble:
+            _draw_msg_bubble(p, QPointF(cx, cy + 18.0), False)
         p.end()
 
 
@@ -1972,6 +2025,15 @@ class MainWindow(QMainWindow):
         self.flash_state = False
         self.flash_timer = QTimer(self)
         self.flash_timer.timeout.connect(self._toggle_flash)
+
+        # Hieu ung tin nhan bay giua 3 o quy trinh
+        self._flight_anim: Optional[QVariantAnimation] = None
+        self._flight_chip: Optional[MsgChip] = None
+        self._flight_pending: Optional[Callable[[], None]] = None
+        self._flight_state: Dict[str, object] = {}
+        self._flight_reset_timer = QTimer(self)
+        self._flight_reset_timer.setSingleShot(True)
+        self._flight_reset_timer.timeout.connect(self._flight_reset)
 
         self._log_count = 0
         self._build_ui()
@@ -2330,6 +2392,10 @@ class MainWindow(QMainWindow):
         pipe_row = QHBoxLayout()
         pipe_row.setSpacing(8)
         self.panel_labels: Dict[str, QLabel] = {}
+        self.pipe_cards: Dict[str, QFrame] = {}
+        self.pipe_badges: Dict[str, tuple] = {}
+        self.pipe_arrows: List[QLabel] = []
+        self.pipe_host = tab_crypto
         panel_specs = [
             ("original", "LightPipeCard", "CardEyebrow", "StagePillLight", "PreviewWell", "1. TỆP / ẢNH GỐC", "ALICE", "Chưa chọn tệp"),
             ("encrypted", "DarkPipeCard", "DarkCardEyebrow", "StagePillDark", "PreviewWellDark", "2. BẢN MÃ AES-256-GCM", "LAN TCP", "Chờ mã hóa"),
@@ -2341,6 +2407,7 @@ class MainWindow(QMainWindow):
                 arrow.setObjectName("FlowArrowBadge")
                 arrow.setFixedSize(28, 28)
                 arrow.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.pipe_arrows.append(arrow)
                 pipe_row.addWidget(arrow)
             p_card, p_lay = self._make_card(card_obj, margins=(11, 10, 11, 11), spacing=7)
             _add_shadow(p_card, blur=0, dy=4, alpha=255, color=(8, 11, 51))
@@ -2356,6 +2423,8 @@ class MainWindow(QMainWindow):
             elif key == "decrypted":
                 p_badge.setStyleSheet("background-color: #DDE1FF; color: #1F2FBF;")
                 p_title.setStyleSheet("color: #1F2FBF;")
+            self.pipe_cards[key] = p_card
+            self.pipe_badges[key] = (p_badge, badge_txt, p_badge.styleSheet())
             hdr.addWidget(p_title)
             hdr.addStretch(1)
             hdr.addWidget(p_badge)
@@ -2367,6 +2436,8 @@ class MainWindow(QMainWindow):
             lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
             lbl.setWordWrap(True)
             p_lay.addWidget(lbl, stretch=1)
+            if key == "original":
+                lbl.set_bubble(True)
             self.panel_labels[key] = lbl
             pipe_row.addWidget(p_card, stretch=1)
         tab_c_lay.addLayout(pipe_row, stretch=1)
@@ -2446,6 +2517,151 @@ class MainWindow(QMainWindow):
         ws_lay.addWidget(stage, stretch=1)
         outer.addWidget(workspace, stretch=1)
         self._refresh_com_ports()
+
+    # ------------------------------------------------------------------
+    # Hieu ung tin nhan bay qua 3 o (tep -> ban ma -> giai ma)
+    # ------------------------------------------------------------------
+    _FLIGHT_MS = 1600
+    _FLIGHT_HOLD_MS = 700
+    _BADGE_SENDING = "background-color: #FFF1C2; color: #8A6100;"
+    _BADGE_RECEIVED = "background-color: #DDE1FF; color: #1F2FBF;"
+    _ARROW_ACTIVE = (
+        "background-color: #2B2FE8; color: #FFFFFF; border-radius: 4px; "
+        "font-size: 13px; font-weight: 800;"
+    )
+
+    def _flight_anchor(self, key: str) -> QPointF:
+        lbl = self.panel_labels[key]
+        pm = lbl.pixmap()
+        has_img = pm is not None and not pm.isNull()
+        if key == "encrypted" or has_img:
+            pt = lbl.mapTo(self.pipe_host, QPoint(lbl.width() // 2, lbl.height() // 2))
+        else:
+            # Trung vi tri bong bong tin nhan ve tren icon (xem PreviewWellLabel.paintEvent)
+            pt = lbl.mapTo(self.pipe_host, QPoint(lbl.width() // 2, int(max(40.0, lbl.height() * 0.36) + 18.0)))
+        return QPointF(pt)
+
+    def _flight_card_border(self, key: str, color: Optional[str]) -> None:
+        card = self.pipe_cards[key]
+        if color is None:
+            card.setStyleSheet("")
+        else:
+            card.setStyleSheet(f"QFrame#{card.objectName()} {{ border: 2px solid {color}; }}")
+
+    def _flight_set_badge(self, key: str, text: Optional[str], style: Optional[str] = None) -> None:
+        badge, base_text, base_style = self.pipe_badges[key]
+        badge.setText(text if text is not None else base_text)
+        badge.setStyleSheet(style if style is not None else base_style)
+
+    def _flight_set_arrow(self, idx: int, on: bool) -> None:
+        arrow = self.pipe_arrows[idx]
+        if on:
+            arrow.setText("›››")
+            arrow.setStyleSheet(self._ARROW_ACTIVE)
+        else:
+            arrow.setText("→")
+            arrow.setStyleSheet("")
+
+    def _flight_reset(self, run_pending: bool = True) -> None:
+        """Dua 3 o ve trang thai nghi; neu bi ngat giua chung van chay callback dang cho."""
+        self._flight_reset_timer.stop()
+        anim, self._flight_anim = self._flight_anim, None
+        if anim is not None:
+            anim.stop()
+            anim.deleteLater()
+        if self._flight_chip is not None:
+            self._flight_chip.hide()
+            self._flight_chip.deleteLater()
+            self._flight_chip = None
+        for k in self.pipe_cards:
+            self._flight_card_border(k, None)
+            self._flight_set_badge(k, None)
+        for i in range(len(self.pipe_arrows)):
+            self._flight_set_arrow(i, False)
+        self.panel_labels["original"].set_bubble(True)
+        cb, self._flight_pending = self._flight_pending, None
+        if cb is not None and run_pending:
+            cb()
+
+    def _fly_message(self, direction: str, on_arrive: Optional[Callable[[], None]] = None) -> None:
+        """Tin nhan bay qua 3 o. 'fwd': o1 -> o2 -> o3 (nen vang); 'back': o3 -> o2 -> o1 (nen xanh)."""
+        self._flight_reset()
+        keys = ["original", "encrypted", "decrypted"]
+        if direction == "back":
+            keys.reverse()
+        host = self.pipe_host
+        if not (self.isVisible() and host.isVisible() and all(self.panel_labels[k].width() > 0 for k in keys)):
+            # Dang o tab Nhat ky: bo qua hoat anh, van chay buoc tiep theo
+            if on_arrive is not None:
+                on_arrive()
+            return
+
+        pts = [self._flight_anchor(k) for k in keys]
+        chip = MsgChip(host, blue=(direction == "back"))
+        self._flight_chip = chip
+        self._flight_pending = on_arrive
+        self._flight_state = {"arrows": [False] * len(self.pipe_arrows), "mid": False, "sender": True}
+
+        self.panel_labels["original"].set_bubble(False)
+        self._flight_set_badge(keys[0], "ĐANG GỬI", self._BADGE_SENDING)
+        self._flight_step(0.0, pts, keys)
+        chip.show()
+        chip.raise_()
+
+        anim = QVariantAnimation(self)
+        anim.setDuration(self._FLIGHT_MS)
+        anim.setStartValue(0.0)
+        anim.setEndValue(1.0)
+        anim.valueChanged.connect(lambda v: self._flight_step(float(v), pts, keys))
+        anim.finished.connect(lambda a=anim: self._flight_arrived(a, keys))
+        self._flight_anim = anim
+        anim.start()
+
+    def _flight_step(self, v: float, pts: List[QPointF], keys: List[str]) -> None:
+        chip = self._flight_chip
+        if chip is None:
+            return
+        seg = 0 if v < 0.5 else 1
+        t = min(1.0, (v * 2.0) if seg == 0 else (v - 0.5) * 2.0)
+        t_e = 0.5 - 0.5 * math.cos(math.pi * t)  # ease-in-out moi chang, dung nhe o o giua
+        a, b = pts[seg], pts[seg + 1]
+        x = a.x() + (b.x() - a.x()) * t_e
+        y = a.y() + (b.y() - a.y()) * t_e - 12.0 * math.sin(math.pi * t_e)
+        chip.move(int(x - chip.width() / 2.0), int(y - chip.height() / 2.0))
+        chip.raise_()
+
+        st = self._flight_state
+        arrows_on: List[bool] = st["arrows"]  # type: ignore[assignment]
+        for i, arrow in enumerate(self.pipe_arrows):
+            on = abs(x - arrow.geometry().center().x()) < 36.0
+            if on != arrows_on[i]:
+                arrows_on[i] = on
+                self._flight_set_arrow(i, on)
+
+        mid_geo = self.pipe_cards["encrypted"].geometry()
+        in_mid = mid_geo.left() <= x <= mid_geo.right()
+        if in_mid != st["mid"]:
+            st["mid"] = in_mid
+            self._flight_card_border("encrypted", "#FFD43B" if in_mid else None)
+        if in_mid and st["sender"]:
+            st["sender"] = False
+            self._flight_set_badge(keys[0], None)
+
+    def _flight_arrived(self, anim: QVariantAnimation, keys: List[str]) -> None:
+        if anim is not self._flight_anim:
+            return
+        self._flight_anim = None
+        anim.deleteLater()
+        for i in range(len(self.pipe_arrows)):
+            self._flight_set_arrow(i, False)
+        self._flight_card_border("encrypted", None)
+        self._flight_set_badge(keys[0], None)
+        self._flight_card_border(keys[2], "#2B2FE8")
+        self._flight_set_badge(keys[2], "ĐÃ NHẬN", self._BADGE_RECEIVED)
+        self._flight_reset_timer.start(self._FLIGHT_HOLD_MS)
+        cb, self._flight_pending = self._flight_pending, None
+        if cb is not None:
+            cb()
 
     def _set_pipeline_step(self, active_idx: int, failed: bool = False):
         if not hasattr(self, "step_labels"):
@@ -2768,6 +2984,7 @@ class MainWindow(QMainWindow):
         self._reset_session_state()
         self._refresh_calib_label()
         self.flash_timer.stop()
+        self._flight_reset(run_pending=False)
         self.semaphore_label.setText("- °")
         if hasattr(self.semaphore_label, "set_channel_state"):
             self.semaphore_label.set_channel_state("IDLE", None)
@@ -2896,6 +3113,8 @@ class MainWindow(QMainWindow):
             self._alice_on_parity_done(msg)
         elif role == "Bob" and mtype == "ENCRYPTED_FILE":
             self._bob_on_encrypted_file(msg)
+        elif role == "Alice" and mtype == "FILE_ACK":
+            self._alice_on_file_ack(msg)
         elif role == "Alice" and mtype == "TN5_AUDIT_REQ":
             self._send_tcp({
                 "type": "TN5_AUDIT_DATA",
@@ -3160,6 +3379,7 @@ class MainWindow(QMainWindow):
             "sha256_hex": pkg["sha256_hex"],
         })
         self._set_pipeline_step(5)
+        self._fly_message("fwd")
         self.log(f"[Alice] Đã gửi tệp mã hóa AES-256-GCM ({len(enc_bytes)} B). KHÓA BÍ MẬT KHÔNG HỀ TRUYỀN QUA MẠNG.")
         self._finish_session_ui("[Alice] Hoàn tất phiên truyền tin an toàn.")
 
@@ -3190,15 +3410,20 @@ class MainWindow(QMainWindow):
         with open(out_path, "wb") as f:
             f.write(dec_bytes)
 
-        if is_image_file(safe_name):
-            pix = QPixmap(out_path)
-            if not pix.isNull():
-                self.panel_labels["decrypted"].setPixmap(
-                    pix.scaled(256, 178, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-                )
-        else:
-            self.panel_labels["decrypted"].setPixmap(QPixmap())
-            self.panel_labels["decrypted"].setText(f"Đã lưu tệp:\nreceived_files/{safe_name}\nSHA-256: {'KHỚP 100%' if sha_ok else 'LỆCH'}")
+        def _reveal():
+            # Tin nhan bay toi o 3 thi moi hien ket qua giai ma, roi gui bao nhan ve cho Alice
+            if is_image_file(safe_name):
+                pix = QPixmap(out_path)
+                if not pix.isNull():
+                    self.panel_labels["decrypted"].setPixmap(
+                        pix.scaled(256, 178, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                    )
+            else:
+                self.panel_labels["decrypted"].setPixmap(QPixmap())
+                self.panel_labels["decrypted"].setText(f"Đã lưu tệp:\nreceived_files/{safe_name}\nSHA-256: {'KHỚP 100%' if sha_ok else 'LỆCH'}")
+            QTimer.singleShot(500, lambda: self._bob_send_file_ack(sha_ok))
+
+        self._fly_message("fwd", on_arrive=_reveal)
 
         if self.last_session_summary is not None:
             self.last_session_summary["file_transferred"] = True
@@ -3212,6 +3437,15 @@ class MainWindow(QMainWindow):
         self.save_tn5_btn.setEnabled(True)
         self.log(f"[Bob] Giải mã thành công '{safe_name}' ({len(dec_bytes)} B) | SHA-256 khớp: {sha_ok} | Lưu tại received_files/{safe_name}")
         self._finish_session_ui("[Bob] Hoàn tất phiên.")
+
+    def _bob_send_file_ack(self, sha_ok: bool):
+        self._send_tcp({"type": "FILE_ACK", "sha256_match": bool(sha_ok)})
+        self._fly_message("back")
+
+    def _alice_on_file_ack(self, msg: dict):
+        ok = bool(msg.get("sha256_match"))
+        self.log(f"[Alice] Bob xác nhận đã nhận tệp (SHA-256 {'khớp' if ok else 'lệch'}).")
+        self._fly_message("back")
 
     def _on_save_tn5_clicked(self):
         if not self.last_session_summary:

@@ -1,0 +1,17 @@
+{
+  "Alice": {
+    "ip": "0.0.0.0",
+    "port": "5050",
+    "com": "COM1",
+    "n_bits": 120,
+    "file": ""
+  },
+  "last_role": "Alice",
+  "Bob": {
+    "ip": "127.0.0.1",
+    "port": "5050",
+    "com": "COM1",
+    "n_bits": 120,
+    "file": ""
+  }
+}
