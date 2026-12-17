@@ -1,0 +1,352 @@
+"""Logic giao thuc BB84, phan loai 3 trang thai kenh, sua loi Parity va ma hoa AES-256-GCM."""
+import hashlib
+import os
+import random
+import statistics
+from typing import Dict, List, Optional, Sequence, Tuple
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+ALICE_ANGLE_MAP = {("+", 0): 0, ("+", 1): 90, ("x", 0): 45, ("x", 1): 135}
+BOB_ANGLE_MAP = {"+": 0, "x": 45}
+
+DEFAULT_WAIT_MS = 250
+DEFAULT_N_SAMPLES = 5
+DEFAULT_T_Q = 15.0
+DEFAULT_T_L = 0.78
+DEFAULT_T_BLOCK = 0.24
+DEFAULT_T_BLOCK_RATIO = 0.72
+PARITY_BLOCK_SIZE = 8
+PARITY_MAX_PASSES = 4
+
+CONDITION_PRESETS = [
+    ("Demo LAN thuyết trình", "lan_demo"),
+    ("Kênh sạch · Đèn phòng tắt", "den_tat"),
+    ("Kênh sạch · Đèn hội trường bật", "den_bat"),
+    ("Đối chứng · Tấm nhựa trong", "nhua_trong"),
+    ("Vật cản đục · Che tia / Tay", "vat_can"),
+    ("Nghe lén · Kính Eve 22.5° (điểm mù)", "eve_22.5"),
+    ("Nghe lén · Kính Eve 45°", "eve_45"),
+    ("Nghe lén · Kính Eve 67.5°", "eve_67.5"),
+    ("Nghe lén · Kính Eve 90°", "eve_90"),
+    ("Kiểm tra mù (TN5)", "blind_test"),
+]
+
+ENVIRONMENT_PROFILES = [
+    ("Hội trường / Phòng học sáng (Q ≤ 15%, L ≥ 78%, chờ 250 ms)", "hall", 250, 5, 15, 78),
+    ("Ánh sáng gắt / nhiễu cao (Q ≤ 16%, L ≥ 74%, chờ 300 ms)", "harsh", 300, 7, 16, 74),
+    ("Chuẩn chặt phòng lab / tối (Q ≤ 11%, L ≥ 80%, chờ 200 ms)", "standard", 200, 5, 11, 80),
+]
+
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
+
+
+def is_image_file(filename: str) -> bool:
+    ext = os.path.splitext(os.path.basename(filename))[1].lower()
+    return ext in IMAGE_EXTENSIONS
+
+
+def sift_keys(alice_bases, bob_bases, alice_bits, bob_bits):
+    lengths = {len(alice_bases), len(bob_bases), len(alice_bits), len(bob_bits)}
+    if len(lengths) != 1:
+        raise ValueError(
+            f"Ca 4 mang dau vao phai cung do dai, hien tai: "
+            f"alice_bases={len(alice_bases)}, bob_bases={len(bob_bases)}, "
+            f"alice_bits={len(alice_bits)}, bob_bits={len(bob_bits)}"
+        )
+
+    alice_sifted = []
+    bob_sifted = []
+    matched_indices = []
+    for i in range(len(alice_bases)):
+        if alice_bases[i] == bob_bases[i]:
+            alice_sifted.append(alice_bits[i])
+            bob_sifted.append(bob_bits[i])
+            matched_indices.append(i)
+    return alice_sifted, bob_sifted, matched_indices
+
+
+def calculate_qber(alice_sifted, bob_sifted, sample_ratio=0.2):
+    if len(alice_sifted) != len(bob_sifted):
+        raise ValueError(
+            f"alice_sifted va bob_sifted phai cung do dai ({len(alice_sifted)} vs {len(bob_sifted)})"
+        )
+    if not (0 < sample_ratio <= 1):
+        raise ValueError(f"sample_ratio phai trong (0, 1], hien tai: {sample_ratio}")
+
+    n = len(alice_sifted)
+    if n == 0:
+        return 0.0, []
+
+    sample_size = min(n, max(1, round(n * sample_ratio)))
+    sample_indices = set(random.sample(range(n), sample_size))
+    error_count = sum(1 for i in sample_indices if alice_sifted[i] != bob_sifted[i])
+    qber_percent = (error_count / sample_size) * 100.0
+    final_secret_key = [bit for i, bit in enumerate(alice_sifted) if i not in sample_indices]
+    return qber_percent, final_secret_key
+
+
+def compute_public_metrics(
+    alice_sample_bits: Sequence[int],
+    bob_sample_bits: Sequence[int],
+    bob_sample_norm_l: Sequence[float],
+) -> Dict[str, float]:
+    """Tinh QBER (%) va muc sang chuan hoa L trung binh (tren luot bit 0) tu mau cong bo."""
+    n = len(alice_sample_bits)
+    if n == 0 or len(bob_sample_bits) != n or len(bob_sample_norm_l) != n:
+        return {"qber_percent": 0.0, "mean_L_bit0": 0.0, "sample_size": 0}
+
+    errors = sum(1 for a, b in zip(alice_sample_bits, bob_sample_bits) if int(a) != int(b))
+    qber_percent = (errors / n) * 100.0
+
+    l_bit0 = [float(l) for a, l in zip(alice_sample_bits, bob_sample_norm_l) if int(a) == 0]
+    if not l_bit0:
+        l_bit0 = [float(l) for l in bob_sample_norm_l]
+
+    mean_l = statistics.mean(l_bit0) if l_bit0 else 0.0
+    return {
+        "qber_percent": round(qber_percent, 2),
+        "mean_L_bit0": round(mean_l, 4),
+        "sample_size": n,
+    }
+
+
+def calculate_qber_and_L(
+    alice_sifted: Sequence[int],
+    bob_sifted: Sequence[int],
+    bob_norm_l_sifted: Sequence[float],
+    sample_indices: Optional[Sequence[int]] = None,
+    sample_ratio: float = 0.25,
+) -> Dict[str, object]:
+    n = len(alice_sifted)
+    if n == 0:
+        return {
+            "qber_percent": 0.0,
+            "mean_L_bit0": 0.0,
+            "sample_indices": [],
+            "alice_remaining": [],
+            "bob_remaining": [],
+        }
+
+    if sample_indices is None:
+        k = min(n, max(1, round(n * sample_ratio)))
+        chosen = sorted(random.sample(range(n), k))
+    else:
+        chosen = sorted(set(int(i) for i in sample_indices if 0 <= int(i) < n))
+
+    chosen_set = set(chosen)
+    metrics = compute_public_metrics(
+        [alice_sifted[i] for i in chosen],
+        [bob_sifted[i] for i in chosen],
+        [bob_norm_l_sifted[i] for i in chosen],
+    )
+    alice_rem = [int(alice_sifted[i]) for i in range(n) if i not in chosen_set]
+    bob_rem = [int(bob_sifted[i]) for i in range(n) if i not in chosen_set]
+    return {
+        "qber_percent": metrics["qber_percent"],
+        "mean_L_bit0": metrics["mean_L_bit0"],
+        "sample_indices": chosen,
+        "alice_remaining": alice_rem,
+        "bob_remaining": bob_rem,
+    }
+
+
+def classify_channel(
+    qber_percent: float,
+    mean_l_bit0: float,
+    blocked_ratio_all: float,
+    t_q: float = DEFAULT_T_Q,
+    t_l: float = DEFAULT_T_L,
+    t_block_ratio: float = DEFAULT_T_BLOCK_RATIO,
+    t_block_l: float = DEFAULT_T_BLOCK,
+) -> Tuple[str, str]:
+    """Phan loai 3 trang thai: YELLOW (vat can), RED (bat thuong/Eve), GREEN (an toan)."""
+    if (blocked_ratio_all >= t_block_ratio and mean_l_bit0 < 0.40) or mean_l_bit0 < t_block_l:
+        return "YELLOW", "VÀNG — Mất tín hiệu / Vật cản che tia"
+    if qber_percent > t_q or mean_l_bit0 < t_l:
+        return "RED", "ĐỎ — Bất thường phân cực (nghi ngờ Eve) · Đã hủy khóa"
+    return "GREEN", "XANH — Kênh truyền an toàn · Khóa sẵn sàng"
+
+
+def identify_channel_case(
+    status: str,
+    qber: float,
+    mean_l: float,
+    blocked_ratio: float,
+    t_q: float,
+    t_l: float,
+    i_dark_session: Optional[float] = None,
+    calib: Optional[dict] = None,
+) -> Dict[str, str]:
+    """Phan tich nguyen nhan chi tiet, than thien cho hoc sinh & nguoi thuyet trinh."""
+    if status == "GREEN":
+        if calib is None:
+            return {
+                "code": "GREEN_NOCAL",
+                "title": "XANH — Kênh an toàn (chế độ dự phòng)",
+                "hint": "Đã tạo khóa bí mật thành công! Khuyên mở Trợ lý Hiệu chuẩn (~6s) để độ chính xác cao nhất trong phòng học.",
+            }
+        return {
+            "code": "GREEN_OK",
+            "title": "XANH — Kênh truyền an toàn",
+            "hint": "Tỷ lệ lỗi QBER thấp và độ sáng L đạt chuẩn. Khóa AES-256-GCM đã sẵn sàng để nhắn tin & gửi tệp mật!",
+        }
+    if status == "YELLOW":
+        return {
+            "code": "YELLOW_OBSTACLE",
+            "title": "VÀNG — Vật cản che ngang tia sáng",
+            "hint": (
+                f"Ánh sáng tụt sâu (L = {mean_l * 100:.0f}%, mất tia {blocked_ratio * 100:.0f}%). "
+                "Hệ thống nhận diện đây là vật cản vô tình (tay/giấy) chứ không phải kính nghe lén Eve — hãy bỏ vật cản và chạy lại."
+            ),
+        }
+    if qber <= t_q and mean_l < t_l:
+        return {
+            "code": "RED_EVE_22_5",
+            "title": "ĐỎ — Phát hiện Eve tại góc điểm mù (~22,5°)",
+            "hint": (
+                f"Dù QBER còn thấp ({qber:.1f}% ≤ {t_q:.1f}%), nhưng mức sáng L giảm còn {mean_l * 100:.0f}% < {t_l * 100:.0f}% "
+                "(do định luật Malus 2 lần: cos⁴(22,5°) ≈ 73%). Đã hủy khóa và chặn gửi tin mật!"
+            ),
+        }
+    return {
+        "code": "RED_EVE_POL",
+        "title": "ĐỎ — Phát hiện bất thường phân cực (nghi ngờ Eve)",
+        "hint": (
+            f"QBER tăng cao ({qber:.1f}% > {t_q:.1f}%) hoặc sáng L = {mean_l * 100:.0f}%. "
+            "Tia sáng bị thay đổi góc phân cực trên đường truyền — đã hủy khóa ngay lập tức!"
+        ),
+    }
+
+
+def parity_of(bits: Sequence[int]) -> int:
+    return sum(int(b) for b in bits) % 2
+
+
+def permute_indices(n_bits: int, pass_num: int) -> List[int]:
+    idxs = list(range(n_bits))
+    if pass_num > 1:
+        rng = random.Random(2026 + pass_num)
+        rng.shuffle(idxs)
+    return idxs
+
+
+def compute_block_parities(
+    bits: Sequence[int], order_indices: Sequence[int], block_size: int = 8
+) -> List[Tuple[int, int, int]]:
+    ordered = [int(bits[i]) for i in order_indices]
+    blocks = []
+    for start in range(0, len(ordered), block_size):
+        end = min(len(ordered), start + block_size)
+        blocks.append((start, end, parity_of(ordered[start:end])))
+    return blocks
+
+
+def parity_reconcile_local(
+    alice_bits: Sequence[int],
+    bob_bits: Sequence[int],
+    block_size: int = PARITY_BLOCK_SIZE,
+    passes: int = PARITY_MAX_PASSES,
+) -> Tuple[List[int], int, int]:
+    n = min(len(alice_bits), len(bob_bits))
+    alice = [int(x) for x in alice_bits[:n]]
+    bob = [int(x) for x in bob_bits[:n]]
+    total_fixed = 0
+    leaked_parity_bits = 0
+
+    for p in range(1, passes + 1):
+        order = permute_indices(n, p)
+        blocks = compute_block_parities(alice, order, block_size=block_size)
+        leaked_parity_bits += len(blocks)
+
+        for start, end, a_par in blocks:
+            b_par = parity_of([bob[i] for i in order[start:end]])
+            if a_par == b_par:
+                continue
+            left, right = start, end
+            while right - left > 1:
+                mid = (left + right) // 2
+                a_left_par = parity_of([alice[i] for i in order[left:mid]])
+                b_left_par = parity_of([bob[i] for i in order[left:mid]])
+                leaked_parity_bits += 1
+                if a_left_par != b_left_par:
+                    right = mid
+                else:
+                    left = mid
+            err_idx = order[left]
+            bob[err_idx] = 1 - bob[err_idx]
+            total_fixed += 1
+    return bob, total_fixed, leaked_parity_bits
+
+
+def derive_aes256_key(key_bits: Sequence[int]) -> bytes:
+    if not key_bits:
+        raise ValueError("Khong the dan xuat khoa AES-256 tu chuoi bit rong.")
+    bit_str = "".join("1" if int(b) else "0" for b in key_bits)
+    return hashlib.sha256(bit_str.encode("ascii")).digest()
+
+
+def key_fingerprint(key_bits: Sequence[int]) -> str:
+    """Ma nhan dien rut gon cua khoa (chi de doi chieu hien thi, khong lo khoa goc)."""
+    if not key_bits:
+        return "------"
+    raw = derive_aes256_key(key_bits)
+    return hashlib.sha256(b"hermex-fp:" + raw).hexdigest()[:8].upper()
+
+
+def encrypt_bytes_aes_gcm(raw_bytes: bytes, filename: str, key_bits: Sequence[int]) -> dict:
+    aes_key = derive_aes256_key(key_bits)
+    nonce = os.urandom(12)
+    safe_name = os.path.basename(filename) or "tep_nhan.bin"
+    aad = safe_name.encode("utf-8")
+    ciphertext = AESGCM(aes_key).encrypt(nonce, raw_bytes, aad)
+    sha256_hex = hashlib.sha256(raw_bytes).hexdigest()
+    return {
+        "filename": safe_name,
+        "size": len(raw_bytes),
+        "nonce_hex": nonce.hex(),
+        "ciphertext_hex": ciphertext.hex(),
+        "sha256_hex": sha256_hex,
+    }
+
+
+def encrypt_file_aes_gcm(file_path: str, key_bits: Sequence[int]) -> dict:
+    if not os.path.isfile(file_path):
+        raise FileNotFoundError(f"Khong tim thay tep: {os.path.basename(file_path)}")
+    with open(file_path, "rb") as f:
+        raw_bytes = f.read()
+    return encrypt_bytes_aes_gcm(raw_bytes, os.path.basename(file_path), key_bits)
+
+
+def decrypt_bytes_aes_gcm(
+    ciphertext: bytes, nonce: bytes, filename: str, key_bits: Sequence[int]
+) -> bytes:
+    aes_key = derive_aes256_key(key_bits)
+    safe_name = os.path.basename(filename) or "tep_nhan.bin"
+    aad = safe_name.encode("utf-8")
+    return AESGCM(aes_key).decrypt(nonce, ciphertext, aad)
+
+
+def encrypt_text_aes_gcm(text: str, key_bits: Sequence[int], context_aad: str = "hermex-chat") -> dict:
+    aes_key = derive_aes256_key(key_bits)
+    nonce = os.urandom(12)
+    raw = text.encode("utf-8")
+    ct = AESGCM(aes_key).encrypt(nonce, raw, context_aad.encode("utf-8"))
+    return {
+        "nonce_hex": nonce.hex(),
+        "ciphertext_hex": ct.hex(),
+        "aad": context_aad,
+        "plain_len": len(raw),
+    }
+
+
+def decrypt_text_aes_gcm(
+    ciphertext_hex: str, nonce_hex: str, key_bits: Sequence[int], context_aad: str = "hermex-chat"
+) -> str:
+    aes_key = derive_aes256_key(key_bits)
+    raw = AESGCM(aes_key).decrypt(
+        bytes.fromhex(nonce_hex),
+        bytes.fromhex(ciphertext_hex),
+        context_aad.encode("utf-8"),
+    )
+    return raw.decode("utf-8")

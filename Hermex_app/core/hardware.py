@@ -1,0 +1,489 @@
+"""Giao tiep phan cung ESP32-C3 that & Mo phong vat ly sa ban quang hoc (Virtual Bench)."""
+import math
+import queue
+import random
+import statistics
+import time
+from typing import Dict, List, Optional, Tuple
+
+from PyQt6.QtCore import QThread, pyqtSignal
+import serial
+import serial.tools.list_ports
+
+
+class SerialConnectionError(Exception):
+    pass
+
+
+class SerialNotConnectedError(Exception):
+    pass
+
+
+def list_available_ports() -> List[str]:
+    return [p.device for p in serial.tools.list_ports.comports()]
+
+
+def probe_esp32_port(port_name: str, baudrate: int = 115200) -> Tuple[Optional[str], bool]:
+    ser = None
+    try:
+        ser = serial.Serial(port_name, baudrate, timeout=0.8, write_timeout=1.0)
+        time.sleep(1.8)
+        ser.reset_input_buffer()
+        ser.write(b"0\n")
+        ser.flush()
+
+        role = None
+        deadline = time.monotonic() + 2.2
+        while time.monotonic() < deadline:
+            raw = ser.readline()
+            if not raw:
+                continue
+            line = raw.decode("utf-8", errors="ignore").strip()
+            if line.startswith("OK:"):
+                role = "alice"
+                break
+            if line.startswith("LDR:"):
+                role = "bob"
+                break
+
+        if role is None:
+            return None, False
+
+        supports_f1 = False
+        if role == "bob":
+            ser.reset_input_buffer()
+            ser.write(b"R\n")
+            ser.flush()
+            deadline = time.monotonic() + 1.0
+            while time.monotonic() < deadline:
+                line = ser.readline().decode("utf-8", errors="ignore").strip()
+                if line.startswith("LDR:"):
+                    supports_f1 = True
+                    break
+        else:
+            ser.reset_input_buffer()
+            ser.write(b"15\n")
+            ser.flush()
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline:
+                line = ser.readline().decode("utf-8", errors="ignore").strip()
+                if line.startswith("OK:15"):
+                    supports_f1 = True
+                    break
+            ser.write(b"0\n")
+            ser.flush()
+            ser.readline()
+        return role, supports_f1
+    except Exception:
+        return None, False
+    finally:
+        if ser is not None:
+            try:
+                ser.close()
+            except Exception:
+                pass
+
+
+def auto_detect_esp32_ports(baudrate: int = 115200) -> Dict[str, object]:
+    result: Dict[str, object] = {
+        "alice": None,
+        "bob": None,
+        "bob_f1": False,
+        "ports": list_available_ports(),
+    }
+    for port in result["ports"]:  # type: ignore[union-attr]
+        role, f1 = probe_esp32_port(str(port), baudrate=baudrate)
+        if role == "alice" and result["alice"] is None:
+            result["alice"] = port
+        elif role == "bob" and result["bob"] is None:
+            result["bob"] = port
+            result["bob_f1"] = f1
+    return result
+
+
+class SyncESP32Board:
+    """Giao tiep Serial dong bo voi ESP32-C3 that (Alice va Bob)."""
+
+    def __init__(self, port: str, baudrate: int = 115200, timeout: float = 2.0):
+        self.port = port
+        self.baudrate = baudrate
+        self.timeout = timeout
+        self._ser: Optional[serial.Serial] = None
+        self.supports_f1 = False
+
+    def connect(self, detect_f1: bool = False) -> None:
+        try:
+            self._ser = serial.Serial(self.port, self.baudrate, timeout=self.timeout, write_timeout=1.5)
+        except Exception as e:
+            raise SerialConnectionError(f"Khong mo duoc cong {self.port}: {e}") from e
+        time.sleep(1.8)
+        self._ser.reset_input_buffer()
+        if detect_f1:
+            self.supports_f1 = self._probe_fast_read()
+
+    def disconnect(self) -> None:
+        if self._ser is not None:
+            try:
+                self._ser.close()
+            except Exception:
+                pass
+            self._ser = None
+
+    def _require(self) -> serial.Serial:
+        if self._ser is None or not self._ser.is_open:
+            raise SerialNotConnectedError(f"Cong {self.port} chua ket noi.")
+        return self._ser
+
+    def _read_matching(self, prefix: str, max_wait_s: float = 3.5) -> str:
+        ser = self._require()
+        deadline = time.monotonic() + max_wait_s
+        while time.monotonic() < deadline:
+            raw = ser.readline()
+            if not raw:
+                continue
+            line = raw.decode("utf-8", errors="ignore").strip()
+            if line.startswith(prefix):
+                return line
+            if line.startswith("ERR:"):
+                raise SerialConnectionError(f"ESP32 bao loi: {line}")
+        raise SerialConnectionError(f"Het thoi gian cho phan hoi '{prefix}' tu {self.port}")
+
+    def _probe_fast_read(self) -> bool:
+        try:
+            ser = self._require()
+            ser.reset_input_buffer()
+            ser.write(b"R\n")
+            ser.flush()
+            self._read_matching("LDR:", max_wait_s=1.2)
+            return True
+        except Exception:
+            return False
+
+    def send_alice_angle(self, angle: int, settle_s: float = 0.05) -> int:
+        ser = self._require()
+        ang = max(0, min(180, int(angle)))
+        ser.reset_input_buffer()
+        ser.write(f"{ang}\n".encode("ascii"))
+        ser.flush()
+        line = self._read_matching("OK:", max_wait_s=4.0)
+        if settle_s > 0:
+            time.sleep(settle_s)
+        return int(line.split(":", 1)[1])
+
+    def read_bob_fast(self) -> int:
+        ser = self._require()
+        ser.write(b"R\n")
+        ser.flush()
+        line = self._read_matching("LDR:", max_wait_s=1.5)
+        return int(line.split(":", 1)[1])
+
+    def measure_bob_median(self, angle: int, wait_ms: int = 250, n_samples: int = 5) -> int:
+        ser = self._require()
+        ang = max(0, min(180, int(angle)))
+        w = max(0, min(5000, int(wait_ms)))
+        ser.reset_input_buffer()
+        if self.supports_f1:
+            ser.write(f"{ang},{w}\n".encode("ascii"))
+        else:
+            ser.write(f"{ang}\n".encode("ascii"))
+        ser.flush()
+        first = int(self._read_matching("LDR:", max_wait_s=max(4.0, w / 1000.0 + 3.0)).split(":", 1)[1])
+        samples = [first]
+        if self.supports_f1 and n_samples > 1:
+            for _ in range(n_samples - 1):
+                time.sleep(0.015)
+                samples.append(self.read_bob_fast())
+        return int(round(statistics.median(samples)))
+
+
+# ----------------------------------------------------------------------
+# MO PHONG VAT LY SA BAN QUANG HOC (VIRTUAL BENCH)
+# ----------------------------------------------------------------------
+
+VIRTUAL_AMBIENT_PRESETS = {
+    "dark":      {"label": "Phòng tối (Lab)",        "i_dark": 3650.0, "noise": 10.0, "g_room": 0.00},
+    "classroom": {"label": "Phòng học bật đèn trần", "i_dark": 2960.0, "noise": 18.0, "g_room": 0.22},
+    "hall":      {"label": "Hội trường sáng mạnh",   "i_dark": 2380.0, "noise": 28.0, "g_room": 0.52},
+}
+
+VIRTUAL_CHANNEL_ITEMS = [
+    ("clean",    "Đường truyền sạch (Đèn Xanh)"),
+    ("plastic",  "Tấm nhựa trong không phân cực (Đối chứng · Xanh)"),
+    ("obstacle", "Vật cản đục — Tay / Giấy che tia (Đèn Vàng)"),
+    ("eve_22.5", "Kính nghe lén Eve 22,5° — Góc điểm mù (Đèn Đỏ)"),
+    ("eve_45",   "Kính nghe lén Eve 45° (Đèn Đỏ)"),
+    ("eve_67.5", "Kính nghe lén Eve 67,5° (Đèn Đỏ)"),
+    ("eve_90",   "Kính nghe lén Eve 90° (Đèn Đỏ)"),
+    ("eve_0",    "Kính nghe lén Eve 0° (Đèn Đỏ)"),
+]
+
+
+class VirtualBenchConfig:
+    """Trang thai vat ly cua sa ban ao (dieu khien truc tiep tu giao dien)."""
+
+    def __init__(self):
+        self.ambient_mode: str = "classroom"
+        self.channel_item: str = "clean"
+        self.laser_on: bool = True
+        self.alice_angle: float = 0.0
+        self.bob_angle: float = 0.0
+
+    def compute_adc(
+        self,
+        alice_angle: Optional[float] = None,
+        bob_angle: Optional[float] = None,
+        laser_on: Optional[bool] = None,
+    ) -> int:
+        amb = VIRTUAL_AMBIENT_PRESETS.get(self.ambient_mode, VIRTUAL_AMBIENT_PRESETS["classroom"])
+        i_dark = amb["i_dark"]
+        noise = amb["noise"]
+        use_laser = self.laser_on if laser_on is None else laser_on
+        a_deg = self.alice_angle if alice_angle is None else float(alice_angle)
+        b_deg = self.bob_angle if bob_angle is None else float(bob_angle)
+
+        if not use_laser:
+            val = i_dark + random.gauss(0.0, noise * 0.7)
+            return max(120, min(4095, int(round(val))))
+
+        # Do ro phim phan cuc LCD thuc te (~3.5%) + sai so co khi nho (~1.2 deg)
+        leak = 0.035
+        a_eff = a_deg + random.gauss(0.0, 1.2)
+        b_eff = b_deg + random.gauss(0.0, 1.2)
+
+        item = self.channel_item
+        if item == "obstacle":
+            trans = 0.02 + random.uniform(0.0, 0.02)
+        elif item == "plastic":
+            c2 = math.cos(math.radians(a_eff - b_eff)) ** 2
+            trans = 0.875 * (leak + (1.0 - leak) * c2)
+        elif item.startswith("eve_"):
+            eve_deg = float(item.split("_", 1)[1])
+            t1 = leak + (1.0 - leak) * (math.cos(math.radians(a_eff - eve_deg)) ** 2)
+            t2 = leak + (1.0 - leak) * (math.cos(math.radians(eve_deg - b_eff)) ** 2)
+            # Them suy hao vat ly nhe cua tam phim Eve (~0.92) de khop bang 3.3 (60-70% o 22.5 deg)
+            trans = 0.91 * t1 * t2
+        else:
+            c2 = math.cos(math.radians(a_eff - b_eff)) ** 2
+            trans = leak + (1.0 - leak) * c2
+
+        # Mo hinh cau chia ap LDR nghich bien (polarity = -1): sang cang manh -> ADC cang giam
+        # Do dan G_dark = 4095 / i_dark; them G_laser ti le tuyen tinh voi cuong do sang trans
+        g_dark = 4095.0 / max(150.0, i_dark)
+        g_laser_max = 4.2  # cho do tuong phan thuc te ~1600-2500 ADC
+        g_total = g_dark + g_laser_max * max(0.0, trans)
+        adc_ideal = 4095.0 / g_total
+        adc_noisy = adc_ideal + random.gauss(0.0, noise)
+        return max(120, min(4095, int(round(adc_noisy))))
+
+
+class AutoDetectComWorker(QThread):
+    finished_detect = pyqtSignal(dict)
+    error_occurred = pyqtSignal(str)
+
+    def run(self):
+        try:
+            self.finished_detect.emit(auto_detect_esp32_ports())
+        except Exception as e:
+            self.error_occurred.emit(str(e))
+
+
+class DarkMeasureWorker(QThread):
+    finished_dark = pyqtSignal(float, float)
+    progress_sample = pyqtSignal(int, int, int)  # idx, total, val
+    error_occurred = pyqtSignal(str)
+
+    def __init__(
+        self,
+        port: str,
+        samples: int = 15,
+        virtual_cfg: Optional[VirtualBenchConfig] = None,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.port = port
+        self.samples = samples
+        self.virtual_cfg = virtual_cfg
+
+    def run(self):
+        if self.virtual_cfg is not None:
+            vals: List[int] = []
+            for i in range(self.samples):
+                v = self.virtual_cfg.compute_adc(laser_on=False)
+                vals.append(v)
+                self.progress_sample.emit(i + 1, self.samples, v)
+                time.sleep(0.04)
+            med = float(statistics.median(vals))
+            sd = float(statistics.stdev(vals)) if len(vals) > 1 else 0.0
+            self.finished_dark.emit(round(med, 2), round(sd, 2))
+            return
+
+        board = SyncESP32Board(self.port)
+        try:
+            board.connect(detect_f1=True)
+            board.measure_bob_median(0, wait_ms=180, n_samples=1)
+            vals = []
+            for i in range(self.samples):
+                v = board.read_bob_fast()
+                vals.append(v)
+                self.progress_sample.emit(i + 1, self.samples, v)
+                if i < self.samples - 1:
+                    time.sleep(0.03)
+            med = float(statistics.median(vals))
+            sd = float(statistics.stdev(vals)) if len(vals) > 1 else 0.0
+            self.finished_dark.emit(round(med, 2), round(sd, 2))
+        except Exception as e:
+            self.error_occurred.emit(f"Lỗi đo nền tối trên {self.port}: {e}")
+        finally:
+            board.disconnect()
+
+
+class LiveLdrMonitorWorker(QThread):
+    """Doc gia tri ADC LDR lien tuc (~8-10Hz) phuc vu thanh do truc tiep trong Tro ly Hieu chuan."""
+
+    adc_sample = pyqtSignal(int)
+    error_occurred = pyqtSignal(str)
+
+    def __init__(
+        self,
+        port: str,
+        virtual_cfg: Optional[VirtualBenchConfig] = None,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.port = port
+        self.virtual_cfg = virtual_cfg
+        self._stop_flag = False
+
+    def stop(self):
+        self._stop_flag = True
+        self.wait(2000)
+
+    def run(self):
+        if self.virtual_cfg is not None:
+            while not self._stop_flag:
+                self.adc_sample.emit(self.virtual_cfg.compute_adc())
+                time.sleep(0.11)
+            return
+
+        board = SyncESP32Board(self.port)
+        try:
+            board.connect(detect_f1=True)
+            while not self._stop_flag:
+                val = board.read_bob_fast() if board.supports_f1 else board.measure_bob_median(0, wait_ms=60, n_samples=1)
+                self.adc_sample.emit(val)
+                time.sleep(0.10)
+        except Exception as e:
+            if not self._stop_flag:
+                self.error_occurred.emit(f"Không đọc được LDR trực tiếp ({self.port}): {e}")
+        finally:
+            board.disconnect()
+
+
+class HardwareSessionWorker(QThread):
+    """Worker dieu khien phan cung suot phien (ho tro ca ESP32 that lan Gia lap ao)."""
+
+    board_ready = pyqtSignal(bool)
+    alice_angle_done = pyqtSignal(int)
+    bob_measure_done = pyqtSignal(int, int)
+    error_occurred = pyqtSignal(str)
+
+    def __init__(
+        self,
+        port: str,
+        role: str,
+        virtual_cfg: Optional[VirtualBenchConfig] = None,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.port = port
+        self.role = role
+        self.virtual_cfg = virtual_cfg
+        self.cmd_queue: "queue.Queue[tuple]" = queue.Queue()
+        self._stop_flag = False
+
+    def enqueue_alice_angle(self, round_idx: int, angle: int, settle_s: float = 0.05):
+        self.cmd_queue.put(("alice", round_idx, angle, settle_s))
+
+    def enqueue_bob_measure(
+        self,
+        round_idx: int,
+        angle: int,
+        wait_ms: int,
+        n_samples: int = 5,
+        sim_alice_angle: Optional[int] = None,
+    ):
+        self.cmd_queue.put(("bob", round_idx, angle, wait_ms, n_samples, sim_alice_angle))
+
+    def stop(self):
+        self._stop_flag = True
+        self.cmd_queue.put(("stop",))
+        self.wait(2500)
+
+    def run(self):
+        if self.virtual_cfg is not None:
+            time.sleep(0.12)
+            self.board_ready.emit(True)
+            while not self._stop_flag:
+                try:
+                    task = self.cmd_queue.get(timeout=0.15)
+                except queue.Empty:
+                    continue
+                kind = task[0]
+                if kind == "stop":
+                    break
+                if kind == "alice":
+                    _, r_idx, angle, _ = task
+                    self.virtual_cfg.alice_angle = float(angle)
+                    time.sleep(0.018)
+                    self.alice_angle_done.emit(r_idx)
+                elif kind == "bob":
+                    _, r_idx, angle, _wait_ms, n_samples, sim_a = task
+                    self.virtual_cfg.bob_angle = float(angle)
+                    if sim_a is not None:
+                        self.virtual_cfg.alice_angle = float(sim_a)
+                    time.sleep(0.022)
+                    vals = [
+                        self.virtual_cfg.compute_adc(
+                            alice_angle=self.virtual_cfg.alice_angle,
+                            bob_angle=float(angle),
+                            laser_on=True,
+                        )
+                        for _ in range(max(1, n_samples))
+                    ]
+                    adc = int(round(statistics.median(vals)))
+                    self.bob_measure_done.emit(r_idx, adc)
+            return
+
+        board = SyncESP32Board(self.port)
+        try:
+            board.connect(detect_f1=(self.role == "Bob"))
+            if self.role == "Alice":
+                board.send_alice_angle(0, settle_s=0.25)
+            else:
+                board.measure_bob_median(0, wait_ms=200, n_samples=1)
+            self.board_ready.emit(board.supports_f1)
+        except Exception as e:
+            self.error_occurred.emit(f"Không mở được ESP32 tại {self.port}: {e}")
+            return
+
+        try:
+            while not self._stop_flag:
+                try:
+                    task = self.cmd_queue.get(timeout=0.2)
+                except queue.Empty:
+                    continue
+                kind = task[0]
+                if kind == "stop":
+                    break
+                if kind == "alice":
+                    _, r_idx, angle, settle_s = task
+                    board.send_alice_angle(angle, settle_s=settle_s)
+                    self.alice_angle_done.emit(r_idx)
+                elif kind == "bob":
+                    _, r_idx, angle, wait_ms, n_samples, _sim_a = task
+                    adc = board.measure_bob_median(angle, wait_ms=wait_ms, n_samples=n_samples)
+                    self.bob_measure_done.emit(r_idx, adc)
+        except Exception as e:
+            self.error_occurred.emit(f"Lỗi phần cứng giữa phiên ({self.port}): {e}")
+        finally:
+            board.disconnect()

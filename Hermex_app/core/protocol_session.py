@@ -1,0 +1,1249 @@
+"""Dieu phoi giao thuc da nhiem tren cung 1 ket noi TCP ghep doi (Chat, Hieu chuan, BB84, Tep AES-GCM)."""
+import csv
+from datetime import datetime
+import hashlib
+import os
+import random
+import socket
+import statistics
+from typing import Dict, List, Optional, Tuple
+
+from PyQt6.QtCore import QObject, pyqtSignal
+
+from .calibration import (
+    ROOT_DIR,
+    analyze_environment,
+    compute_quick_calib_2d,
+    decode_bob_2d,
+    load_calib_2d,
+    save_calib_2d,
+)
+from .hardware import HardwareSessionWorker, VirtualBenchConfig
+from .lan_transport import PersistentTcpWorker
+from .qkd_engine import (
+    ALICE_ANGLE_MAP,
+    BOB_ANGLE_MAP,
+    DEFAULT_N_SAMPLES,
+    DEFAULT_T_BLOCK,
+    DEFAULT_T_BLOCK_RATIO,
+    DEFAULT_T_L,
+    DEFAULT_T_Q,
+    DEFAULT_WAIT_MS,
+    PARITY_BLOCK_SIZE,
+    PARITY_MAX_PASSES,
+    calculate_qber_and_L,
+    classify_channel,
+    compute_block_parities,
+    decrypt_bytes_aes_gcm,
+    decrypt_text_aes_gcm,
+    encrypt_file_aes_gcm,
+    encrypt_text_aes_gcm,
+    identify_channel_case,
+    key_fingerprint,
+    parity_of,
+    permute_indices,
+    sift_keys,
+)
+
+
+class HermexSessionController(QObject):
+    """State machine thong nhat cho ca Alice va Bob tren ket noi LAN duy tri lien tuc."""
+
+    log_emitted = pyqtSignal(str)
+    packet_emitted = pyqtSignal(str, dict, int)  # direction, msg, byte_len
+    lan_state_changed = pyqtSignal(str, str)     # state: offline|listening|connecting|connected, detail
+    ping_updated = pyqtSignal(float)
+    peer_info_updated = pyqtSignal(dict)
+
+    pipeline_step_changed = pyqtSignal(int, bool)  # step_idx (-1..5), failed
+    progress_changed = pyqtSignal(int, int, str)   # val, max, label
+    angle_updated = pyqtSignal(str, int)           # role, angle_deg
+    channel_result = pyqtSignal(dict)              # status, qber, mean_l, title, hint, code, ...
+    key_state_changed = pyqtSignal(bool, int, str, str)  # active, n_bits, fingerprint, reason
+
+    calib_updated = pyqtSignal(dict, dict)         # calib_2d, analysis
+    chat_message = pyqtSignal(dict)                # sender, mode(plain|secure), text, wire_preview, ts, ok
+    file_event = pyqtSignal(dict)                  # kind(sent|received|error), filename, size, path, cipher_preview, sha_ok
+    busy_changed = pyqtSignal(bool, str)           # busy, task_name
+    challenge_event = pyqtSignal(str)              # green_secure_msg | yellow_obstacle | red_eve_45 | red_eve_22_5
+    tn5_saved = pyqtSignal(str)
+    error_emitted = pyqtSignal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.role: str = "Alice"
+        self.hw_mode: str = "virtual"  # "real" | "virtual"
+        self.com_port: str = ""
+        self.virtual_cfg = VirtualBenchConfig()
+
+        self.net: Optional[PersistentTcpWorker] = None
+        self.hw: Optional[HardwareSessionWorker] = None
+
+        self.peer_info: Dict[str, object] = {}
+        self.calib_2d: Optional[dict] = load_calib_2d()
+        self.i_dark_session: float = float(self.calib_2d.get("i_dark_cal", 2960.0)) if self.calib_2d else 2960.0
+        self.dark_sd: float = 0.0
+        self.dark_measured: bool = False
+
+        # Tham so phien
+        self.n_rounds: int = 80
+        self.wait_ms: int = DEFAULT_WAIT_MS
+        self.n_samples: int = DEFAULT_N_SAMPLES
+        self.t_q: float = DEFAULT_T_Q
+        self.t_l: float = DEFAULT_T_L
+        self.t_block_l: float = DEFAULT_T_BLOCK
+        self.t_block_ratio: float = DEFAULT_T_BLOCK_RATIO
+        self.condition_tag: str = "lan_demo"
+
+        # Khoa phien hien hanh (chi co gia tri khi kenh GREEN)
+        self.session_key_bits: List[int] = []
+        self.session_key_fp: str = ""
+        self.session_key_seq: int = 0
+        self.last_channel_status: str = "IDLE"
+        self.last_session_summary: Optional[dict] = None
+        self.last_decrypted_path: Optional[str] = None
+
+        # Trang thai tac vu dang chay (idle | calib | bb84)
+        self._active_task: str = "idle"
+        self._hw_ready: bool = False
+        self._pending_task_cb = None
+
+        # Bien tam BB84 / Calib
+        self._reset_run_buffers()
+
+    def _reset_run_buffers(self):
+        self.alice_bits: List[int] = []
+        self.alice_bases: List[str] = []
+        self.alice_angles: List[int] = []
+        self.bob_bases: List[str] = []
+        self.bob_angles: List[int] = []
+        self.bob_adcs: List[int] = []
+        self.bob_bits: List[int] = []
+        self.bob_norm_l: List[float] = []
+        self.bob_blocked: List[int] = []
+
+        self.matched_indices: List[int] = []
+        self.sample_indices: List[int] = []
+        self.alice_remaining: List[int] = []
+        self.bob_remaining: List[int] = []
+        self.parity_pass: int = 0
+        self.parity_order: List[int] = []
+        self.parity_mismatch_queue: List[Tuple[int, int]] = []
+        self.parity_cur_left: int = 0
+        self.parity_cur_right: int = 0
+        self.parity_corrected_count: int = 0
+        self.parity_leaked_bits: int = 0
+
+        self._calib_pairs: List[Tuple[int, int]] = []
+        self._calib_samples: Dict[Tuple[int, int], List[float]] = {}
+        self._calib_map_sent: Dict[str, int] = {}
+        self._calib_wait_ms: int = DEFAULT_WAIT_MS
+
+    # ------------------------------------------------------------------
+    # CAU HINH & TRANG THAI
+    # ------------------------------------------------------------------
+
+    def is_connected(self) -> bool:
+        return self.net is not None and self.net.is_connected()
+
+    def is_busy(self) -> bool:
+        return self._active_task != "idle"
+
+    def set_role(self, role: str):
+        if role != self.role:
+            self.disconnect_lan()
+            self.role = role
+            self._revoke_key("Đã đổi vai trò trạm.")
+
+    def set_hw_mode(self, mode: str, com_port: str = ""):
+        self.hw_mode = "real" if mode == "real" else "virtual"
+        self.com_port = com_port
+        if self.is_connected():
+            self._send_hello()
+
+    def set_dark_baseline(self, med: float, sd: float):
+        self.i_dark_session = round(float(med), 2)
+        self.dark_sd = round(float(sd), 2)
+        self.dark_measured = True
+        self.log_emitted.emit(
+            f"[{self.role}] Đã lưu nền tối môi trường: I_dark = {self.i_dark_session:.1f} ADC (SD = {self.dark_sd:.1f})."
+        )
+        analysis = analyze_environment(self.i_dark_session, self.dark_sd, self.calib_2d)
+        self.calib_updated.emit(self.calib_2d or {}, analysis)
+
+    def sync_virtual_settings(self, ambient_mode: str, channel_item: str, broadcast: bool = True):
+        self.virtual_cfg.ambient_mode = ambient_mode
+        self.virtual_cfg.channel_item = channel_item
+        if broadcast and self.is_connected():
+            self._send_tcp({
+                "type": "VIRTUAL_SYNC",
+                "ambient_mode": ambient_mode,
+                "channel_item": channel_item,
+            })
+
+    def _revoke_key(self, reason: str):
+        self.session_key_bits = []
+        self.session_key_fp = ""
+        self.key_state_changed.emit(False, 0, "", reason)
+
+    def _activate_key(self, bits: List[int], reason: str):
+        self.session_key_bits = [int(b) for b in bits]
+        self.session_key_seq += 1
+        self.session_key_fp = key_fingerprint(self.session_key_bits)
+        self.key_state_changed.emit(True, len(self.session_key_bits), self.session_key_fp, reason)
+
+    # ------------------------------------------------------------------
+    # KET NOI LAN DUY TRI LIEN TUC
+    # ------------------------------------------------------------------
+
+    def connect_lan(self, ip: str, port: int):
+        self.disconnect_lan()
+        self.lan_state_changed.emit(
+            "listening" if self.role == "Alice" else "connecting",
+            f"{ip}:{port}",
+        )
+        self.log_emitted.emit(
+            f"[{self.role}] {'Mở trạm chờ kết nối LAN' if self.role == 'Alice' else 'Đang kết nối tới Alice'} tại {ip}:{port}..."
+        )
+        self.net = PersistentTcpWorker(self.role, ip, port, self)
+        self.net.listening.connect(lambda ep: self.lan_state_changed.emit("listening", ep))
+        self.net.connected.connect(self._on_tcp_connected)
+        self.net.status_note.connect(self.log_emitted.emit)
+        self.net.ping_updated.connect(self.ping_updated.emit)
+        self.net.message_received.connect(self._on_message_received)
+        self.net.error_occurred.connect(self._on_net_error)
+        self.net.disconnected.connect(self._on_net_disconnected)
+        self.net.start()
+
+    def disconnect_lan(self):
+        self.cancel_active_task()
+        if self.net is not None:
+            old = self.net
+            self.net = None
+            old.blockSignals(True)
+            old.stop()
+        self.peer_info = {}
+        self.lan_state_changed.emit("offline", "Chưa kết nối LAN")
+
+    def _on_tcp_connected(self, addr: str):
+        self.lan_state_changed.emit("connected", addr)
+        self.log_emitted.emit(f"[{self.role}] Đã ghép đôi LAN thành công với {addr}!")
+        self._send_hello()
+
+    def _on_net_error(self, msg: str):
+        self.log_emitted.emit(f"[Mạng] {msg}")
+        self.error_emitted.emit(msg)
+        if self._active_task != "idle":
+            self._finish_task("Dừng do lỗi mạng.")
+        self.lan_state_changed.emit("offline", "Lỗi kết nối")
+
+    def _on_net_disconnected(self):
+        if self._active_task != "idle":
+            self._finish_task("Kết nối LAN bị ngắt giữa chừng.")
+        self.peer_info = {}
+        self.lan_state_changed.emit("offline", "Đã ngắt kết nối LAN")
+        self.log_emitted.emit("[Mạng] Kết nối LAN với máy kia đã đóng.")
+
+    def _send_tcp(self, payload: dict) -> int:
+        if not self.is_connected() or self.net is None:
+            return 0
+        nbytes = self.net.send(payload)
+        if nbytes > 0:
+            self.packet_emitted.emit("-> TX", payload, nbytes)
+        return nbytes
+
+    def _send_hello(self):
+        self._send_tcp({
+            "type": "HELLO",
+            "role": self.role,
+            "hostname": socket.gethostname(),
+            "hw_mode": self.hw_mode,
+            "has_calib": bool(self.calib_2d),
+            "calib_at": self.calib_2d.get("calibrated_at", "") if self.calib_2d else "",
+            "ambient_mode": self.virtual_cfg.ambient_mode,
+            "channel_item": self.virtual_cfg.channel_item,
+        })
+
+    # ------------------------------------------------------------------
+    # DIEU KHIEN PHAN CUNG CHO TAC VU (CALIB / BB84)
+    # ------------------------------------------------------------------
+
+    def _stop_hw_worker(self):
+        self._hw_ready = False
+        if self.hw is not None:
+            old = self.hw
+            self.hw = None
+            old.blockSignals(True)
+            old.stop()
+
+    def _ensure_hw_started(self, on_ready_cb):
+        self._stop_hw_worker()
+        self._pending_task_cb = on_ready_cb
+        vcfg = self.virtual_cfg if self.hw_mode == "virtual" else None
+        if vcfg is None and (not self.com_port or self.com_port.startswith("(")):
+            self.error_emitted.emit("Chưa chọn cổng COM cho ESP32-C3 (hoặc hãy chuyển sang Chế độ Giả lập phần cứng).")
+            self._finish_task("Thiếu cổng COM.")
+            return
+        self.hw = HardwareSessionWorker(self.com_port, self.role, virtual_cfg=vcfg, parent=self)
+        self.hw.board_ready.connect(self._on_hw_ready)
+        self.hw.alice_angle_done.connect(self._on_alice_angle_done)
+        self.hw.bob_measure_done.connect(self._on_bob_measure_done)
+        self.hw.error_occurred.connect(self._on_hw_error)
+        self.hw.start()
+
+    def _on_hw_ready(self, supports_f1: bool):
+        self._hw_ready = True
+        mode_txt = "Sa bàn Giả lập Malus" if self.hw_mode == "virtual" else f"ESP32-C3 ({self.com_port}, F1={'CÓ' if supports_f1 else 'CŨ'})"
+        self.log_emitted.emit(f"[{self.role}] Phần cứng sẵn sàng: {mode_txt}.")
+        cb = self._pending_task_cb
+        self._pending_task_cb = None
+        if cb is not None:
+            cb()
+
+    def _on_hw_error(self, msg: str):
+        self.log_emitted.emit(f"[Phần cứng] {msg}")
+        self.error_emitted.emit(msg)
+        self._finish_task("Dừng do lỗi phần cứng.")
+
+    def cancel_active_task(self):
+        if self._active_task == "idle":
+            return
+        self._stop_hw_worker()
+        if self.is_connected():
+            self._send_tcp({"type": "TASK_ABORT"})
+        self._finish_task("Đã dừng phiên theo yêu cầu.")
+
+    def _finish_task(self, note: str = ""):
+        self._active_task = "idle"
+        self._pending_task_cb = None
+        self._stop_hw_worker()
+        self.busy_changed.emit(False, "")
+        if note:
+            self.log_emitted.emit(note)
+
+    # ------------------------------------------------------------------
+    # CHAT 2 CHE DO & TRUYEN TEP AES-256-GCM
+    # ------------------------------------------------------------------
+
+    def send_chat(self, text: str, secure: bool) -> bool:
+        clean = text.strip()
+        if not clean:
+            return False
+        if not self.is_connected():
+            self.error_emitted.emit("Cần ghép đôi kết nối LAN giữa Alice và Bob trước khi nhắn tin.")
+            return False
+
+        ts = datetime.now().strftime("%H:%M:%S")
+        if not secure:
+            self._send_tcp({"type": "CHAT_PLAIN", "sender": self.role, "text": clean, "ts": ts})
+            self.chat_message.emit({
+                "direction": "out",
+                "sender": self.role,
+                "mode": "plain",
+                "text": clean,
+                "wire_preview": f'JSON bản rõ: {{"text": "{clean}"}}',
+                "ts": ts,
+                "ok": True,
+            })
+            return True
+
+        if not self.session_key_bits:
+            self.error_emitted.emit(
+                "Chưa có khóa BB84 an toàn (Đèn Xanh)! Hãy chạy phiên tạo khóa BB84 trước khi gửi tin nhắn bảo mật."
+            )
+            return False
+
+        pkg = encrypt_text_aes_gcm(clean, self.session_key_bits)
+        self._send_tcp({
+            "type": "CHAT_ENCRYPTED",
+            "sender": self.role,
+            "key_fp": self.session_key_fp,
+            "nonce_hex": pkg["nonce_hex"],
+            "ciphertext_hex": pkg["ciphertext_hex"],
+            "ts": ts,
+        })
+        ct_short = pkg["ciphertext_hex"][:44] + ("..." if len(pkg["ciphertext_hex"]) > 44 else "")
+        self.chat_message.emit({
+            "direction": "out",
+            "sender": self.role,
+            "mode": "secure",
+            "text": clean,
+            "wire_preview": f"AES-256-GCM (khóa #{self.session_key_fp}): {ct_short}",
+            "ts": ts,
+            "ok": True,
+        })
+        self.challenge_event.emit("green_secure_msg")
+        return True
+
+    def send_secure_file(self, file_path: str) -> bool:
+        if not self.is_connected():
+            self.error_emitted.emit("Cần kết nối LAN giữa 2 máy trước khi gửi tệp.")
+            return False
+        if not self.session_key_bits:
+            self.error_emitted.emit("Chưa có khóa BB84 Đèn Xanh! Hãy tạo khóa trước khi mã hóa và gửi tệp.")
+            return False
+        if not os.path.isfile(file_path):
+            self.error_emitted.emit("Không tìm thấy tệp cần gửi.")
+            return False
+
+        try:
+            pkg = encrypt_file_aes_gcm(file_path, self.session_key_bits)
+        except Exception as e:
+            self.error_emitted.emit(f"Lỗi mã hóa tệp: {e}")
+            return False
+
+        self._send_tcp({
+            "type": "ENCRYPTED_FILE",
+            "sender": self.role,
+            "key_fp": self.session_key_fp,
+            "filename": pkg["filename"],
+            "size": pkg["size"],
+            "nonce_hex": pkg["nonce_hex"],
+            "ciphertext_hex": pkg["ciphertext_hex"],
+            "sha256_hex": pkg["sha256_hex"],
+        })
+        self.pipeline_step_changed.emit(5, False)
+        ct_short = pkg["ciphertext_hex"][:56] + "..."
+        self.file_event.emit({
+            "kind": "sent",
+            "sender": self.role,
+            "filename": pkg["filename"],
+            "size": pkg["size"],
+            "path": file_path,
+            "cipher_hex": pkg["ciphertext_hex"],
+            "cipher_preview": ct_short,
+            "sha_ok": True,
+            "key_fp": self.session_key_fp,
+        })
+        self.log_emitted.emit(
+            f"[{self.role}] Đã mã hóa AES-256-GCM và gửi tệp '{pkg['filename']}' ({pkg['size']} B). Khóa bí mật KHÔNG truyền qua mạng!"
+        )
+        self.challenge_event.emit("green_secure_msg")
+        return True
+
+    # ------------------------------------------------------------------
+    # KHOI CHAY HIEU CHUAN & BB84 (CO THE BAM TU ALICE HOAC BOB)
+    # ------------------------------------------------------------------
+
+    def start_quick_calibration(self):
+        if not self.is_connected():
+            self.error_emitted.emit("Hãy ghép đôi kết nối LAN giữa Alice và Bob trước khi quét hiệu chuẩn.")
+            return
+        if self.is_busy():
+            self.error_emitted.emit("Đang có phiên khác đang chạy.")
+            return
+
+        if self.role == "Bob":
+            self.log_emitted.emit("[Bob] Đang gửi yêu cầu Quét hiệu chuẩn 2 trạm sang Alice...")
+            self._send_tcp({"type": "CALIB_REQUEST", "i_dark": self.i_dark_session})
+            return
+
+        self._begin_alice_calibration()
+
+    def start_bb84_session(
+        self,
+        n_rounds: int,
+        wait_ms: int,
+        n_samples: int,
+        t_q: float,
+        t_l: float,
+        condition_tag: str = "lan_demo",
+    ):
+        if not self.is_connected():
+            self.error_emitted.emit("Hãy ghép đôi kết nối LAN giữa Alice và Bob trước khi tạo khóa BB84.")
+            return
+        if self.is_busy():
+            self.error_emitted.emit("Đang có phiên khác đang chạy.")
+            return
+
+        self.n_rounds = int(n_rounds)
+        self.wait_ms = int(wait_ms)
+        self.n_samples = int(n_samples)
+        self.t_q = float(t_q)
+        self.t_l = float(t_l)
+        self.condition_tag = condition_tag
+
+        if self.role == "Bob":
+            self.log_emitted.emit(f"[Bob] Gửi yêu cầu khởi chạy phiên BB84 ({self.n_rounds} lượt) sang Alice...")
+            self._send_tcp({
+                "type": "BB84_REQUEST",
+                "n_rounds": self.n_rounds,
+                "wait_ms": self.wait_ms,
+                "t_q": self.t_q,
+                "t_l": self.t_l,
+                "condition_tag": self.condition_tag,
+            })
+            return
+
+        self._begin_alice_bb84()
+
+    def _alice_resolved_angle_map(self) -> Dict[Tuple[str, int], int]:
+        amap = dict(ALICE_ANGLE_MAP)
+        if self.calib_2d and self.calib_2d.get("alice_angle_map"):
+            for k, v in self.calib_2d["alice_angle_map"].items():
+                bk, bit_k = k.split(",")
+                amap[(bk, int(bit_k))] = int(v)
+        return amap
+
+    def _begin_alice_calibration(self):
+        self._reset_run_buffers()
+        self._active_task = "calib"
+        self.busy_changed.emit(True, "Hiệu chuẩn nhanh 2 trạm")
+        self.pipeline_step_changed.emit(0, False)
+
+        amap = self._alice_resolved_angle_map()
+        base_pairs = [
+            (amap[("+", 0)], 0),
+            (amap[("+", 1)], 0),
+            (amap[("x", 0)], 45),
+            (amap[("x", 1)], 45),
+        ]
+        self._calib_pairs = base_pairs * 2
+        self._calib_wait_ms = max(250, self.wait_ms)
+        self._calib_map_sent = {f"{k[0]},{k[1]}": v for k, v in amap.items()}
+        self.progress_changed.emit(0, len(self._calib_pairs), "Đang chuẩn bị phần cứng hiệu chuẩn...")
+
+        def _send_init():
+            self.log_emitted.emit(
+                f"[Alice] Quét hiệu chuẩn nhanh {len(self._calib_pairs)} bước (0°/45° sáng-tối)..."
+            )
+            self._send_tcp({
+                "type": "CALIB_INIT",
+                "pairs": [[a, b] for a, b in self._calib_pairs],
+                "wait_ms": self._calib_wait_ms,
+                "alice_angle_map": self._calib_map_sent,
+            })
+
+        self._ensure_hw_started(_send_init)
+
+    def _begin_alice_bb84(self):
+        self._reset_run_buffers()
+        self._active_task = "bb84"
+        self.busy_changed.emit(True, f"Tạo khóa BB84 ({self.n_rounds} lượt)")
+        self.pipeline_step_changed.emit(0, False)
+        self.progress_changed.emit(0, self.n_rounds, "Đang chuẩn bị phần cứng...")
+
+        amap = self._alice_resolved_angle_map()
+        self.alice_bits = [random.randint(0, 1) for _ in range(self.n_rounds)]
+        self.alice_bases = [random.choice(["+", "x"]) for _ in range(self.n_rounds)]
+        self.alice_angles = [amap[(b, v)] for b, v in zip(self.alice_bases, self.alice_bits)]
+
+        def _send_init():
+            self.log_emitted.emit(
+                f"[Alice] Khởi chạy BB84 {self.n_rounds} lượt | Q ≤ {self.t_q:.0f}%, L ≥ {self.t_l * 100:.0f}%..."
+            )
+            self._send_tcp({
+                "type": "SESSION_INIT",
+                "n_rounds": self.n_rounds,
+                "wait_ms": self.wait_ms,
+                "t_q": self.t_q,
+                "t_l": self.t_l,
+                "t_block_l": self.t_block_l,
+                "t_block_ratio": self.t_block_ratio,
+                "condition_tag": self.condition_tag,
+                "alice_hw_mode": self.hw_mode,
+            })
+
+        self._ensure_hw_started(_send_init)
+
+    # ------------------------------------------------------------------
+    # XU LY GOI TIN DEN
+    # ------------------------------------------------------------------
+
+    def _on_message_received(self, msg: dict, nbytes: int):
+        self.packet_emitted.emit("<- RX", msg, nbytes)
+        mtype = msg.get("type")
+
+        if mtype == "HELLO":
+            self.peer_info = {
+                "role": msg.get("role", ""),
+                "hostname": msg.get("hostname", "Peer"),
+                "hw_mode": msg.get("hw_mode", "virtual"),
+                "has_calib": bool(msg.get("has_calib")),
+                "calib_at": msg.get("calib_at", ""),
+            }
+            self.peer_info_updated.emit(self.peer_info)
+            self.log_emitted.emit(
+                f"[Ghép đôi] Máy kia: {self.peer_info['role']} ({self.peer_info['hostname']}) · "
+                f"{'Phần cứng thật' if self.peer_info['hw_mode'] == 'real' else 'Chế độ Giả lập'}."
+            )
+            # Neu Alice co calib_2d ma Bob chua co (hoac nguoc lai), dong bo luon
+            if self.calib_2d and not self.peer_info["has_calib"]:
+                self._send_tcp({"type": "CALIB_SYNC", "calib_2d": self.calib_2d})
+            return
+
+        if mtype == "CALIB_SYNC":
+            new_cal = msg.get("calib_2d")
+            if isinstance(new_cal, dict):
+                save_calib_2d(new_cal)
+                self.calib_2d = new_cal
+                if not self.dark_measured and "i_dark_cal" in new_cal:
+                    self.i_dark_session = float(new_cal["i_dark_cal"])
+                analysis = analyze_environment(self.i_dark_session, self.dark_sd, self.calib_2d)
+                self.calib_updated.emit(self.calib_2d, analysis)
+                self.log_emitted.emit("[Hiệu chuẩn] Đã tự động đồng bộ calib_2d.json từ máy kia.")
+            return
+
+        if mtype == "VIRTUAL_SYNC":
+            self.virtual_cfg.ambient_mode = str(msg.get("ambient_mode", self.virtual_cfg.ambient_mode))
+            self.virtual_cfg.channel_item = str(msg.get("channel_item", self.virtual_cfg.channel_item))
+            return
+
+        if mtype == "TASK_ABORT":
+            if self._active_task != "idle":
+                self._finish_task("[Mạng] Máy kia đã dừng phiên hiện tại.")
+            return
+
+        if mtype == "CHAT_PLAIN":
+            txt = str(msg.get("text", ""))
+            sender = str(msg.get("sender", "Peer"))
+            ts = str(msg.get("ts", datetime.now().strftime("%H:%M:%S")))
+            self.chat_message.emit({
+                "direction": "in",
+                "sender": sender,
+                "mode": "plain",
+                "text": txt,
+                "wire_preview": f'JSON bản rõ: {{"text": "{txt}"}}',
+                "ts": ts,
+                "ok": True,
+            })
+            return
+
+        if mtype == "CHAT_ENCRYPTED":
+            sender = str(msg.get("sender", "Peer"))
+            ts = str(msg.get("ts", datetime.now().strftime("%H:%M:%S")))
+            ct_hex = str(msg.get("ciphertext_hex", ""))
+            nonce_hex = str(msg.get("nonce_hex", ""))
+            ct_short = ct_hex[:44] + ("..." if len(ct_hex) > 44 else "")
+            if not self.session_key_bits:
+                self.chat_message.emit({
+                    "direction": "in",
+                    "sender": sender,
+                    "mode": "secure",
+                    "text": "[Không giải mã được — máy này chưa có khóa BB84 hợp lệ]",
+                    "wire_preview": f"AES-256-GCM: {ct_short}",
+                    "ts": ts,
+                    "ok": False,
+                })
+                return
+            try:
+                plain = decrypt_text_aes_gcm(ct_hex, nonce_hex, self.session_key_bits)
+                self.chat_message.emit({
+                    "direction": "in",
+                    "sender": sender,
+                    "mode": "secure",
+                    "text": plain,
+                    "wire_preview": f"AES-256-GCM (đã xác thực GCM): {ct_short}",
+                    "ts": ts,
+                    "ok": True,
+                })
+                self.challenge_event.emit("green_secure_msg")
+            except Exception as e:
+                self.chat_message.emit({
+                    "direction": "in",
+                    "sender": sender,
+                    "mode": "secure",
+                    "text": f"[Từ chối giải mã AES-GCM — sai khóa hoặc gói tin bị sửa! ({e})]",
+                    "wire_preview": f"AES-256-GCM: {ct_short}",
+                    "ts": ts,
+                    "ok": False,
+                })
+            return
+
+        if mtype == "ENCRYPTED_FILE":
+            self._on_encrypted_file_received(msg)
+            return
+
+        if mtype == "FILE_ACK":
+            ok = bool(msg.get("sha256_match"))
+            self.log_emitted.emit(
+                f"[{self.role}] Máy kia xác nhận đã giải mã tệp (SHA-256 {'KHỚP 100%' if ok else 'LỆCH'})."
+            )
+            return
+
+        # --- CALIBRATION ---
+        if self.role == "Alice" and mtype == "CALIB_REQUEST":
+            if not self.is_busy():
+                self._begin_alice_calibration()
+            return
+        if self.role == "Bob" and mtype == "CALIB_INIT":
+            self._bob_on_calib_init(msg)
+            return
+        if self.role == "Alice" and mtype == "CALIB_READY":
+            self._alice_start_calib_step(0)
+            return
+        if self.role == "Bob" and mtype == "CALIB_STEP":
+            self._bob_on_calib_step(int(msg["step"]), int(msg["alice_angle"]), int(msg["bob_angle"]))
+            return
+        if self.role == "Alice" and mtype == "CALIB_ACK":
+            step_idx = int(msg["step"])
+            self.progress_changed.emit(step_idx + 1, len(self._calib_pairs), f"Hiệu chuẩn bước {step_idx + 1}/{len(self._calib_pairs)}")
+            self._alice_start_calib_step(step_idx + 1)
+            return
+        if self.role == "Alice" and mtype == "CALIB_DONE":
+            self._alice_on_calib_done(msg)
+            return
+
+        # --- BB84 ---
+        if self.role == "Alice" and mtype == "BB84_REQUEST":
+            if not self.is_busy():
+                self.n_rounds = int(msg.get("n_rounds", self.n_rounds))
+                self.wait_ms = int(msg.get("wait_ms", self.wait_ms))
+                self.t_q = float(msg.get("t_q", self.t_q))
+                self.t_l = float(msg.get("t_l", self.t_l))
+                self.condition_tag = str(msg.get("condition_tag", self.condition_tag))
+                self._begin_alice_bb84()
+            return
+        if self.role == "Bob" and mtype == "SESSION_INIT":
+            self._bob_on_session_init(msg)
+            return
+        if self.role == "Alice" and mtype == "SESSION_READY":
+            self._alice_start_next_round(0)
+            return
+        if self.role == "Bob" and mtype == "ROUND_READY":
+            sim_a = msg.get("_sim_alice_angle")
+            self._bob_on_round_ready(int(msg["round"]), int(sim_a) if sim_a is not None else None)
+            return
+        if self.role == "Alice" and mtype == "ROUND_ACK":
+            r_idx = int(msg["round"])
+            self.progress_changed.emit(r_idx + 1, self.n_rounds, f"Đo BB84 lượt {r_idx + 1}/{self.n_rounds}")
+            self._alice_start_next_round(r_idx + 1)
+            return
+        if self.role == "Alice" and mtype == "BASES":
+            self._alice_on_bob_bases(msg)
+            return
+        if self.role == "Bob" and mtype == "SIFT_AND_SAMPLE":
+            self._bob_on_sift_and_sample(msg)
+            return
+        if self.role == "Alice" and mtype == "CHANNEL_CHECK":
+            self._alice_on_channel_check(msg)
+            return
+        if self.role == "Bob" and mtype == "PARITY_BLOCKS":
+            self._bob_on_parity_blocks(msg)
+            return
+        if self.role == "Alice" and mtype == "PARITY_ASK":
+            self._alice_on_parity_ask(msg)
+            return
+        if self.role == "Bob" and mtype == "PARITY_ANS":
+            self._bob_on_parity_ans(msg)
+            return
+        if self.role == "Alice" and mtype == "PARITY_NEXT":
+            self._alice_send_parity_blocks(int(msg["pass_num"]))
+            return
+        if self.role == "Alice" and mtype == "PARITY_DONE":
+            self._alice_on_parity_done(msg)
+            return
+        if self.role == "Alice" and mtype == "TN5_AUDIT_REQ":
+            self._send_tcp({
+                "type": "TN5_AUDIT_DATA",
+                "alice_bases": self.alice_bases,
+                "alice_bits": self.alice_bits,
+                "alice_angles": self.alice_angles,
+            })
+            return
+        if self.role == "Bob" and mtype == "TN5_AUDIT_DATA":
+            self._bob_write_tn5_csv(msg)
+            return
+
+    # ------------------------------------------------------------------
+    # CALIBRATION FLOW
+    # ------------------------------------------------------------------
+
+    def _alice_start_calib_step(self, step_idx: int):
+        if step_idx >= len(self._calib_pairs):
+            self.log_emitted.emit("[Alice] Đã quét xong 8 bước, chờ Bob tính bảng hiệu chuẩn...")
+            return
+        if step_idx == 0:
+            self.pipeline_step_changed.emit(1, False)
+        a_ang, _ = self._calib_pairs[step_idx]
+        self.angle_updated.emit("Alice", a_ang)
+        if self.hw:
+            self.hw.enqueue_alice_angle(step_idx, a_ang)
+
+    def _bob_on_calib_init(self, msg: dict):
+        self._reset_run_buffers()
+        self._active_task = "calib"
+        self.busy_changed.emit(True, "Hiệu chuẩn nhanh 2 trạm")
+        self._calib_pairs = [(int(a), int(b)) for a, b in msg["pairs"]]
+        self._calib_wait_ms = int(msg.get("wait_ms", DEFAULT_WAIT_MS))
+        self._calib_map_sent = dict(msg.get("alice_angle_map") or {})
+        self.progress_changed.emit(0, len(self._calib_pairs), "Đang mở cảm biến Bob...")
+
+        def _ready():
+            self.log_emitted.emit(
+                f"[Bob] Bắt đầu quét {len(self._calib_pairs)} bước hiệu chuẩn (I_dark = {self.i_dark_session:.1f})..."
+            )
+            self._send_tcp({"type": "CALIB_READY", "i_dark": self.i_dark_session})
+
+        self._ensure_hw_started(_ready)
+
+    def _bob_on_calib_step(self, step_idx: int, a_ang: int, b_ang: int):
+        if step_idx == 0:
+            self.pipeline_step_changed.emit(1, False)
+        self.angle_updated.emit("Bob", b_ang)
+        if self.hw:
+            sim_a = a_ang if self.hw_mode == "virtual" else None
+            self.hw.enqueue_bob_measure(step_idx, b_ang, self._calib_wait_ms, n_samples=self.n_samples, sim_alice_angle=sim_a)
+
+    def _alice_on_calib_done(self, msg: dict):
+        new_calib = msg.get("calib_2d")
+        if isinstance(new_calib, dict):
+            save_calib_2d(new_calib)
+            self.calib_2d = new_calib
+            self.i_dark_session = float(new_calib.get("i_dark_cal", self.i_dark_session))
+            analysis = analyze_environment(self.i_dark_session, self.dark_sd, self.calib_2d)
+            self.calib_updated.emit(self.calib_2d, analysis)
+        self.pipeline_step_changed.emit(5, False)
+        self._finish_task("[Alice] Hoàn tất hiệu chuẩn đồng bộ 2 trạm và đã lưu calib_2d.json!")
+
+    # ------------------------------------------------------------------
+    # BB84 HARDWARE / VIRTUAL FLOW
+    # ------------------------------------------------------------------
+
+    def _alice_start_next_round(self, r_idx: int):
+        if r_idx >= self.n_rounds:
+            self.log_emitted.emit("[Alice] Đã phát xong toàn bộ các lượt ánh sáng. Chờ Bob gửi cơ sở để Sifting...")
+            return
+        if r_idx == 0:
+            self.pipeline_step_changed.emit(1, False)
+        ang = self.alice_angles[r_idx]
+        self.angle_updated.emit("Alice", ang)
+        if self.hw:
+            self.hw.enqueue_alice_angle(r_idx, ang)
+
+    def _on_alice_angle_done(self, r_idx: int):
+        if self._active_task == "calib":
+            a_ang, b_ang = self._calib_pairs[r_idx]
+            self._send_tcp({"type": "CALIB_STEP", "step": r_idx, "alice_angle": a_ang, "bob_angle": b_ang})
+            return
+        payload: Dict[str, object] = {"type": "ROUND_READY", "round": r_idx}
+        # Chi gui goc mo phong khi CA HAI tram dang o che do Gia lap (khong bao gio gui khi chay phan cung that!)
+        if self.hw_mode == "virtual" and self.peer_info.get("hw_mode") == "virtual":
+            payload["_sim_alice_angle"] = self.alice_angles[r_idx]
+        self._send_tcp(payload)
+
+    def _bob_on_session_init(self, msg: dict):
+        self._reset_run_buffers()
+        self._active_task = "bb84"
+        self.n_rounds = int(msg["n_rounds"])
+        self.wait_ms = int(msg["wait_ms"])
+        self.t_q = float(msg["t_q"])
+        self.t_l = float(msg["t_l"])
+        self.t_block_l = float(msg.get("t_block_l", DEFAULT_T_BLOCK))
+        self.t_block_ratio = float(msg.get("t_block_ratio", DEFAULT_T_BLOCK_RATIO))
+        self.condition_tag = str(msg.get("condition_tag", "lan_demo"))
+        self.busy_changed.emit(True, f"Đo BB84 ({self.n_rounds} lượt)")
+        self.pipeline_step_changed.emit(0, False)
+        self.progress_changed.emit(0, self.n_rounds, "Đang mở cảm biến Bob...")
+
+        self.bob_bases = [random.choice(["+", "x"]) for _ in range(self.n_rounds)]
+        self.bob_angles = [BOB_ANGLE_MAP[b] for b in self.bob_bases]
+
+        def _ready():
+            self.log_emitted.emit(
+                f"[Bob] Sẵn sàng đo {self.n_rounds} lượt | I_dark = {self.i_dark_session:.1f} | Mẫu/lượt = {self.n_samples}"
+            )
+            self._send_tcp({"type": "SESSION_READY", "n_rounds": self.n_rounds, "i_dark": self.i_dark_session})
+
+        self._ensure_hw_started(_ready)
+
+    def _bob_on_round_ready(self, r_idx: int, sim_alice_angle: Optional[int]):
+        if r_idx == 0:
+            self.pipeline_step_changed.emit(1, False)
+        ang = self.bob_angles[r_idx]
+        self.angle_updated.emit("Bob", ang)
+        if self.hw:
+            sim_a = sim_alice_angle if self.hw_mode == "virtual" else None
+            self.hw.enqueue_bob_measure(r_idx, ang, self.wait_ms, n_samples=self.n_samples, sim_alice_angle=sim_a)
+
+    def _on_bob_measure_done(self, r_idx: int, adc_med: int):
+        if self._active_task == "calib":
+            a_ang, b_ang = self._calib_pairs[r_idx]
+            self._calib_samples.setdefault((a_ang, b_ang), []).append(float(adc_med))
+            self.progress_changed.emit(r_idx + 1, len(self._calib_pairs), f"Hiệu chuẩn bước {r_idx + 1}/{len(self._calib_pairs)}")
+            self._send_tcp({"type": "CALIB_ACK", "step": r_idx, "adc": adc_med})
+            done_total = sum(len(v) for v in self._calib_samples.values())
+            if done_total >= len(self._calib_pairs):
+                amap = {}
+                for k, v in self._calib_map_sent.items():
+                    bk, bit_k = k.split(",")
+                    amap[(bk, int(bit_k))] = int(v)
+                new_calib = compute_quick_calib_2d(
+                    self._calib_samples,
+                    self.i_dark_session,
+                    alice_map=amap or None,
+                    wait_ms=self._calib_wait_ms,
+                    existing_calib=self.calib_2d,
+                )
+                save_calib_2d(new_calib)
+                self.calib_2d = new_calib
+                analysis = analyze_environment(self.i_dark_session, self.dark_sd, new_calib)
+                self.calib_updated.emit(new_calib, analysis)
+                self._send_tcp({"type": "CALIB_DONE", "calib_2d": new_calib})
+                self.pipeline_step_changed.emit(5, False)
+                self._finish_task("[Bob] Hoàn tất quét hiệu chuẩn & đã đồng bộ calib_2d.json sang Alice!")
+            return
+
+        ang = self.bob_angles[r_idx]
+        b_bit, norm_l, is_blk = decode_bob_2d(
+            adc_med, ang, self.i_dark_session, self.calib_2d, t_block_override=self.t_block_l
+        )
+        self.bob_adcs.append(adc_med)
+        self.bob_bits.append(b_bit)
+        self.bob_norm_l.append(norm_l)
+        self.bob_blocked.append(is_blk)
+        self.progress_changed.emit(r_idx + 1, self.n_rounds, f"Đo BB84 lượt {r_idx + 1}/{self.n_rounds}")
+        self._send_tcp({"type": "ROUND_ACK", "round": r_idx})
+
+        if len(self.bob_bits) == self.n_rounds:
+            blocked_ratio = sum(self.bob_blocked) / self.n_rounds if self.n_rounds else 0.0
+            self.log_emitted.emit(f"[Bob] Đo đủ {self.n_rounds} lượt. Gửi danh sách cơ sở (+/×) để lọc khóa (Sifting)...")
+            self._send_tcp({
+                "type": "BASES",
+                "bob_bases": self.bob_bases,
+                "blocked_ratio": round(blocked_ratio, 4),
+            })
+
+    # ------------------------------------------------------------------
+    # SIFTING, QBER + L, PARITY
+    # ------------------------------------------------------------------
+
+    def _alice_on_bob_bases(self, msg: dict):
+        self.pipeline_step_changed.emit(2, False)
+        self.bob_bases = list(msg["bob_bases"])
+        blocked_ratio = float(msg.get("blocked_ratio", 0.0))
+        alice_sifted, _, matched = sift_keys(
+            self.alice_bases, self.bob_bases, self.alice_bits, [0] * len(self.alice_bits)
+        )
+        self.matched_indices = matched
+        n_sift = len(alice_sifted)
+        if n_sift < 4:
+            self.error_emitted.emit("Số bit trùng cơ sở quá ít để kiểm tra kênh.")
+            self._finish_task("Dừng: số bit sifted quá ít.")
+            return
+
+        k = min(n_sift, max(4, round(n_sift * 0.25)))
+        self.sample_indices = sorted(random.sample(range(n_sift), k))
+        sample_set = set(self.sample_indices)
+        self.alice_remaining = [alice_sifted[i] for i in range(n_sift) if i not in sample_set]
+        sample_bits = [alice_sifted[i] for i in self.sample_indices]
+
+        self.log_emitted.emit(
+            f"[Alice] Lọc khóa (Sifting): giữ {n_sift}/{self.n_rounds} bit trùng cơ sở. "
+            f"Trích {k} bit mẫu kiểm tra QBER & mức sáng L..."
+        )
+        self._send_tcp({
+            "type": "SIFT_AND_SAMPLE",
+            "matched_indices": matched,
+            "sample_indices": self.sample_indices,
+            "alice_sample_bits": sample_bits,
+            "blocked_ratio": blocked_ratio,
+        })
+
+    def _bob_on_sift_and_sample(self, msg: dict):
+        self.pipeline_step_changed.emit(2, False)
+        self.matched_indices = [int(i) for i in msg["matched_indices"]]
+        self.sample_indices = [int(i) for i in msg["sample_indices"]]
+        alice_sample_bits = [int(b) for b in msg["alice_sample_bits"]]
+        blocked_ratio = float(msg.get("blocked_ratio", 0.0))
+
+        bob_sifted = [self.bob_bits[i] for i in self.matched_indices]
+        bob_norm_sifted = [self.bob_norm_l[i] for i in self.matched_indices]
+
+        # Lap mang gia lap alice_sifted chi dung tai sample_indices de tinh metric
+        alice_placeholder = [0] * len(bob_sifted)
+        for idx_sift, a_bit in zip(self.sample_indices, alice_sample_bits):
+            alice_placeholder[idx_sift] = a_bit
+
+        res = calculate_qber_and_L(
+            alice_placeholder, bob_sifted, bob_norm_sifted, sample_indices=self.sample_indices
+        )
+        qber = float(res["qber_percent"])
+        mean_l = float(res["mean_L_bit0"])
+        self.bob_remaining = list(res["bob_remaining"])  # type: ignore[arg-type]
+
+        status, status_vi = classify_channel(
+            qber, mean_l, blocked_ratio, t_q=self.t_q, t_l=self.t_l,
+            t_block_ratio=self.t_block_ratio, t_block_l=self.t_block_l,
+        )
+        case = identify_channel_case(status, qber, mean_l, blocked_ratio, self.t_q, self.t_l, self.i_dark_session, self.calib_2d)
+        self.last_channel_status = status
+
+        summary = {
+            "status": status,
+            "status_vi": status_vi,
+            "qber": qber,
+            "mean_l": mean_l,
+            "blocked_ratio": blocked_ratio,
+            "n_rounds": self.n_rounds,
+            "n_sifted": len(bob_sifted),
+            "n_sample": len(self.sample_indices),
+            "n_remaining": len(self.bob_remaining),
+            "t_q": self.t_q,
+            "t_l": self.t_l,
+            "condition": self.condition_tag,
+            **case,
+        }
+        self.last_session_summary = summary
+        self.channel_result.emit(summary)
+
+        self._send_tcp({
+            "type": "CHANNEL_CHECK",
+            "status": status,
+            "status_vi": status_vi,
+            "qber": qber,
+            "mean_l": mean_l,
+            "blocked_ratio": blocked_ratio,
+            "n_sifted": len(bob_sifted),
+            "n_remaining": len(self.bob_remaining),
+            "case": case,
+        })
+
+        if status == "RED":
+            self.pipeline_step_changed.emit(2, True)
+            self._revoke_key("Phát hiện bất thường phân cực (Eve) — Đèn Đỏ!")
+            if case["code"] == "RED_EVE_22_5":
+                self.challenge_event.emit("red_eve_22_5")
+            else:
+                self.challenge_event.emit("red_eve_45")
+            self._finish_task(f"[Bob] {case['title']} -> ĐÃ HỦY KHÓA!")
+        elif status == "YELLOW":
+            self.pipeline_step_changed.emit(2, True)
+            self.challenge_event.emit("yellow_obstacle")
+            self._finish_task(f"[Bob] {case['title']} -> Tạm dừng phiên.")
+        else:
+            self.log_emitted.emit(
+                f"[Bob] ĐÈN XANH (QBER={qber:.1f}%, L={mean_l * 100:.0f}%). Đang chờ Alice gửi Parity sửa lỗi bit..."
+            )
+
+    def _alice_on_channel_check(self, msg: dict):
+        status = str(msg["status"])
+        qber = float(msg["qber"])
+        mean_l = float(msg["mean_l"])
+        blocked_ratio = float(msg.get("blocked_ratio", 0.0))
+        case = dict(msg.get("case") or identify_channel_case(status, qber, mean_l, blocked_ratio, self.t_q, self.t_l, self.i_dark_session, self.calib_2d))
+        self.last_channel_status = status
+
+        summary = {
+            "status": status,
+            "status_vi": str(msg.get("status_vi", "")),
+            "qber": qber,
+            "mean_l": mean_l,
+            "blocked_ratio": blocked_ratio,
+            "n_rounds": self.n_rounds,
+            "n_sifted": int(msg.get("n_sifted", len(self.matched_indices))),
+            "n_remaining": len(self.alice_remaining),
+            "t_q": self.t_q,
+            "t_l": self.t_l,
+            "condition": self.condition_tag,
+            **case,
+        }
+        self.last_session_summary = summary
+        self.channel_result.emit(summary)
+
+        if status == "RED":
+            self.pipeline_step_changed.emit(2, True)
+            self._revoke_key("Phát hiện bất thường phân cực (Eve) — Đèn Đỏ!")
+            if case["code"] == "RED_EVE_22_5":
+                self.challenge_event.emit("red_eve_22_5")
+            else:
+                self.challenge_event.emit("red_eve_45")
+            self._finish_task(f"[Alice] {case['title']} -> ĐÃ HỦY KHÓA VÀ CHẶN GỬI TIN MẬT!")
+            return
+        if status == "YELLOW":
+            self.pipeline_step_changed.emit(2, True)
+            self.challenge_event.emit("yellow_obstacle")
+            self._finish_task(f"[Alice] {case['title']} -> Tạm dừng.")
+            return
+
+        self.pipeline_step_changed.emit(3, False)
+        self.log_emitted.emit(
+            f"[Alice] ĐÈN XANH (QBER={qber:.1f}%, L={mean_l * 100:.0f}%). Bắt đầu sửa lỗi Parity ({len(self.alice_remaining)} bit)..."
+        )
+        self._alice_send_parity_blocks(1)
+
+    def _alice_send_parity_blocks(self, pass_num: int):
+        self.parity_pass = pass_num
+        self.parity_order = permute_indices(len(self.alice_remaining), pass_num)
+        blocks = compute_block_parities(self.alice_remaining, self.parity_order, block_size=PARITY_BLOCK_SIZE)
+        self._send_tcp({
+            "type": "PARITY_BLOCKS",
+            "pass_num": pass_num,
+            "blocks": [[s, e, p] for s, e, p in blocks],
+        })
+
+    def _bob_on_parity_blocks(self, msg: dict):
+        self.pipeline_step_changed.emit(3, False)
+        self.parity_pass = int(msg["pass_num"])
+        self.parity_order = permute_indices(len(self.bob_remaining), self.parity_pass)
+        self.parity_mismatch_queue = []
+        for s, e, a_par in msg["blocks"]:
+            b_par = parity_of([self.bob_remaining[i] for i in self.parity_order[s:e]])
+            self.parity_leaked_bits += 1
+            if b_par != int(a_par):
+                self.parity_mismatch_queue.append((int(s), int(e)))
+        self._bob_advance_parity()
+
+    def _bob_advance_parity(self):
+        if self.parity_mismatch_queue:
+            self.parity_cur_left, self.parity_cur_right = self.parity_mismatch_queue.pop(0)
+            if self.parity_cur_right - self.parity_cur_left <= 1:
+                idx = self.parity_order[self.parity_cur_left]
+                self.bob_remaining[idx] = 1 - self.bob_remaining[idx]
+                self.parity_corrected_count += 1
+                self._bob_advance_parity()
+                return
+            mid = (self.parity_cur_left + self.parity_cur_right) // 2
+            self._send_tcp({"type": "PARITY_ASK", "left": self.parity_cur_left, "right": mid})
+            return
+
+        if self.parity_pass < PARITY_MAX_PASSES:
+            self._send_tcp({"type": "PARITY_NEXT", "pass_num": self.parity_pass + 1})
+            return
+
+        self.pipeline_step_changed.emit(4, False)
+        self._activate_key(
+            self.bob_remaining,
+            f"Khóa BB84 sẵn sàng ({len(self.bob_remaining)} bit · sửa Parity {self.parity_corrected_count} bit)",
+        )
+        self._send_tcp({
+            "type": "PARITY_DONE",
+            "corrected_bits": self.parity_corrected_count,
+            "leaked_parity_bits": self.parity_leaked_bits,
+        })
+        self.pipeline_step_changed.emit(5, False)
+        self._finish_task(
+            f"[Bob] Tạo khóa AES-256-GCM thành công (mã nhận diện #{self.session_key_fp}, sửa {self.parity_corrected_count} bit)! "
+            "Bây giờ có thể nhắn tin và gửi tệp bảo mật."
+        )
+
+    def _alice_on_parity_ask(self, msg: dict):
+        left, right = int(msg["left"]), int(msg["right"])
+        a_par = parity_of([self.alice_remaining[i] for i in self.parity_order[left:right]])
+        self._send_tcp({"type": "PARITY_ANS", "left": left, "right": right, "parity": a_par})
+
+    def _bob_on_parity_ans(self, msg: dict):
+        left, mid = int(msg["left"]), int(msg["right"])
+        a_par = int(msg["parity"])
+        b_par = parity_of([self.bob_remaining[i] for i in self.parity_order[left:mid]])
+        self.parity_leaked_bits += 1
+        if a_par != b_par:
+            self.parity_cur_right = mid
+        else:
+            self.parity_cur_left = mid
+
+        if self.parity_cur_right - self.parity_cur_left <= 1:
+            idx = self.parity_order[self.parity_cur_left]
+            self.bob_remaining[idx] = 1 - self.bob_remaining[idx]
+            self.parity_corrected_count += 1
+            self._bob_advance_parity()
+        else:
+            new_mid = (self.parity_cur_left + self.parity_cur_right) // 2
+            self._send_tcp({"type": "PARITY_ASK", "left": self.parity_cur_left, "right": new_mid})
+
+    def _alice_on_parity_done(self, msg: dict):
+        fixed = int(msg.get("corrected_bits", 0))
+        self.parity_corrected_count = fixed
+        self.pipeline_step_changed.emit(4, False)
+        self._activate_key(
+            self.alice_remaining,
+            f"Khóa BB84 sẵn sàng ({len(self.alice_remaining)} bit · Bob sửa {fixed} bit)",
+        )
+        self.pipeline_step_changed.emit(5, False)
+        self._finish_task(
+            f"[Alice] Tạo khóa AES-256-GCM thành công (mã nhận diện #{self.session_key_fp})! "
+            "Hai máy đã mở khóa Nhắn tin mật & Gửi tệp bảo mật."
+        )
+
+    # ------------------------------------------------------------------
+    # GIAI MA TEP & XUAT TN5 CSV
+    # ------------------------------------------------------------------
+
+    def _on_encrypted_file_received(self, msg: dict):
+        safe_name = os.path.basename(msg["filename"]) or "tep_nhan.bin"
+        nonce = bytes.fromhex(msg["nonce_hex"])
+        ciphertext = bytes.fromhex(msg["ciphertext_hex"])
+        expected_sha = str(msg["sha256_hex"])
+        sender = str(msg.get("sender", "Peer"))
+
+        if not self.session_key_bits:
+            self.file_event.emit({
+                "kind": "error",
+                "sender": sender,
+                "filename": safe_name,
+                "error": "Chưa có khóa BB84 hợp lệ để giải mã tệp.",
+            })
+            return
+
+        try:
+            dec_bytes = decrypt_bytes_aes_gcm(ciphertext, nonce, safe_name, self.session_key_bits)
+        except Exception as e:
+            self.file_event.emit({
+                "kind": "error",
+                "sender": sender,
+                "filename": safe_name,
+                "error": f"Giải mã AES-256-GCM thất bại (khóa không khớp hoặc gói tin bị sửa): {e}",
+            })
+            self._send_tcp({"type": "FILE_ACK", "sha256_match": False})
+            return
+
+        actual_sha = hashlib.sha256(dec_bytes).hexdigest()
+        sha_ok = actual_sha == expected_sha
+        recv_dir = os.path.join(ROOT_DIR, "received_files")
+        os.makedirs(recv_dir, exist_ok=True)
+        out_path = os.path.join(recv_dir, safe_name)
+        with open(out_path, "wb") as f:
+            f.write(dec_bytes)
+        self.last_decrypted_path = out_path
+        self._send_tcp({"type": "FILE_ACK", "sha256_match": sha_ok})
+
+        ct_short = msg["ciphertext_hex"][:56] + "..."
+        self.file_event.emit({
+            "kind": "received",
+            "sender": sender,
+            "filename": safe_name,
+            "size": len(dec_bytes),
+            "path": out_path,
+            "cipher_hex": msg["ciphertext_hex"],
+            "cipher_preview": ct_short,
+            "sha_ok": sha_ok,
+            "key_fp": self.session_key_fp,
+        })
+        self.log_emitted.emit(
+            f"[{self.role}] Đã giải mã tệp '{safe_name}' ({len(dec_bytes)} B) · SHA-256 {'KHỚP 100%' if sha_ok else 'LỆCH'} -> received_files/{safe_name}"
+        )
+
+    def request_tn5_export(self):
+        if self.role != "Bob" or not self.last_session_summary:
+            self.error_emitted.emit("Chỉ trạm Bob sau khi hoàn thành phiên BB84 mới xuất được bảng TN5 12 cột.")
+            return
+        if not self.is_connected():
+            self.error_emitted.emit("Cần còn kết nối LAN với Alice để lấy dữ liệu đối chiếu 12 cột.")
+            return
+        self._send_tcp({"type": "TN5_AUDIT_REQ"})
+
+    def _bob_write_tn5_csv(self, msg: dict):
+        alice_bases = msg["alice_bases"]
+        alice_bits = msg["alice_bits"]
+        alice_angles = msg["alice_angles"]
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        out_dir = os.path.join(ROOT_DIR, "data", f"{ts}_tn5_{self.condition_tag}")
+        os.makedirs(out_dir, exist_ok=True)
+        raw_path = os.path.join(out_dir, "raw.csv")
+        sample_set = {self.matched_indices[i] for i in self.sample_indices if i < len(self.matched_indices)}
+        with open(raw_path, "w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow([
+                "round", "alice_basis", "alice_bit", "alice_angle",
+                "bob_basis", "bob_angle", "adc_median", "bob_bit",
+                "norm_L", "is_blocked", "basis_match", "is_sample",
+            ])
+            for i in range(len(self.bob_bits)):
+                w.writerow([
+                    i + 1, alice_bases[i], alice_bits[i], alice_angles[i],
+                    self.bob_bases[i], self.bob_angles[i], self.bob_adcs[i], self.bob_bits[i],
+                    self.bob_norm_l[i], self.bob_blocked[i],
+                    int(alice_bases[i] == self.bob_bases[i]), int(i in sample_set),
+                ])
+        self.log_emitted.emit(f"[TN5] Đã xuất bảng 12 cột tại: {raw_path}")
+        self.tn5_saved.emit(raw_path)
