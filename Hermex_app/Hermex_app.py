@@ -5,7 +5,48 @@ Chay:
 """
 import argparse
 import os
+import shutil
+import subprocess
 import sys
+
+
+def _ensure_qt_environment() -> None:
+    """Neu dang chay bang Python thieu PyQt6 (vd: 3.15), tu dong chuyen sang Python 3.14-3.11 da cai du."""
+    try:
+        import PyQt6.QtGui  # noqa: F401
+        import PyQt6.QtWidgets  # noqa: F401
+        return
+    except ModuleNotFoundError:
+        pass
+
+    if os.environ.get("HERMEX_REEXEC") != "1":
+        py_launcher = shutil.which("py")
+        if py_launcher:
+            for ver in ("-3.14", "-3.13", "-3.12", "-3.11"):
+                try:
+                    probe = subprocess.run(
+                        [py_launcher, ver, "-c", "import PyQt6.QtGui, PyQt6.QtWidgets"],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=5,
+                    )
+                    if probe.returncode == 0:
+                        env = dict(os.environ)
+                        env["HERMEX_REEXEC"] = "1"
+                        res = subprocess.run([py_launcher, ver, os.path.abspath(__file__)] + sys.argv[1:], env=env)
+                        sys.exit(res.returncode)
+                except Exception:
+                    pass
+
+    print(
+        "[HERMEX] Khong tim thay PyQt6.QtGui/QtWidgets trong Python hien tai.\n"
+        "Hay chay bang Python 3.14 hoac cai thu vien: py -3.14 -m pip install -r requirements.txt",
+        file=sys.stderr,
+    )
+    sys.exit(1)
+
+
+_ensure_qt_environment()
 
 # Ho tro chay truc tiep 'python Hermex_app/Hermex_app.py' tu thu muc goc hoac trong Hermex_app/
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
