@@ -53,13 +53,13 @@ class ChatPanelWidget(QWidget):
         lbl_m.setObjectName("FieldLabel")
         tb_lay.addWidget(lbl_m)
 
-        self.btn_plain = QPushButton("🔓 Nhắn tin thường (Không mã hóa)")
+        self.btn_plain = QPushButton("Nhắn thường (Dễ bị đọc trộm)")
         self.btn_plain.setCheckable(True)
         self.btn_plain.setChecked(True)
         self.btn_plain.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_plain.clicked.connect(lambda: self._set_mode(False))
 
-        self.btn_secure = QPushButton("🔒 Bảo mật bằng khóa BB84 (AES-256-GCM)")
+        self.btn_secure = QPushButton("Nhắn mật (Khóa BB84)")
         self.btn_secure.setCheckable(True)
         self.btn_secure.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_secure.clicked.connect(lambda: self._set_mode(True))
@@ -68,9 +68,9 @@ class ChatPanelWidget(QWidget):
         tb_lay.addWidget(self.btn_secure)
         tb_lay.addStretch(1)
 
-        self.key_pill = QLabel("Chưa có khóa BB84 · Chạy tạo khóa để mở chat mật")
+        self.key_pill = QLabel("Chưa có khóa · Hãy tạo khóa ở Tab 1")
         self.key_pill.setStyleSheet(
-            "background: #FFF9DB; color: #080B33; border: 1.5px solid #080B33; "
+            "background: #FFF9DB; color: #080B33; border: 2px solid #080B33; "
             "border-radius: 0px; padding: 4px 10px; font-size: 11.5px; font-weight: 800;"
         )
         tb_lay.addWidget(self.key_pill)
@@ -98,17 +98,17 @@ class ChatPanelWidget(QWidget):
         cc_lay.addWidget(self.scroll, stretch=1)
 
         self._add_system_note(
-            "Mẹo trải nghiệm: Hãy thử gửi 1 tin nhắn ở chế độ 'Nhắn tin thường' trước và nhìn sang ô 'Kẻ nghe lén Eve' bên phải — "
-            "sau đó tạo khóa BB84 (Đèn Xanh) rồi bật chế độ 'Bảo mật BB84' để so sánh sự khác biệt!"
+            "Mẹo: Thử gửi 1 tin 'Nhắn thường' trước rồi nhìn sang ô 'Kẻ nghe lén Eve' bên phải — "
+            "sau đó tạo khóa BB84 và bật 'Nhắn mật' để thấy tin biến thành mã khóa!"
         )
 
         # Thanh nhap tin nhan + dinh kem tep
         comp_row = QHBoxLayout()
         comp_row.setSpacing(6)
-        self.attach_btn = QPushButton("📎 Gửi tệp mật (AES)")
-        self.attach_btn.setObjectName("SoftBtn")
+        self.attach_btn = QPushButton("Gửi file mật")
+        self.attach_btn.setObjectName("SoftCobaltBtn")
         self.attach_btn.setEnabled(False)
-        self.attach_btn.setToolTip("Chọn Ảnh / PDF / TXT để mã hóa bằng khóa BB84 và gửi qua mạng LAN")
+        self.attach_btn.setToolTip("Chọn Ảnh / PDF / TXT để khóa bằng BB84 và gửi qua mạng LAN")
         self.attach_btn.clicked.connect(self._choose_and_send_file)
 
         self.input_edit = QLineEdit()
@@ -133,7 +133,7 @@ class ChatPanelWidget(QWidget):
         ec_lay.setSpacing(8)
 
         e_hdr = QHBoxLayout()
-        e_title = QLabel("👁 GÓC NHÌN KẺ NGHE LÉN (EVE) TRÊN WI-FI / LAN")
+        e_title = QLabel("KẺ NGHE LÉN (EVE) TRÊN MẠNG THẤY GÌ?")
         e_title.setObjectName("DarkCardEyebrow")
         clr_btn = QPushButton("Xóa")
         clr_btn.setStyleSheet(
@@ -146,8 +146,7 @@ class ChatPanelWidget(QWidget):
         ec_lay.addLayout(e_hdr)
 
         e_desc = QLabel(
-            "Ô này mô phỏng đúng dữ liệu đi qua sóng Wi-Fi / dây mạng LAN. "
-            "Tin nhắn thường sẽ lộ nguyên văn; còn tin/tệp mã hóa BB84 chỉ là chuỗi mã ngẫu nhiên vô nghĩa với Eve."
+            "Tin nhắn thường lộ nguyên chữ; tin nhắn mật chỉ hiện chuỗi mã ngẫu nhiên không đọc được."
         )
         e_desc.setWordWrap(True)
         e_desc.setStyleSheet("color: #B8C3F8; font-size: 11.5px;")
@@ -208,19 +207,19 @@ class ChatPanelWidget(QWidget):
         self._has_key = active
         self.attach_btn.setEnabled(active and self.ctrl.is_connected())
         if active:
-            self.key_pill.setText(f"🔒 Khóa BB84 #{fp} ({n_bits} bit -> AES-256)")
+            self.key_pill.setText(f"Đã có khóa #{fp} ({n_bits} bit · AES-256)")
             self.key_pill.setStyleSheet(
-                "background: #DCFCE7; color: #065F46; border: 1px solid #10B981; "
-                "border-radius: 7px; padding: 4px 10px; font-size: 11.5px; font-weight: 800;"
+                "background: #DCFCE7; color: #065F46; border: 2px solid #080B33; "
+                "border-radius: 0px; padding: 4px 10px; font-size: 11.5px; font-weight: 800;"
             )
             self._secure_mode = True
-            self._add_system_note(f"✅ {reason} — Đã tự động chuyển sang chế độ Nhắn tin & Gửi tệp BẢO MẬT BB84!")
+            self._add_system_note(f"✅ {reason} — Đã bật sẵn chế độ Nhắn mật!")
         else:
             self._secure_mode = False
-            self.key_pill.setText("🔓 Chưa có khóa BB84 (hoặc khóa đã bị hủy)")
+            self.key_pill.setText("Chưa có khóa · Bật Nhắn thường hoặc tạo lại khóa")
             self.key_pill.setStyleSheet(
-                "background: #FEE2E2; color: #991B1B; border: 1px solid #F87171; "
-                "border-radius: 7px; padding: 4px 10px; font-size: 11.5px; font-weight: 800;"
+                "background: #FEE2E2; color: #991B1B; border: 2px solid #080B33; "
+                "border-radius: 0px; padding: 4px 10px; font-size: 11.5px; font-weight: 800;"
             )
             if reason:
                 self._add_system_note(f"🛑 {reason}")
@@ -241,8 +240,8 @@ class ChatPanelWidget(QWidget):
         lbl.setWordWrap(True)
         lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl.setStyleSheet(
-            "background: #F1F5F9; color: #475569; border-radius: 8px; "
-            "padding: 6px 10px; font-size: 11.5px;"
+            "background: #EEF1FC; color: #232A52; border: 1px solid #CBD3EB; border-radius: 0px; "
+            "padding: 6px 10px; font-size: 11.5px; font-weight: 600;"
         )
         self._insert_widget(lbl)
 

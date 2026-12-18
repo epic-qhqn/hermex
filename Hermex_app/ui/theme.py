@@ -108,19 +108,39 @@ QPushButton#TopSegBtn:checked {
     font-weight: 800;
 }
 
-QPushButton#TopUtilBtn {
+QPushButton#TopUtilBtn, QToolButton#TopUtilBtn {
     background-color: #131C7A;
     color: #FFD43B;
     border: 1.5px solid #3B47B8;
     border-radius: 0px;
-    padding: 5px 9px;
+    padding: 5px 10px;
     font-size: 11.5px;
     font-weight: 700;
 }
-QPushButton#TopUtilBtn:hover {
+QPushButton#TopUtilBtn:hover, QToolButton#TopUtilBtn:hover {
     background-color: #FFD43B;
     color: #080B33;
     border-color: #FFD43B;
+}
+QToolButton#TopUtilBtn::menu-indicator {
+    image: none;
+    width: 0px;
+}
+QMenu {
+    background-color: #FFFFFF;
+    color: #080B33;
+    border: 2px solid #080B33;
+    border-radius: 0px;
+    padding: 4px;
+    font-weight: 700;
+}
+QMenu::item {
+    padding: 7px 14px;
+    border-radius: 0px;
+}
+QMenu::item:selected {
+    background-color: #FFD43B;
+    color: #080B33;
 }
 
 QLabel#LanChipOk {
@@ -437,6 +457,95 @@ QPushButton#HelpQBtn {
 QPushButton#HelpQBtn:hover {
     background-color: #FFFFFF;
     color: #2B2FE8;
+}
+
+/* Game HUD, Nut bam va Con dau vuong vuc sac net */
+QFrame#GameDockCard {
+    background-color: #FFFFFF;
+    border: 2px solid #080B33;
+    border-radius: 0px;
+}
+QFrame#GameHudBar {
+    background-color: #080B33;
+    border: 2px solid #FFD43B;
+    border-radius: 0px;
+}
+QPushButton#GamePlusBtn {
+    background-color: #ECFFF9;
+    color: #080B33;
+    border: 2px solid #080B33;
+    border-bottom: 4px solid #080B33;
+    border-radius: 0px;
+    padding: 10px 12px;
+    font-size: 13px;
+    font-weight: 800;
+}
+QPushButton#GamePlusBtn:checked {
+    background-color: #00E5A8;
+    color: #080B33;
+}
+QPushButton#GameCrossBtn {
+    background-color: #FFFBEB;
+    color: #080B33;
+    border: 2px solid #080B33;
+    border-bottom: 4px solid #080B33;
+    border-radius: 0px;
+    padding: 10px 12px;
+    font-size: 13px;
+    font-weight: 800;
+}
+QPushButton#GameCrossBtn:checked {
+    background-color: #FFD43B;
+    color: #080B33;
+}
+QPushButton#StampGreenBtn {
+    background-color: #00E5A8;
+    color: #080B33;
+    border: 2px solid #080B33;
+    border-bottom: 4px solid #080B33;
+    border-radius: 0px;
+    padding: 10px 10px;
+    font-weight: 800;
+}
+QPushButton#StampGreenBtn:hover { background-color: #6FE3B4; }
+QPushButton#StampYellowBtn {
+    background-color: #FFD43B;
+    color: #080B33;
+    border: 2px solid #080B33;
+    border-bottom: 4px solid #080B33;
+    border-radius: 0px;
+    padding: 10px 10px;
+    font-weight: 800;
+}
+QPushButton#StampYellowBtn:hover { background-color: #FFE47A; }
+QPushButton#StampRedBtn {
+    background-color: #FF2E55;
+    color: #FFFFFF;
+    border: 2px solid #080B33;
+    border-bottom: 4px solid #080B33;
+    border-radius: 0px;
+    padding: 10px 10px;
+    font-weight: 800;
+}
+QPushButton#StampRedBtn:hover { background-color: #B00E37; }
+QPushButton#ScenarioPill {
+    background-color: #0F175E;
+    color: #D7DFFF;
+    border: 1.5px solid #3C4BB8;
+    border-radius: 0px;
+    padding: 5px 9px;
+    font-size: 11.5px;
+    font-weight: 700;
+}
+QPushButton#ScenarioPill:hover {
+    border-color: #FFD43B;
+    color: #FFFFFF;
+}
+QPushButton#ScenarioPill:checked {
+    background-color: #FFD43B;
+    color: #080B33;
+    border-color: #FFD43B;
+    font-weight: 800;
 }
 
 QProgressBar#LaserProgress {

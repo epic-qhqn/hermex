@@ -280,12 +280,19 @@ class TestHermexV3(unittest.TestCase):
                 win.tabs.setCurrentIndex(tab_idx)
                 QCoreApplication.processEvents()
             self.assertEqual(win.tabs.count(), 3)
-            self.assertEqual(len(win.bench_3d.parts), 32)
+            self.assertIsNotNone(win.bench_2d)
             self.assertEqual(win.backdrop._bg.upper(), "#B00E37")
 
             win.btn_role_bob.click()
             QCoreApplication.processEvents()
             self.assertEqual(win.backdrop._bg.upper(), "#1F2FBF")
+
+            # Bat Tab Nhat ky ky thuat qua action trong Menu Ky thuat
+            win.act_logs_tab.setChecked(True)
+            win._toggle_logs_tab(True)
+            self.assertEqual(win.tabs.count(), 4)
+            win._toggle_logs_tab(False)
+            self.assertEqual(win.tabs.count(), 3)
 
             circ_dlg = CircuitDiagramsDialog(win)
             circ_dlg.show()
@@ -298,10 +305,58 @@ class TestHermexV3(unittest.TestCase):
             stem_dlg.close()
 
             insp_dlg = Model3DInspectorDialog(win)
+            self.assertEqual(len(insp_dlg.parts), 32)
             insp_dlg.show()
             QCoreApplication.processEvents()
             insp_dlg.close()
 
+            win.close()
+        finally:
+            if os.path.isfile(settings_tmp):
+                os.remove(settings_tmp)
+
+    def test_06_game_campaign_and_solo_demo(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
+            settings_tmp = tf.name
+        try:
+            win = MainWindow(initial_role="alice", settings_path=settings_tmp, initial_mode="learn")
+            win.show()
+            win.tabs.setCurrentIndex(1)
+            QCoreApplication.processEvents()
+
+            gc = win.game_ctrl
+            gc.start_current_level()
+            # Test chong chap 50/50 khi lech co so & bat dung bit khi trung co so
+            gc.select_bob_basis("+")
+            gc._on_photon_hit_bob(45, "x", 0, False)
+            self.assertEqual(gc.bits_caught, 0)
+            for _ in range(8):
+                gc._on_photon_hit_bob(0, "+", 0, False)
+            self.assertEqual(gc.phase, "inspect")
+            gc.submit_verdict("GREEN")
+            self.assertEqual(gc.phase, "result")
+            self.assertEqual(gc.hearts, 3)
+            self.assertGreater(gc.score, 100)
+
+            # Test Man 4 Bay diem mu Eve 22.5
+            gc.level_idx = 3
+            from Hermex_app.ui.bb84_game import CAMPAIGN_LEVELS
+            gc.active_spec = CAMPAIGN_LEVELS[3]
+            gc.start_current_level()
+            gc._enter_inspect_phase()
+            gc.submit_verdict("GREEN")  # Sap bay 22.5!
+            self.assertEqual(gc.hearts, 2)
+
+            # Choi lai man 4 va tom dung Eve
+            gc.start_current_level()
+            gc._enter_inspect_phase()
+            gc.submit_verdict("RED")
+            self.assertEqual(gc.hearts, 2)
+
+            # Test Solo 1-click sandbox (1 cua so tu ghep LAN noi bo)
+            win.tabs.setCurrentIndex(0)
+            win.start_solo_sandbox()
+            self.assertTrue(_pump_until(lambda: win.ctrl.is_connected(), timeout_s=5.0))
             win.close()
         finally:
             if os.path.isfile(settings_tmp):

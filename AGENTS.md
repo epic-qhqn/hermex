@@ -13,7 +13,7 @@
 - `Hermex_app/`: Ứng dụng PyQt6 trung tâm (**Hermex Studio v3**):
   - `Hermex_app.py`: Điểm khởi chạy chính (`--role alice|bob`, `--mode learn|lab`).
   - `core/`: Tầng nghiệp vụ gồm `qkd_engine.py` (BB84, Parity, AES-256-GCM), `calibration.py` (`calib_2d.json`, phân tích môi trường), `hardware.py` (ESP32-C3 thật & Sa bàn Giả lập Malus `VirtualBenchConfig`), `lan_transport.py` (UDP Auto-Discovery cổng `5051`, TCP duy trì liên tục cổng `5050`, Heartbeat & Chẩn đoán Firewall), `protocol_session.py` (state machine đa nhiệm).
-  - `ui/`: Giao diện 2 tông Đỏ Alice (`#B00E37`) / Xanh Bob (`#1F2FBF`) vuông vức sắc nét, 3 tab gồm `main_window.py`, `theme.py`, `optical_bench_3d.py` (`QOpenGLWidget` Lát cắt 3D GPU 60 FPS xoay đồng bộ + hộp thoại đủ 32 chi tiết), `circuit_viewer.py` (xem 4 sơ đồ SVG + bảng BOM), `help_coach.py` (hướng dẫn nổi theo bước có Skip/ẩn + nút `?` + `StemMiniLabDialog`), `calibration_wizard.py` (Trợ lý 3 bước + thanh PWM Laser), `chat_panel.py` (Nhắn tin Thường vs BB84 + góc nhìn Eve).
+  - `ui/`: Giao diện Hybrid 2 tông Đỏ Alice (`#B00E37`) / Xanh Bob (`#1F2FBF`) vuông vức 100% (`border-radius: 0px`), cột trái gọn 3 bước (giữ rõ IP/LAN + nút `Thử 1 mình`), bên phải 3 tab mặc định (`Sa bàn & Tạo khóa` dùng `optical_bench_2d.py` 2 vòng kính xoay 60 FPS + hạt photon bay; `Chơi Game 4 Màn` trong `bb84_game.py` kết hợp Hứng photon & Đóng dấu bắt Eve 22,5°; `Nhắn tin mật` trong `chat_panel.py`). Công cụ nâng cao (`calibration_wizard.py`, `circuit_viewer.py` xem 4 SVG + BOM, `optical_bench_3d.py` OpenGL 32 chi tiết, `help_coach.py` Mini-Lab, Tab Nhật ký) gom gọn vào menu `⚙ Kỹ thuật ▾`.
   - `assets/`: Chứa `hermex_model_3d.json` (mesh 3D 32 chi tiết) và `diagrams/` (4 sơ đồ SVG mạch điện chuẩn).
 - `web/`: Trang thuyết trình HTML/CSS/JS tĩnh và trình xem 3D WebGL nâng cấp (`mo-hinh-3d.html`, `js/mo-hinh.js`, `js/mo-hinh-data.js`, `css/mo-hinh.css`).
 - `firmware/`: Mã nguồn Arduino cho ESP32-C3 Super Mini (`hermex_alice_esp32c3/`, `hermex_bob_esp32c3/`, giao thức Serial `115200` baud).
@@ -27,7 +27,7 @@
 - **Mở ứng dụng (2 cửa sổ trên cùng 1 máy hoặc 2 máy LAN)**:
   - Máy Alice: `py -3.14 Hermex_app/Hermex_app.py --role alice`
   - Máy Bob: `py -3.14 Hermex_app/Hermex_app.py --role bob`
-- **Chạy kiểm thử tích hợp v3 (5 bài test: 3D, Malus 5 tình huống, AES text, LAN 2 trạm + Eve 22,5°, GUI 3 tab + SVG + OpenGL)**:
+- **Chạy kiểm thử tích hợp v3 (6 bài test: 3D, Malus 5 tình huống, AES text, LAN 2 trạm + Eve 22,5°, GUI 2D + SVG + OpenGL 3D, Chiến dịch Game 4 màn & Thử 1 mình)**:
   - `py -3.14 test/test_hermex_v3.py`
 - **Xem mô hình 3D WebGL toàn màn hình**: Mở `web/mo-hinh-3d.html` trên trình duyệt.
 

@@ -20,33 +20,33 @@ from PyQt6.QtWidgets import (
 COACH_STEPS = [
     (
         "lan",
-        "Bước 1 · Ghép đôi 2 máy LAN (hoặc chọn Giả lập)",
-        "Máy Alice bấm 'Mở trạm chờ LAN'. Máy Bob chọn tên Alice tự dò trong Wi-Fi (hoặc bấm 'Cùng máy') rồi kết nối. Có thể bật nút 'Sơ đồ mạch' trên thanh trên để xem chi tiết đi dây C1815 & LM393.",
+        "Mẹo bắt đầu",
+        "Có 1 máy? Bấm ngay nút vàng bên trái để chơi thử. Có 2 máy? Mở ở cả 2 bên rồi bấm 'Nối 2 máy'.",
     ),
     (
         "calib",
-        "Bước 2 · Tự hiệu chuẩn ánh sáng phòng (~6 giây)",
-        "Bấm 'Hiệu chuẩn 3 bước' để trừ nền sáng phòng học và lưu bảng calib_2d.json cho 2 góc 0°/45°. Nếu đã hiệu chuẩn sẵn ở phòng này, bạn có thể bấm Skip để đo khóa ngay.",
+        "Đã nối xong!",
+        "Bây giờ hãy chọn tình huống đặt vào tia sáng rồi bấm 'Bắt đầu tạo khóa'.",
     ),
     (
         "bb84",
-        "Bước 3 · Đang phát & đo ánh sáng phân cực BB84",
-        "Alice xoay kính 0°/90° (+) hoặc 45°/135° (×). Khi góc 45° đi qua kính 0° (chồng chập/lệch cơ sở), cường độ còn 50% nên kết quả ngẫu nhiên! Mỗi lượt: xoay servo → tắt Laser đọc nền tối → bật Laser đọc độ sáng thực.",
+        "Đang bắn tia laser...",
+        "Nhìn 2 vòng kính đang xoay trên sa bàn: mỗi lượt đo cả lúc tắt đèn và lúc bật đèn để chống nhiễu.",
     ),
     (
         "result_green",
-        "Bước 4 · ĐÈN XANH — Kênh an toàn, khóa AES-256 đã mở!",
-        "Tỷ lệ lỗi QBER thấp và độ sáng L đạt ngưỡng. Hai máy đã sửa nốt bit lệch bằng Parity và băm SHA-256 (khóa KHÔNG đi qua Wi-Fi). Hãy qua tab 'Nhắn tin & Gửi tệp' để thử nhắn tin mật!",
+        "Đèn Xanh — Đường truyền an toàn!",
+        "Khóa bí mật đã sẵn sàng (không đi qua Wi-Fi). Sang ngay tab 'Nhắn tin mật' để gửi tin khóa chặt!",
     ),
     (
         "result_red",
-        "Bước 4 · ĐÈN ĐỎ — Phát hiện nghe lén (kể cả góc điểm mù 22,5°)!",
-        "Kính phân cực lạ ở khe giữa làm tăng QBER (20–50%) hoặc làm tụt mức sáng L dưới ngưỡng (78%) tại góc 22,5° (cos⁴ 22,5° ≈ 73%). Hệ thống đã HỦY KHÓA ngay và khóa nút gửi mật.",
+        "Đèn Đỏ — Phát hiện có kính nghe lén!",
+        "Lỗi tăng hoặc Độ sáng rớt dưới 78% (kể cả góc 22,5°). Hệ thống đã tự hủy khóa để bảo vệ tin!",
     ),
     (
         "result_yellow",
-        "Bước 4 · ĐÈN VÀNG — Vật cản che ngang tia sáng",
-        "Mức sáng L tụt dưới 24% do tay/giấy che kín tia, không phải kính nghe lén Eve. Hãy bỏ vật cản và chạy lại phiên tạo khóa.",
+        "Đèn Vàng — Có vật cản che tia",
+        "Ánh sáng bị tay hoặc giấy che gần hết (< 24%), không phải gián điệp. Bỏ vật cản rồi chạy lại nhé!",
     ),
 ]
 

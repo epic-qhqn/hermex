@@ -46,9 +46,9 @@ class LiveLdrSparkline(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = float(self.width()), float(self.height())
-        p.setPen(QPen(QColor("#29378F"), 1.2))
+        p.setPen(QPen(QColor("#29378F"), 1.5))
         p.setBrush(QColor("#090E2E"))
-        p.drawRoundedRect(QRectF(0.5, 0.5, w - 1, h - 1), 9, 9)
+        p.drawRect(QRectF(0.5, 0.5, w - 1, h - 1))
 
         # Cac duong moc ngang 1000 / 2000 / 3000
         p.setFont(QFont("JetBrains Mono", 8))
@@ -109,7 +109,7 @@ class CalibrationWizardDialog(QDialog):
         self._dark_worker: Optional[DarkMeasureWorker] = None
         self._suggested_profile: str = "hall"
 
-        self.setWindowTitle("Trợ lý Lấy thông số Môi trường & Hiệu chuẩn 2D")
+        self.setWindowTitle("Đo ánh sáng phòng học (3 bước nhanh)")
         self.resize(740, 620)
         self._build_ui()
         self._refresh_analysis()
@@ -123,7 +123,7 @@ class CalibrationWizardDialog(QDialog):
         root.setContentsMargins(16, 14, 16, 14)
         root.setSpacing(12)
 
-        hdr = QLabel("HIỆU CHUẨN ÁNH SÁNG MÔI TRƯỜNG (3 BƯỚC ĐƠN GIẢN)")
+        hdr = QLabel("ĐO ÁNH SÁNG PHÒNG (3 BƯỚC NHANH)")
         hdr.setObjectName("SectionTitle")
         root.addWidget(hdr)
 
