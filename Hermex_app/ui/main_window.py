@@ -1,8 +1,6 @@
-"""Cua so chinh Hermex Studio v3: Bo cuc Hybrid gon gang + Sa ban 2D xoay kinh + Game 4 Man + Menu Ky thuat."""
+"""Cua so chinh HERMEX Studio: Dao guong Alice <-> Bob, gon khong ngoac thua, Hotspot 1 cham, Game Pixel Art & AES."""
 from datetime import datetime
 import json
-import os
-import random
 import socket
 from typing import Dict, List, Optional
 
@@ -33,11 +31,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from ..core.calibration import (
-    SETTINGS_PATH,
-    load_settings,
-    save_settings_role,
-)
+from ..core.calibration import SETTINGS_PATH, load_settings, save_settings_role
 from ..core.hardware import (
     VIRTUAL_AMBIENT_PRESETS,
     VIRTUAL_CHANNEL_ITEMS,
@@ -59,13 +53,15 @@ from ..core.qkd_engine import (
     DEFAULT_WAIT_MS,
     ENVIRONMENT_PROFILES,
 )
-from .bb84_game import BB84GameController
+from ..core.wifi_hotspot import HotspotInfo, HotspotWorker
 from .calibration_wizard import CalibrationWizardDialog
 from .chat_panel import ChatPanelWidget
 from .circuit_viewer import CircuitDiagramsDialog
 from .help_coach import ConceptHelpButton, StemMiniLabDialog
 from .optical_bench_2d import OpticalBench2DWidget
 from .optical_bench_3d import Model3DInspectorDialog
+from .pixel_game import PixelGameWidget
+from .pixel_sprites import get_icon
 from .theme import (
     HERMEX_SHARP_QSS,
     HermexLogoWidget,
@@ -84,32 +80,29 @@ def _find_free_localhost_port() -> int:
 
 
 class LanDiagnosticsDialog(QDialog):
-    """Hop kiem tra ket noi mang 2 may LAN va lenh mo cong Windows Firewall."""
+    """Kiem tra ket noi mang 2 may va lenh mo cong Firewall."""
 
     def __init__(self, role: str, ip_text: str, port: int, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Kiểm tra mạng LAN 2 máy & Tường lửa")
-        self.resize(620, 440)
+        self.setWindowTitle("Sửa lỗi mạng")
+        self.resize(580, 420)
         res = run_lan_diagnostics(role, ip_text, port)
         self._ps_cmd = str(res["firewall_ps_command"])
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 14, 14, 14)
-        lay.setSpacing(10)
-
-        h = QLabel(f"KẾT QUẢ KIỂM TRA MẠNG ({role.upper()} · Cổng {port})")
+        lay.setSpacing(8)
+        h = QLabel(f"KIỂM TRA MẠNG · {role.upper()}")
         h.setObjectName("SidebarHeading")
         lay.addWidget(h)
 
-        icon_map = {"ok": "✓", "warn": "!", "error": "✕", "info": "i"}
         bg_map = {"ok": "#E8FFF4", "warn": "#FFF9DB", "error": "#FFE5EA", "info": "#F4F6FD"}
         for chk in res["checks"]:
-            lvl = chk["level"]
             box = QFrame()
-            box.setStyleSheet(f"QFrame {{ background: {bg_map.get(lvl, '#F4F6FD')}; border: 2px solid #080B33; }}")
+            box.setStyleSheet(f"QFrame {{ background: {bg_map.get(chk['level'], '#F4F6FD')}; border: 2px solid #080B33; }}")
             bl = QVBoxLayout(box)
-            bl.setContentsMargins(10, 7, 10, 7)
-            t = QLabel(f"[{icon_map.get(lvl, '•')}] {chk['title']}")
+            bl.setContentsMargins(10, 6, 10, 6)
+            t = QLabel(chk["title"])
             t.setStyleSheet("font-weight: 800; color: #080B33; border: none;")
             d = QLabel(chk["detail"])
             d.setWordWrap(True)
@@ -122,10 +115,10 @@ class LanDiagnosticsDialog(QDialog):
         fw_box.setObjectName("SoftBox")
         fl = QVBoxLayout(fw_box)
         fl.setContentsMargins(10, 8, 10, 8)
-        fl.addWidget(QLabel("Nếu 2 máy khác nhau không thấy nhau, mở PowerShell (Admin) dán lệnh này:"))
+        fl.addWidget(QLabel("Nếu 2 máy vẫn không thấy nhau, dán lệnh này vào PowerShell:"))
         cmd_edit = QLineEdit(self._ps_cmd)
         cmd_edit.setReadOnly(True)
-        copy_btn = QPushButton("Chép lệnh mở cổng Firewall")
+        copy_btn = QPushButton("Sao chép lệnh")
         copy_btn.setObjectName("SoftCobaltBtn")
         copy_btn.clicked.connect(self._copy_cmd)
         fl.addWidget(cmd_edit)
@@ -144,7 +137,7 @@ class LanDiagnosticsDialog(QDialog):
         cb = QApplication.clipboard()
         if cb is not None:
             cb.setText(self._ps_cmd)
-        QMessageBox.information(self, "Đã chép", "Đã sao chép lệnh mở cổng Firewall.")
+        QMessageBox.information(self, "Đã sao chép", "Đã chép lệnh mở cổng Firewall.")
 
 
 class MainWindow(QMainWindow):
@@ -159,9 +152,11 @@ class MainWindow(QMainWindow):
         self._initial_role = initial_role
         self._ui_mode = "lab" if initial_mode == "lab" else "learn"
         self._packet_count = 0
-        self._show_logs_tab = False
-        self._pending_solo_action: Optional[str] = None  # "start_bb84" | None
+        self._pending_solo_action: Optional[str] = None
         self._solo_peer: Optional[HermexSessionController] = None
+        self._hotspot_worker: Optional[HotspotWorker] = None
+        self._hotspot_on: bool = False
+        self._last_ports_snapshot: List[str] = []
         self._completed_challenges: Dict[str, bool] = {
             "green_secure_msg": False,
             "yellow_obstacle": False,
@@ -174,10 +169,15 @@ class MainWindow(QMainWindow):
         self._listener: Optional[LanDiscoveryListener] = None
         self._detect_worker: Optional[AutoDetectComWorker] = None
 
-        self.setWindowTitle("HERMEX Studio — Trải nghiệm Khóa Lượng Tử Ánh Sáng BB84")
+        # Tu dong do cam ESP32 nen khi bat che do Mach that (Plug-and-Play)
+        self._esp_watch_timer = QTimer(self)
+        self._esp_watch_timer.setInterval(2500)
+        self._esp_watch_timer.timeout.connect(self._watch_esp32_hotplug)
+
+        self.setWindowTitle("HERMEX")
         self.setWindowIcon(build_hermex_icon())
-        self.resize(1340, 820)
-        self.setMinimumSize(1040, 660)
+        self.resize(1320, 810)
+        self.setMinimumSize(1020, 660)
         self.setStyleSheet(HERMEX_SHARP_QSS)
 
         self._build_ui()
@@ -185,7 +185,7 @@ class MainWindow(QMainWindow):
         self._restore_initial_state()
 
     # ------------------------------------------------------------------
-    # XAY DUNG GIAO DIEN HYBRID GON GANG · VUONG VUC SAC NET
+    # XAY DUNG GIAO DIEN GON SACH · DAO GUONG ALICE <-> BOB
     # ------------------------------------------------------------------
     def _build_ui(self):
         self.backdrop = RoleBackdrop()
@@ -195,105 +195,115 @@ class MainWindow(QMainWindow):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        # === TOP BAR NAVY + VIEN VANG (TOI GIAN CHI 4 CUM) ===
+        # === TOP BAR TOI GIAN (KHONG MO NGOAC, ICON PIXEL THAY EMOJI) ===
         top_bar = QFrame()
         top_bar.setObjectName("TopBar")
-        top_bar.setFixedHeight(62)
-        tb = QHBoxLayout(top_bar)
-        tb.setContentsMargins(14, 8, 14, 8)
-        tb.setSpacing(8)
+        top_bar.setFixedHeight(60)
+        self.top_bar_lay = QHBoxLayout(top_bar)
+        self.top_bar_lay.setContentsMargins(14, 8, 14, 8)
+        self.top_bar_lay.setSpacing(8)
 
-        tb.addWidget(HermexLogoWidget())
+        self.brand_box = QWidget()
+        bb_l = QHBoxLayout(self.brand_box)
+        bb_l.setContentsMargins(0, 0, 0, 0)
+        bb_l.setSpacing(8)
+        bb_l.addWidget(HermexLogoWidget())
         b_title = QLabel("HERMEX")
         b_title.setObjectName("BrandTitle")
-        tb.addWidget(b_title)
-        b_sub = QLabel("Khóa ánh sáng BB84")
-        b_sub.setObjectName("BrandSub")
-        tb.addWidget(b_sub)
-        tb.addSpacing(4)
+        bb_l.addWidget(b_title)
 
-        # Vai tro Alice / Bob
-        role_seg = QFrame()
-        role_seg.setObjectName("RoleSegment")
-        rl = QHBoxLayout(role_seg)
+        self.role_seg = QFrame()
+        self.role_seg.setObjectName("RoleSegment")
+        rl = QHBoxLayout(self.role_seg)
         rl.setContentsMargins(2, 2, 2, 2)
         rl.setSpacing(2)
-        self.btn_role_alice = QPushButton("Máy Alice (Gửi)")
+        self.btn_role_alice = QPushButton("Alice")
+        self.btn_role_alice.setIcon(get_icon("laptop_red"))
         self.btn_role_alice.setObjectName("RoleSegAlice")
         self.btn_role_alice.setCheckable(True)
         self.btn_role_alice.setChecked(True)
-        self.btn_role_bob = QPushButton("Máy Bob (Nhận)")
+        self.btn_role_bob = QPushButton("Bob")
+        self.btn_role_bob.setIcon(get_icon("laptop_blue"))
         self.btn_role_bob.setObjectName("RoleSegBob")
         self.btn_role_bob.setCheckable(True)
         rl.addWidget(self.btn_role_alice)
         rl.addWidget(self.btn_role_bob)
-        tb.addWidget(role_seg)
 
-        tb.addStretch(1)
-
-        self.lan_chip = QLabel("Chưa nối · Bấm Thử 1 mình hoặc Nối 2 máy")
+        self.lan_chip = QLabel("Sẵn sàng")
         self.lan_chip.setObjectName("LanChipOff")
-        tb.addWidget(self.lan_chip)
 
-        self.btn_minilab = QPushButton("? Khám phá")
+        self.util_box = QWidget()
+        ul = QHBoxLayout(self.util_box)
+        ul.setContentsMargins(0, 0, 0, 0)
+        ul.setSpacing(6)
+
+        self.btn_minilab = QPushButton("Khám phá")
+        self.btn_minilab.setIcon(get_icon("gem_gold"))
         self.btn_minilab.setObjectName("TopUtilBtn")
         self.btn_minilab.clicked.connect(lambda: self._open_minilab_dialog(0))
-        tb.addWidget(self.btn_minilab)
+        ul.addWidget(self.btn_minilab)
 
-        # Nut Menu Ky thuat gom moi thu chuyen sau vao 1 cho gon mat
         self.btn_tech_menu = QToolButton()
         self.btn_tech_menu.setObjectName("TopUtilBtn")
-        self.btn_tech_menu.setText("⚙ Kỹ thuật ▾")
+        self.btn_tech_menu.setIcon(get_icon("gear"))
+        self.btn_tech_menu.setText(" Cài đặt")
+        self.btn_tech_menu.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.btn_tech_menu.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         tech_menu = QMenu(self.btn_tech_menu)
 
-        self.act_lab_mode = QAction("Hiện bảng chỉnh KHKT (ms, PWM, Xuất CSV)", self, checkable=True)
+        self.act_lab_mode = QAction("Chế độ KHKT", self, checkable=True)
         self.act_lab_mode.setChecked(self._ui_mode == "lab")
         self.act_lab_mode.triggered.connect(lambda on: self._set_ui_mode("lab" if on else "learn"))
         tech_menu.addAction(self.act_lab_mode)
 
-        act_calib = QAction("Đo ánh sáng phòng (3 bước nhanh)...", self)
+        act_calib = QAction("Đo ánh sáng", self)
         act_calib.triggered.connect(self._open_calibration_wizard)
         tech_menu.addAction(act_calib)
 
-        act_diag = QAction("Kiểm tra mạng LAN & Tường lửa...", self)
+        act_diag = QAction("Sửa lỗi mạng", self)
         act_diag.triggered.connect(self._open_lan_diagnostics)
         tech_menu.addAction(act_diag)
 
         tech_menu.addSeparator()
 
-        act_svg = QAction("Xem Sơ đồ mạch điện & Linh kiện (4 SVG)...", self)
+        act_svg = QAction("Sơ đồ mạch", self)
         act_svg.triggered.connect(self._open_circuit_dialog)
         tech_menu.addAction(act_svg)
 
-        act_3d = QAction("Xem Mô hình cơ khí 3D (32 chi tiết)...", self)
+        act_3d = QAction("Mô hình 3D", self)
         act_3d.triggered.connect(self._open_full_3d_dialog)
         tech_menu.addAction(act_3d)
 
         tech_menu.addSeparator()
 
-        self.act_logs_tab = QAction("Hiện Tab Nhật ký kỹ thuật", self, checkable=True)
+        self.act_logs_tab = QAction("Nhật ký", self, checkable=True)
         self.act_logs_tab.setChecked(False)
         self.act_logs_tab.triggered.connect(self._toggle_logs_tab)
         tech_menu.addAction(self.act_logs_tab)
 
         self.btn_tech_menu.setMenu(tech_menu)
-        tb.addWidget(self.btn_tech_menu)
+        ul.addWidget(self.btn_tech_menu)
+
+        self.top_bar_lay.addWidget(self.brand_box)
+        self.top_bar_lay.addWidget(self.role_seg)
+        self.top_bar_lay.addStretch(1)
+        self.top_bar_lay.addWidget(self.lan_chip)
+        self.top_bar_lay.addWidget(self.util_box)
         outer.addWidget(top_bar)
 
-        # === KHONG GIAN CHINH ===
+        # === KHONG GIAN CHINH (SE DAO GUONG KHI DOI ALICE <-> BOB) ===
         ws = QWidget()
-        ws_lay = QHBoxLayout(ws)
-        ws_lay.setContentsMargins(14, 12, 14, 14)
-        ws_lay.setSpacing(14)
+        self.ws_lay = QHBoxLayout(ws)
+        self.ws_lay.setContentsMargins(12, 10, 12, 12)
+        self.ws_lay.setSpacing(12)
 
-        # --- COT TRAI GON NHE (DUNG 3 BUOC DE QUET BANG MAT) ---
-        sidebar_card = QFrame()
-        sidebar_card.setObjectName("SidebarCard")
-        sidebar_card.setFixedWidth(332)
-        add_hard_shadow(sidebar_card, dy=5)
-        sb_outer = QVBoxLayout(sidebar_card)
-        sb_outer.setContentsMargins(11, 10, 11, 10)
+        # --- COT DIEU KHIEN SIEU GON (CHI 3 KHOI LON) ---
+        self.sidebar_card = QFrame()
+        self.sidebar_card.setObjectName("SidebarCard")
+        self.sidebar_card.setFixedWidth(296)
+        add_hard_shadow(self.sidebar_card, dy=5)
+        sb_outer = QVBoxLayout(self.sidebar_card)
+        sb_outer.setContentsMargins(10, 10, 10, 10)
         sb_outer.setSpacing(8)
 
         sb_scroll = QScrollArea()
@@ -301,137 +311,133 @@ class MainWindow(QMainWindow):
         sb_scroll.setFrameShape(QFrame.Shape.NoFrame)
         sb_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         sb_inner = QWidget()
-        sb_inner.setMaximumWidth(302)
+        sb_inner.setMaximumWidth(270)
         sb = QVBoxLayout(sb_inner)
-        sb.setContentsMargins(0, 0, 4, 0)
+        sb.setContentsMargins(0, 0, 2, 0)
         sb.setSpacing(8)
         sb_scroll.setWidget(sb_inner)
         sb_outer.addWidget(sb_scroll, stretch=1)
 
-        # BUOC 1: CHON CACH CHAY
-        sb.addLayout(self._step_header("1", "CHỌN CÁCH CHẠY"))
+        # KHOI 1: THIET BI
+        sb.addLayout(self._step_header("1", "THIẾT BỊ"))
         hw_row = QHBoxLayout()
         hw_row.setSpacing(6)
-        self.btn_hw_virtual = QPushButton("Thử trên máy")
+        self.btn_hw_virtual = QPushButton("Mô phỏng")
         self.btn_hw_virtual.setObjectName("SoftCobaltBtn")
         self.btn_hw_virtual.setCheckable(True)
         self.btn_hw_virtual.setChecked(True)
-        self.btn_hw_real = QPushButton("Cắm ESP32")
+        self.btn_hw_real = QPushButton("Mạch ESP32")
         self.btn_hw_real.setObjectName("SoftCobaltBtn")
         self.btn_hw_real.setCheckable(True)
         hw_row.addWidget(self.btn_hw_virtual, stretch=1)
         hw_row.addWidget(self.btn_hw_real, stretch=1)
         sb.addLayout(hw_row)
 
-        self.virtual_box = QFrame()
-        self.virtual_box.setObjectName("SoftBox")
-        vl = QVBoxLayout(self.virtual_box)
-        vl.setContentsMargins(8, 7, 8, 7)
-        vl.setSpacing(4)
-        vl.addWidget(self._field_lbl("Thử đặt vào tia sáng:"))
-        self.virtual_item_combo = QComboBox()
-        for key, text in VIRTUAL_CHANNEL_ITEMS:
-            self.virtual_item_combo.addItem(text, key)
-        vl.addWidget(self.virtual_item_combo)
-        sb.addWidget(self.virtual_box)
-
+        # Hop tinh trang ESP32 Plug-and-Play (cam la tu nhan!)
         self.real_box = QFrame()
         self.real_box.setObjectName("SoftBox")
         rl_hw = QVBoxLayout(self.real_box)
         rl_hw.setContentsMargins(8, 7, 8, 7)
         rl_hw.setSpacing(5)
-        com_row = QHBoxLayout()
+        self.esp_status_lbl = QLabel("Cắm cáp USB-C để tự nhận mạch...")
+        self.esp_status_lbl.setWordWrap(True)
+        self.esp_status_lbl.setStyleSheet("font-weight: 700; color: #080B33; font-size: 11.5px;")
+        rl_hw.addWidget(self.esp_status_lbl)
+
         self.com_combo = QComboBox()
-        self.btn_refresh_com = QPushButton("Làm mới")
-        self.btn_refresh_com.setMaximumWidth(78)
-        com_row.addWidget(self.com_combo, stretch=1)
-        com_row.addWidget(self.btn_refresh_com)
+        self.com_combo.setVisible(False)  # chi hien khi can chon tay trong KHKT
+        rl_hw.addWidget(self.com_combo)
+
         hw_act = QHBoxLayout()
-        self.btn_detect_com = QPushButton("Tự dò mạch")
-        self.btn_detect_com.setObjectName("SoftCobaltBtn")
-        self.btn_calib_short = QPushButton("Đo sáng phòng")
+        self.btn_detect_com = QPushButton("Quét lại")
+        self.btn_calib_short = QPushButton("Đo ánh sáng")
+        self.btn_calib_short.setObjectName("SoftCobaltBtn")
         self.btn_calib_short.clicked.connect(self._open_calibration_wizard)
-        hw_act.addWidget(self.btn_detect_com, stretch=1)
-        hw_act.addWidget(self.btn_calib_short)
-        rl_hw.addLayout(com_row)
+        hw_act.addWidget(self.btn_detect_com)
+        hw_act.addWidget(self.btn_calib_short, stretch=1)
         rl_hw.addLayout(hw_act)
         self.real_box.setVisible(False)
         sb.addWidget(self.real_box)
 
-        # BUOC 2: NOI 2 MAY (GIU RO RANG LAN + NUT THU 1 MINH)
+        # KHOI 2: KET NOI 2 MAY (1 CHAM PHAT WI-FI HOAC TU DÒ)
         sb.addWidget(self._divider())
-        sb.addLayout(self._step_header("2", "NỐI 2 MÁY (LAN)"))
+        sb.addLayout(self._step_header("2", "KẾT NỐI"))
 
+        # Nut 1 cham Phat Wi-Fi noi bo tren may Alice
+        self.btn_hotspot = QPushButton("Phát Wi-Fi nội bộ")
+        self.btn_hotspot.setIcon(get_icon("bolt"))
+        self.btn_hotspot.setObjectName("SoftCobaltBtn")
+        self.btn_hotspot.clicked.connect(self._toggle_windows_hotspot)
+        sb.addWidget(self.btn_hotspot)
+
+        self.hotspot_card = QFrame()
+        self.hotspot_card.setObjectName("CoachStrip")
+        hcl = QVBoxLayout(self.hotspot_card)
+        hcl.setContentsMargins(8, 6, 8, 6)
+        hcl.setSpacing(2)
+        self.hotspot_lbl = QLabel("")
+        self.hotspot_lbl.setWordWrap(True)
+        self.hotspot_lbl.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 800; color: #080B33;")
+        hcl.addWidget(self.hotspot_lbl)
+        self.hotspot_card.setVisible(False)
+        sb.addWidget(self.hotspot_card)
+
+        # Ben Bob: Tu do thay Alice trong Wi-Fi va bam 1 cham la noi
         self.discovery_box = QFrame()
         self.discovery_box.setObjectName("SoftBox")
         dl = QVBoxLayout(self.discovery_box)
         dl.setContentsMargins(8, 6, 8, 6)
         dl.setSpacing(4)
-        dl.addWidget(self._field_lbl("Máy Alice trong Wi-Fi:"))
+        dl.addWidget(self._field_lbl("Máy Alice gần đây:"))
         self.peer_combo = QComboBox()
-        self.peer_combo.addItem("(Đang tìm máy Alice...)", None)
+        self.peer_combo.addItem("Đang tìm Alice...", None)
         self.peer_combo.currentIndexChanged.connect(self._on_discovered_peer_chosen)
         dl.addWidget(self.peer_combo)
         self.discovery_box.setVisible(False)
         sb.addWidget(self.discovery_box)
 
-        net_grid = QGridLayout()
-        net_grid.setSpacing(5)
-        self.ip_input = QLineEdit("0.0.0.0")
-        self.ip_input.setMinimumWidth(0)
-        self.port_input = QLineEdit("5050")
-        self.port_input.setFixedWidth(56)
-        self.btn_same_pc = QPushButton("Cùng máy")
-        self.btn_same_pc.setToolTip("Điền nhanh 127.0.0.1 khi mở 2 cửa sổ trên cùng 1 máy")
-        net_grid.addWidget(self._field_lbl("Địa chỉ IP"), 0, 0)
-        net_grid.addWidget(self._field_lbl("Cổng"), 0, 1)
-        net_grid.addWidget(self.ip_input, 1, 0)
-        net_grid.addWidget(self.port_input, 1, 1)
-        net_grid.addWidget(self.btn_same_pc, 1, 2)
-        net_grid.setColumnStretch(0, 1)
-        sb.addLayout(net_grid)
-
-        self.ip_hint_lbl = QLabel("")
-        self.ip_hint_lbl.setObjectName("MutedNote")
-        self.ip_hint_lbl.setWordWrap(True)
-        sb.addWidget(self.ip_hint_lbl)
-
         lan_btns = QHBoxLayout()
         lan_btns.setSpacing(5)
-        self.btn_connect_lan = QPushButton("Mở phòng chờ")
+        self.btn_connect_lan = QPushButton("Mở phòng")
         self.btn_connect_lan.setObjectName("SoftCobaltBtn")
-        self.btn_solo_demo = QPushButton("Thử 1 mình")
-        self.btn_solo_demo.setToolTip("Chạy ngay với trạm đối tác ảo trên 1 máy (không cần mở 2 cửa sổ)")
+        self.btn_solo_demo = QPushButton("Thử 1 máy")
         self.btn_solo_demo.clicked.connect(self._toggle_solo_demo)
         lan_btns.addWidget(self.btn_connect_lan, stretch=1)
         lan_btns.addWidget(self.btn_solo_demo)
         sb.addLayout(lan_btns)
 
-        # BUOC 3: TAO KHOA
-        sb.addWidget(self._divider())
-        sb.addLayout(self._step_header("3", "TẠO KHÓA BÍ MẬT"))
+        # Nut phu mo nhap IP tay khi can (an mac dinh de nguoi moi khong roi!)
+        self.btn_toggle_ip = QPushButton("Nhập IP tay ▾")
+        self.btn_toggle_ip.setCheckable(True)
+        self.btn_toggle_ip.setStyleSheet("border: none; background: transparent; color: #4D5682; font-size: 11px; text-align: left; padding: 2px;")
+        self.btn_toggle_ip.toggled.connect(self._toggle_manual_ip)
+        sb.addWidget(self.btn_toggle_ip)
 
-        r_row = QHBoxLayout()
-        r_row.setSpacing(4)
-        r_row.addWidget(self._field_lbl("Số tia:"))
-        self.nbits_spin = QSpinBox()
-        self.nbits_spin.setRange(24, 600)
-        self.nbits_spin.setValue(80)
-        self.nbits_spin.setMinimumWidth(72)
-        self.btn_quick_40 = QPushButton("40")
-        self.btn_quick_80 = QPushButton("80")
-        self.btn_quick_120 = QPushButton("120")
-        for b, val in ((self.btn_quick_40, 40), (self.btn_quick_80, 80), (self.btn_quick_120, 120)):
-            b.setFixedWidth(40)
-            b.setStyleSheet("padding: 4px 2px;")
-            b.clicked.connect(lambda _=False, v=val: self.nbits_spin.setValue(v))
-        r_row.addWidget(self.nbits_spin, stretch=1)
-        r_row.addWidget(self.btn_quick_40)
-        r_row.addWidget(self.btn_quick_80)
-        r_row.addWidget(self.btn_quick_120)
-        sb.addLayout(r_row)
+        self.manual_ip_box = QFrame()
+        self.manual_ip_box.setObjectName("SoftBox")
+        ml = QVBoxLayout(self.manual_ip_box)
+        ml.setContentsMargins(8, 6, 8, 6)
+        ml.setSpacing(4)
+        net_grid = QGridLayout()
+        net_grid.setSpacing(4)
+        self.ip_input = QLineEdit("0.0.0.0")
+        self.ip_input.setMinimumWidth(0)
+        self.port_input = QLineEdit("5050")
+        self.port_input.setFixedWidth(54)
+        self.btn_same_pc = QPushButton("Cùng máy")
+        net_grid.addWidget(self.ip_input, 0, 0)
+        net_grid.addWidget(self.port_input, 0, 1)
+        net_grid.addWidget(self.btn_same_pc, 0, 2)
+        net_grid.setColumnStretch(0, 1)
+        ml.addLayout(net_grid)
+        self.ip_hint_lbl = QLabel("")
+        self.ip_hint_lbl.setObjectName("MutedNote")
+        self.ip_hint_lbl.setWordWrap(True)
+        ml.addWidget(self.ip_hint_lbl)
+        self.manual_ip_box.setVisible(False)
+        sb.addWidget(self.manual_ip_box)
 
-        # Hop KHKT (AN MAC DINH - chi hien khi bat trong menu ⚙ Ky thuat)
+        # Hop tinh chinh KHKT (chi hien khi bat 'Che do KHKT' trong Cai dat)
         self.lab_params_box = QFrame()
         self.lab_params_box.setObjectName("SoftBox")
         lp = QVBoxLayout(self.lab_params_box)
@@ -440,6 +446,14 @@ class MainWindow(QMainWindow):
         lp_hdr = QLabel("THÔNG SỐ KHKT")
         lp_hdr.setObjectName("SidebarHeading")
         lp.addWidget(lp_hdr)
+
+        r_row = QHBoxLayout()
+        r_row.addWidget(self._field_lbl("Số tia:"))
+        self.nbits_spin = QSpinBox()
+        self.nbits_spin.setRange(24, 600)
+        self.nbits_spin.setValue(80)
+        r_row.addWidget(self.nbits_spin, stretch=1)
+        lp.addLayout(r_row)
 
         self.virtual_amb_combo = QComboBox()
         for key, meta in VIRTUAL_AMBIENT_PRESETS.items():
@@ -458,7 +472,6 @@ class MainWindow(QMainWindow):
         self.wait_spin.setRange(150, 500)
         self.wait_spin.setSingleStep(25)
         self.wait_spin.setValue(DEFAULT_WAIT_MS)
-        self.wait_spin.setPrefix("Chờ ")
         self.wait_spin.setSuffix(" ms")
         self.samples_spin = QSpinBox()
         self.samples_spin.setRange(1, 9)
@@ -468,12 +481,12 @@ class MainWindow(QMainWindow):
         self.tq_spin = QSpinBox()
         self.tq_spin.setRange(5, 25)
         self.tq_spin.setValue(round(DEFAULT_T_Q))
-        self.tq_spin.setPrefix("Lỗi ≤ ")
+        self.tq_spin.setPrefix("Lỗi ")
         self.tq_spin.setSuffix("%")
         self.tl_spin = QSpinBox()
         self.tl_spin.setRange(55, 90)
         self.tl_spin.setValue(round(DEFAULT_T_L * 100))
-        self.tl_spin.setPrefix("Sáng ≥ ")
+        self.tl_spin.setPrefix("Sáng ")
         self.tl_spin.setSuffix("%")
         pgrid.addWidget(self.wait_spin, 0, 0)
         pgrid.addWidget(self.samples_spin, 0, 1)
@@ -482,12 +495,11 @@ class MainWindow(QMainWindow):
         lp.addLayout(pgrid)
 
         pwm_row = QHBoxLayout()
-        pwm_row.addWidget(self._field_lbl("PWM Laser:"))
+        pwm_row.addWidget(self._field_lbl("PWM:"))
         self.pwm_slider = QSlider(Qt.Orientation.Horizontal)
         self.pwm_slider.setRange(40, 255)
         self.pwm_slider.setValue(self.ctrl.laser_pwm)
         self.pwm_val_lbl = QLabel(f"{self.ctrl.laser_pwm}")
-        self.pwm_val_lbl.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-weight: 800;")
         self.pwm_slider.valueChanged.connect(self._on_pwm_slider_changed)
         pwm_row.addWidget(self.pwm_slider, stretch=1)
         pwm_row.addWidget(self.pwm_val_lbl)
@@ -498,7 +510,7 @@ class MainWindow(QMainWindow):
             self.case_combo.addItem(txt, key)
         lp.addWidget(self.case_combo)
 
-        self.btn_save_tn5 = QPushButton("Xuất file CSV (TN5)")
+        self.btn_save_tn5 = QPushButton("Xuất CSV")
         self.btn_save_tn5.setEnabled(False)
         lp.addWidget(self.btn_save_tn5)
         self.lab_params_box.setVisible(self._ui_mode == "lab")
@@ -506,10 +518,12 @@ class MainWindow(QMainWindow):
 
         sb.addStretch(1)
 
-        # NUT CHINH MAU VANG O DAY COT TRAI (LUON BAM DUOC)
+        # KHOI 3: NUT KHOI CHAY CHINH TO RO
+        sb_outer.addLayout(self._step_header("3", "KHỞI CHẠY"))
         act_row = QHBoxLayout()
         act_row.setSpacing(6)
-        self.btn_start_bb84 = QPushButton("▶ BẮT ĐẦU TẠO KHÓA")
+        self.btn_start_bb84 = QPushButton("Tạo khóa →")
+        self.btn_start_bb84.setIcon(get_icon("key"))
         self.btn_start_bb84.setObjectName("PrimaryBtn")
         self.btn_start_bb84.clicked.connect(self._start_bb84_clicked)
         self.btn_stop = QPushButton("Dừng")
@@ -522,43 +536,38 @@ class MainWindow(QMainWindow):
         self.progress_bar = QProgressBar()
         self.progress_bar.setObjectName("LaserProgress")
         self.progress_bar.setValue(0)
-        self.progress_bar.setFormat("Sẵn sàng — bấm Bắt đầu để chạy thử ngay")
+        self.progress_bar.setFormat("Sẵn sàng")
         sb_outer.addWidget(self.progress_bar)
 
-        for cb in (
-            self.virtual_item_combo,
-            self.virtual_amb_combo,
-            self.com_combo,
-            self.peer_combo,
-            self.env_combo,
-            self.case_combo,
-        ):
+        for cb in (self.virtual_amb_combo, self.com_combo, self.peer_combo, self.env_combo, self.case_combo):
             cb.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-            cb.setMinimumContentsLength(10)
+            cb.setMinimumContentsLength(8)
             cb.setMinimumWidth(0)
 
-        ws_lay.addWidget(sidebar_card)
-
-        # --- SAN KHAU PHAI: 3 TAB SACH SE + SA BAN 2D + GAME 4 MAN + CHAT ---
+        # --- SAN KHAU CHINH: 3 TAB TEN NGAN GON + ICON PIXEL ---
         self.tabs = QTabWidget()
         self.tabs.setObjectName("WorkspaceTabs")
-        self.tabs.addTab(self._build_tab_bench(), "⚡ Sa bàn && Tạo khóa")
-        self.tabs.addTab(self._build_tab_game(), "🎮 Chơi Game (4 Màn)")
+        self.tabs.addTab(self._build_tab_bench(), get_icon("key"), "Tạo khóa")
+        self.pixel_game = PixelGameWidget(self.ctrl, self)
+        self.pixel_game.open_minilab_requested.connect(self._open_minilab_dialog)
+        self.pixel_game.request_real_esp_round.connect(self._start_game_real_round)
+        self.tabs.addTab(self.pixel_game, get_icon("shield"), "Chơi game")
         self.chat_panel = ChatPanelWidget(self.ctrl)
-        self.tabs.addTab(self.chat_panel, "💬 Nhắn tin mật")
+        self.tabs.addTab(self.chat_panel, get_icon("scroll"), "Nhắn tin")
         self._logs_tab_widget = self._build_tab_logs()
         self.tabs.currentChanged.connect(self._on_tab_changed)
-        ws_lay.addWidget(self.tabs, stretch=1)
+
+        # Dat mac dinh Alice: Sidebar TRAI, San khau PHAI
+        self.ws_lay.addWidget(self.sidebar_card)
+        self.ws_lay.addWidget(self.tabs, stretch=1)
         outer.addWidget(ws, stretch=1)
 
-        # Wire signals
+        # Wire events
         self.btn_role_alice.clicked.connect(lambda: self._switch_role("Alice"))
         self.btn_role_bob.clicked.connect(lambda: self._switch_role("Bob"))
         self.btn_hw_virtual.clicked.connect(lambda: self._set_hw_mode("virtual"))
         self.btn_hw_real.clicked.connect(lambda: self._set_hw_mode("real"))
-        self.virtual_item_combo.currentIndexChanged.connect(self._on_virtual_changed)
         self.virtual_amb_combo.currentIndexChanged.connect(self._on_virtual_changed)
-        self.btn_refresh_com.clicked.connect(self._refresh_com_ports)
         self.btn_detect_com.clicked.connect(self._auto_detect_ports)
         self.btn_same_pc.clicked.connect(self._fill_same_pc_ip)
         self.btn_connect_lan.clicked.connect(self._toggle_lan_connection)
@@ -570,22 +579,20 @@ class MainWindow(QMainWindow):
     def _build_tab_bench(self) -> QWidget:
         w = QWidget()
         lay = QVBoxLayout(w)
-        lay.setContentsMargins(12, 10, 12, 10)
-        lay.setSpacing(10)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setSpacing(8)
 
-        # BUONG QUANG HOC 2D (2 VONG KINH XOAY + HAT PHOTON + 4 THE DAT VAT NHANH)
         hero = QFrame()
         hero.setObjectName("HeroChamber")
         add_hard_shadow(hero, dy=4)
         hl = QVBoxLayout(hero)
-        hl.setContentsMargins(12, 10, 12, 10)
+        hl.setContentsMargins(10, 8, 10, 8)
         hl.setSpacing(8)
 
-        # Thanh buoc ngan gon + Den trang thai
         top_row = QHBoxLayout()
         top_row.setSpacing(6)
         self.step_pills: List[QLabel] = []
-        for title in ("1 Nối máy", "2 Bắn tia", "3 So lỗi", "4 Mở khóa"):
+        for title in ("1 Nối máy", "2 Bắn tia", "3 Kiểm kênh", "4 Mở khóa"):
             lbl = QLabel(title)
             lbl.setObjectName("HeroStep")
             lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -593,159 +600,108 @@ class MainWindow(QMainWindow):
             top_row.addWidget(lbl, stretch=1)
             self.step_pills.append(lbl)
 
-        self.status_banner = QLabel("SẴN SÀNG  |  Bấm 'Bắt đầu tạo khóa' để thử ngay")
+        self.status_banner = QLabel("SẴN SÀNG")
         self.status_banner.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.status_banner.setMinimumWidth(310)
-        self.status_banner.setFixedHeight(34)
+        self.status_banner.setMinimumWidth(250)
+        self.status_banner.setFixedHeight(32)
         self.status_banner.setStyleSheet(banner_css("#EEF0FA", "#080B33", "#080B33"))
         top_row.addWidget(self.status_banner)
         hl.addLayout(top_row)
 
-        # Sa ban 2D to ro (2 vong kinh xoay + hat photon)
         self.bench_2d = OpticalBench2DWidget()
         self.bench_2d.slot_clicked.connect(self._cycle_channel_item)
         hl.addWidget(self.bench_2d, stretch=1)
 
-        # 4 The dat thu tinh huong ngay duoi tia sang
-        sc_row = QHBoxLayout()
+        # 4 The chon nhanh tinh huong (chi hien trong Mo phong, dung icon pixel)
+        self._scenario_bar = QWidget()
+        sc_row = QHBoxLayout(self._scenario_bar)
+        sc_row.setContentsMargins(0, 0, 0, 0)
         sc_row.setSpacing(6)
-        sc_lbl = QLabel("Đặt thử vào tia:")
-        sc_lbl.setStyleSheet("color: #C9D0FF; font-size: 11.5px; font-weight: 700;")
-        sc_row.addWidget(sc_lbl)
-
+        self._current_item = "clean"
         self._scenario_pills: Dict[str, QPushButton] = {}
-        for key, text in (
-            ("clean", "✨ Kênh sạch"),
-            ("obstacle", "✋ Tay che tia"),
-            ("eve_22.5", "🕵️ Nghe lén 22,5°"),
-            ("eve_45", "🔍 Kính lệch 45°"),
+        for key, text, ico in (
+            ("clean", "Kênh sạch", "shield"),
+            ("obstacle", "Tay che tia", "brick"),
+            ("eve_22.5", "Nghe lén 22,5°", "eve_0"),
+            ("eve_45", "Kính lệch 45°", "alarm"),
         ):
             pb = QPushButton(text)
+            pb.setIcon(get_icon(ico))
             pb.setObjectName("ScenarioPill")
             pb.setCheckable(True)
             pb.setChecked(key == "clean")
             pb.setCursor(Qt.CursorShape.PointingHandCursor)
-            pb.clicked.connect(lambda _=False, k=key: self._select_scenario_pill(k))
+            pb.clicked.connect(lambda _=False, k=key: self._select_scenario(k))
             sc_row.addWidget(pb, stretch=1)
             self._scenario_pills[key] = pb
-        hl.addLayout(sc_row)
+        hl.addWidget(self._scenario_bar)
 
-        # 3 Chi so ngan gon, de doc ngang hang
         kpi_row = QHBoxLayout()
         kpi_row.setSpacing(8)
         q_card, self.kpi_qber_val, self.kpi_qber_sub, self.qber_bar = self._make_kpi_card(
-            "TỈ LỆ LỖI BIT", "— %", "Dưới 15% là an toàn", True, "#FFD43B", 0
+            "TỈ LỆ LỖI", "— %", "Dưới 15% là ổn", True, "#FFD43B", 0
         )
         l_card, self.kpi_l_val, self.kpi_l_sub, self.l_bar = self._make_kpi_card(
-            "ĐỘ SÁNG TỚI BOB", "— %", "Từ 78% là tia sạch", True, "#00E5A8", 1
+            "ĐỘ SÁNG", "— %", "Từ 78% là sạch", True, "#00E5A8", 1
         )
         k_card, self.kpi_key_val, self.kpi_key_sub, _ = self._make_kpi_card(
-            "KHÓA BÍ MẬT", "— bit", "Dùng để khóa tin nhắn", False, "#8F9BFF", 0
+            "KHÓA TẠO ĐƯỢC", "— bit", "Mở khóa tin nhắn", False, "#8F9BFF", 0
         )
         kpi_row.addWidget(q_card, stretch=1)
         kpi_row.addWidget(l_card, stretch=1)
         kpi_row.addWidget(k_card, stretch=1)
         hl.addLayout(kpi_row)
-
         lay.addWidget(hero, stretch=1)
 
-        # Dai ket qua don gian o day (KHONG trung lap voi o trang thai!)
+        # Dai ket qua 1 dong gon gang o day
         res_strip = QFrame()
         res_strip.setObjectName("LightCard")
         rl = QHBoxLayout(res_strip)
-        rl.setContentsMargins(12, 8, 12, 8)
-        rl.setSpacing(10)
-
-        col_txt = QVBoxLayout()
-        col_txt.setSpacing(2)
-        self.result_title = QLabel("Mẹo nhanh: Chọn thử tình huống ở trên rồi bấm 'Bắt đầu tạo khóa'.")
-        self.result_title.setStyleSheet("font-size: 13px; font-weight: 800; color: #080B33;")
-        self.result_hint = QLabel("Hoặc chuyển qua tab 'Chơi Game' để vừa xoay kính hứng photon vừa tóm gián điệp Eve!")
-        self.result_hint.setWordWrap(True)
-        self.result_hint.setStyleSheet("font-size: 11.5px; color: #232A52;")
-        col_txt.addWidget(self.result_title)
-        col_txt.addWidget(self.result_hint)
-        rl.addLayout(col_txt, stretch=1)
-
-        self.btn_goto_game = QPushButton("🎮 Thử Chơi Game →")
+        rl.setContentsMargins(10, 7, 10, 7)
+        rl.setSpacing(8)
+        self.result_title = QLabel("Chọn tình huống trên sa bàn rồi bấm Tạo khóa, hoặc sang Chơi game!")
+        self.result_title.setWordWrap(True)
+        self.result_title.setStyleSheet("font-size: 12.5px; font-weight: 800; color: #080B33;")
+        self.btn_goto_game = QPushButton("Chơi game")
+        self.btn_goto_game.setIcon(get_icon("shield"))
         self.btn_goto_game.clicked.connect(lambda: self.tabs.setCurrentIndex(1))
-        self.btn_goto_chat = QPushButton("💬 Nhắn tin mật →")
+        self.btn_goto_chat = QPushButton("Nhắn tin")
+        self.btn_goto_chat.setIcon(get_icon("scroll"))
         self.btn_goto_chat.setObjectName("PrimaryBtn")
         self.btn_goto_chat.setVisible(False)
         self.btn_goto_chat.clicked.connect(lambda: self.tabs.setCurrentIndex(2))
+        rl.addWidget(self.result_title, stretch=1)
         rl.addWidget(self.btn_goto_game)
         rl.addWidget(self.btn_goto_chat)
         lay.addWidget(res_strip)
         return w
 
-    def _build_tab_game(self) -> QWidget:
-        w = QWidget()
-        lay = QVBoxLayout(w)
-        lay.setContentsMargins(12, 10, 12, 10)
-        lay.setSpacing(8)
-
-        # Khung Sa ban 2D danh rieng cho Game "Diep vu Luong tu"
-        arena = QFrame()
-        arena.setObjectName("HeroChamber")
-        add_hard_shadow(arena, dy=4)
-        al = QVBoxLayout(arena)
-        al.setContentsMargins(10, 10, 10, 10)
-        self.game_bench_2d = OpticalBench2DWidget()
-        al.addWidget(self.game_bench_2d, stretch=1)
-        lay.addWidget(arena, stretch=1)
-
-        self.game_ctrl = BB84GameController(self.game_bench_2d, self)
-        self.game_ctrl.open_minilab_requested.connect(self._open_minilab_dialog)
-        self.game_ctrl.game_key_unlocked.connect(self._on_game_key_unlocked)
-        self.game_ctrl.go_chat_requested.connect(lambda: self.tabs.setCurrentIndex(2))
-        lay.addWidget(self.game_ctrl)
-        return w
-
     def _build_tab_logs(self) -> QWidget:
         w = QWidget()
         lay = QVBoxLayout(w)
-        lay.setContentsMargins(12, 12, 12, 12)
+        lay.setContentsMargins(10, 10, 10, 10)
         sp = QSplitter(Qt.Orientation.Horizontal)
-
-        c1 = QFrame()
-        c1.setObjectName("DarkSubCard")
-        l1 = QVBoxLayout(c1)
-        l1.setContentsMargins(10, 9, 10, 10)
-        h1 = QHBoxLayout()
-        t1 = QLabel("NHẬT KÝ PHẦN CỨNG & BB84")
-        t1.setObjectName("DarkCardEyebrow")
-        b1 = QPushButton("Xóa")
-        h1.addWidget(t1)
-        h1.addStretch(1)
-        h1.addWidget(b1)
-        l1.addLayout(h1)
-        self.log_console = QPlainTextEdit()
-        self.log_console.setObjectName("LogConsole")
-        self.log_console.setReadOnly(True)
-        self.log_console.setMaximumBlockCount(1500)
-        b1.clicked.connect(self.log_console.clear)
-        l1.addWidget(self.log_console, stretch=1)
-        sp.addWidget(c1)
-
-        c2 = QFrame()
-        c2.setObjectName("DarkSubCard")
-        l2 = QVBoxLayout(c2)
-        l2.setContentsMargins(10, 9, 10, 10)
-        h2 = QHBoxLayout()
-        t2 = QLabel("GÓI TIN MẠNG LAN")
-        t2.setObjectName("DarkCardEyebrow")
-        b2 = QPushButton("Xóa")
-        h2.addWidget(t2)
-        h2.addStretch(1)
-        h2.addWidget(b2)
-        l2.addLayout(h2)
-        self.packet_console = QPlainTextEdit()
-        self.packet_console.setObjectName("PacketConsole")
-        self.packet_console.setReadOnly(True)
-        self.packet_console.setMaximumBlockCount(1500)
-        b2.clicked.connect(self.packet_console.clear)
-        l2.addWidget(self.packet_console, stretch=1)
-        sp.addWidget(c2)
+        for attr, title in (("log_console", "NHẬT KÝ HỆ THỐNG"), ("packet_console", "GÓI TIN MẠNG")):
+            c = QFrame()
+            c.setObjectName("DarkSubCard")
+            cl = QVBoxLayout(c)
+            cl.setContentsMargins(8, 8, 8, 8)
+            h = QHBoxLayout()
+            t = QLabel(title)
+            t.setObjectName("DarkCardEyebrow")
+            b = QPushButton("Xóa")
+            h.addWidget(t)
+            h.addStretch(1)
+            h.addWidget(b)
+            cl.addLayout(h)
+            ed = QPlainTextEdit()
+            ed.setObjectName("LogConsole" if attr == "log_console" else "PacketConsole")
+            ed.setReadOnly(True)
+            ed.setMaximumBlockCount(1200)
+            b.clicked.connect(ed.clear)
+            setattr(self, attr, ed)
+            cl.addWidget(ed, stretch=1)
+            sp.addWidget(c)
         lay.addWidget(sp)
         return w
 
@@ -754,31 +710,23 @@ class MainWindow(QMainWindow):
         card.setObjectName("HeroKpiCard")
         card.setStyleSheet(f"QFrame#HeroKpiCard {{ border-left: 4px solid {accent}; }}")
         lay = QVBoxLayout(card)
-        lay.setContentsMargins(10, 7, 10, 7)
-        lay.setSpacing(3)
-
+        lay.setContentsMargins(9, 6, 9, 6)
+        lay.setSpacing(2)
         top = QHBoxLayout()
         t_lbl = QLabel(title)
         t_lbl.setObjectName("HeroKpiTitle")
         top.addWidget(t_lbl, stretch=1)
-        tip = (
-            "Tỉ lệ bit bị sai khi 2 máy đối chiếu mẫu công khai.\nDưới 15% là đường truyền sạch!"
-            if "LỖI" in title
-            else "Độ sáng tia laser đo được ở đầu Bob.\nKính nghe lén 22,5° làm độ sáng rớt dưới 78%!"
-        )
+        tip = "Tỉ lệ bit bị sai giữa Alice và Bob. Dưới 15% là an toàn." if "LỖI" in title else "Độ sáng tia đo được ở Bob. Góc 22,5° làm sáng rớt dưới 78%."
         top.addWidget(ConceptHelpButton(title, tip, with_minilab=True, on_minilab=lambda: self._open_minilab_dialog(minilab_tab)))
         lay.addLayout(top)
-
         v_lbl = QLabel(val)
         v_lbl.setObjectName("HeroKpiValue")
         lay.addWidget(v_lbl)
-        bar = None
-        if with_bar:
-            bar = ThresholdBar()
+        bar = ThresholdBar() if with_bar else None
+        if bar is not None:
             lay.addWidget(bar)
         s_lbl = QLabel(sub)
         s_lbl.setObjectName("HeroKpiSub")
-        s_lbl.setWordWrap(True)
         lay.addWidget(s_lbl)
         return card, v_lbl, s_lbl, bar
 
@@ -807,7 +755,81 @@ class MainWindow(QMainWindow):
         return f
 
     # ------------------------------------------------------------------
-    # KET NOI TIN HIEU & KHOI PHUC TRANG THAI
+    # DAO GUONG BO CUC ALICE (TRAI) <-> BOB (PHAI)
+    # ------------------------------------------------------------------
+    def _apply_mirrored_layout(self, role: str):
+        """Alice: Cot bam ben TRAI -> San khau PHAI. Bob: Dao nguoc guong San khau TRAI <- Cot bam PHAI."""
+        self.ws_lay.removeWidget(self.sidebar_card)
+        self.ws_lay.removeWidget(self.tabs)
+        if role == "Alice":
+            self.ws_lay.addWidget(self.sidebar_card)
+            self.ws_lay.addWidget(self.tabs, stretch=1)
+        else:
+            self.ws_lay.addWidget(self.tabs, stretch=1)
+            self.ws_lay.addWidget(self.sidebar_card)
+
+        # Dao guong luon thanh TopBar cho 2 may doi dien nhau cuc dep mat
+        while self.top_bar_lay.count():
+            self.top_bar_lay.takeAt(0)
+        if role == "Alice":
+            self.top_bar_lay.addWidget(self.brand_box)
+            self.top_bar_lay.addWidget(self.role_seg)
+            self.top_bar_lay.addStretch(1)
+            self.top_bar_lay.addWidget(self.lan_chip)
+            self.top_bar_lay.addWidget(self.util_box)
+        else:
+            self.top_bar_lay.addWidget(self.util_box)
+            self.top_bar_lay.addWidget(self.lan_chip)
+            self.top_bar_lay.addStretch(1)
+            self.top_bar_lay.addWidget(self.role_seg)
+            self.top_bar_lay.addWidget(self.brand_box)
+
+    # ------------------------------------------------------------------
+    # HOTSPOT WI-FI 1 CHAM & TU DÒ ESP32 PLUG-AND-PLAY
+    # ------------------------------------------------------------------
+    def _toggle_windows_hotspot(self):
+        action = "stop" if self._hotspot_on else "start"
+        self.btn_hotspot.setEnabled(False)
+        self.btn_hotspot.setText("Đang bật Wi-Fi..." if action == "start" else "Đang tắt...")
+        self._hotspot_worker = HotspotWorker(action, self)
+        self._hotspot_worker.finished_info.connect(self._on_hotspot_result)
+        self._hotspot_worker.start()
+
+    def _on_hotspot_result(self, info: HotspotInfo):
+        self.btn_hotspot.setEnabled(True)
+        self._hotspot_on = bool(info.active)
+        if info.active:
+            self.btn_hotspot.setText("Tắt Wi-Fi nội bộ")
+            self.hotspot_lbl.setText(f"Tên Wi-Fi: {info.ssid}\nMật khẩu: {info.password}")
+            self.hotspot_card.setVisible(True)
+            # Tu dong mo phong cho Alice luon!
+            if self.ctrl.role == "Alice" and self.ctrl.net is None:
+                self._toggle_lan_connection()
+        else:
+            self.btn_hotspot.setText("Phát Wi-Fi nội bộ")
+            if not info.supported:
+                self.hotspot_lbl.setText("Cho 2 máy nối chung 1 Wi-Fi hoặc điểm phát điện thoại là tự thấy nhau!")
+                self.hotspot_card.setVisible(True)
+            else:
+                self.hotspot_card.setVisible(False)
+        self._append_log(f"[Wi-Fi] {info.message}")
+
+    def _watch_esp32_hotplug(self):
+        if self.ctrl.hw_mode != "real" or self.ctrl.is_busy():
+            return
+        ports = list_available_ports()
+        if ports != self._last_ports_snapshot:
+            self._last_ports_snapshot = list(ports)
+            self._refresh_com_ports()
+            if ports and (self._detect_worker is None or not self._detect_worker.isRunning()):
+                self._auto_detect_ports()
+
+    def _toggle_manual_ip(self, on: bool):
+        self.manual_ip_box.setVisible(on)
+        self.btn_toggle_ip.setText("Ẩn nhập IP ▴" if on else "Nhập IP tay ▾")
+
+    # ------------------------------------------------------------------
+    # KET NOI TIN HIEU & VAI TRO
     # ------------------------------------------------------------------
     def _wire_controller(self):
         self.ctrl.log_emitted.connect(self._append_log)
@@ -901,7 +923,7 @@ class MainWindow(QMainWindow):
             self._save_current_role_settings()
         self._stop_solo_peer()
         self.ctrl.set_role(role)
-        is_alice = role == "Alice"
+        is_alice = (role == "Alice")
 
         self.btn_role_alice.blockSignals(True)
         self.btn_role_bob.blockSignals(True)
@@ -912,36 +934,44 @@ class MainWindow(QMainWindow):
 
         self.backdrop.set_role_color(role)
         self.bench_2d.set_active_role(role)
+        self._apply_mirrored_layout(role)
+
+        self.btn_hotspot.setVisible(is_alice)
+        if not is_alice:
+            self.hotspot_card.setVisible(False)
         self.discovery_box.setVisible(not is_alice)
+
         ips = get_local_lan_ips()
         if is_alice:
             ip_str = ", ".join(ips[:2]) if ips else "chưa có Wi-Fi"
-            self.ip_hint_lbl.setText(f"IP máy này cho Bob gõ vào: {ip_str}")
-            self.btn_connect_lan.setText("Mở phòng chờ")
+            self.ip_hint_lbl.setText(f"IP máy này: {ip_str}")
+            self.btn_connect_lan.setText("Mở phòng")
+            self.btn_start_bb84.setText("Tạo khóa →")
         else:
-            self.ip_hint_lbl.setText("Chọn máy Alice hiện ở trên, hoặc bấm 'Cùng máy' để test.")
-            self.btn_connect_lan.setText("Vào phòng Alice")
+            self.ip_hint_lbl.setText("Nối chung Wi-Fi với Alice sẽ tự thấy ở trên.")
+            self.btn_connect_lan.setText("Nối với Alice")
+            self.btn_start_bb84.setText("← Tạo khóa")
 
         self._apply_role_settings(role)
         self._start_discovery_for_role(role)
 
     def _set_ui_mode(self, mode: str):
         self._ui_mode = "lab" if mode == "lab" else "learn"
-        is_lab = self._ui_mode == "lab"
+        is_lab = (self._ui_mode == "lab")
         self.act_lab_mode.setChecked(is_lab)
         self.lab_params_box.setVisible(is_lab)
+        self.com_combo.setVisible(is_lab)
 
     def _toggle_logs_tab(self, show: bool):
-        self._show_logs_tab = bool(show)
         idx = self.tabs.indexOf(self._logs_tab_widget)
         if show and idx < 0:
-            self.tabs.addTab(self._logs_tab_widget, f"📜 Nhật ký kỹ thuật ({self._packet_count})")
+            self.tabs.addTab(self._logs_tab_widget, get_icon("gear"), "Nhật ký")
             self.tabs.setCurrentWidget(self._logs_tab_widget)
         elif not show and idx >= 0:
             self.tabs.removeTab(idx)
 
     def _set_hw_mode(self, mode: str):
-        is_real = mode == "real"
+        is_real = (mode == "real")
         self.btn_hw_virtual.blockSignals(True)
         self.btn_hw_real.blockSignals(True)
         self.btn_hw_virtual.setChecked(not is_real)
@@ -949,9 +979,18 @@ class MainWindow(QMainWindow):
         self.btn_hw_virtual.blockSignals(False)
         self.btn_hw_real.blockSignals(False)
 
-        self.virtual_box.setVisible(not is_real)
         self.real_box.setVisible(is_real)
+        self._scenario_bar.setVisible(not is_real)
         self.ctrl.set_hw_mode("real" if is_real else "virtual", self.com_combo.currentText())
+
+        if is_real:
+            self._esp_watch_timer.start()
+            self._refresh_com_ports()
+            if list_available_ports():
+                self._auto_detect_ports()
+        else:
+            self._esp_watch_timer.stop()
+
         if self._broadcaster is not None:
             try:
                 p = int(self.port_input.text().strip())
@@ -960,32 +999,28 @@ class MainWindow(QMainWindow):
             self._broadcaster.update_meta(p, self.ctrl.hw_mode)
         self._on_virtual_changed()
 
-    def _select_scenario_pill(self, key: str):
+    def _select_scenario(self, key: str):
+        self._current_item = key
         if self.ctrl.hw_mode != "virtual":
             self._set_hw_mode("virtual")
-        for idx in range(self.virtual_item_combo.count()):
-            if self.virtual_item_combo.itemData(idx) == key:
-                self.virtual_item_combo.setCurrentIndex(idx)
-                break
+        for k, pb in self._scenario_pills.items():
+            pb.blockSignals(True)
+            pb.setChecked(k == key)
+            pb.blockSignals(False)
+        self._on_virtual_changed()
 
     def _cycle_channel_item(self, _cur: str):
         order = ["clean", "obstacle", "eve_22.5", "eve_45"]
-        cur_item = str(self.virtual_item_combo.currentData() or "clean")
-        nxt = order[(order.index(cur_item) + 1) % len(order)] if cur_item in order else "clean"
-        self._select_scenario_pill(nxt)
+        nxt = order[(order.index(self._current_item) + 1) % len(order)] if self._current_item in order else "clean"
+        self._select_scenario(nxt)
 
     def _on_virtual_changed(self):
         if self.ctrl.hw_mode == "virtual":
             amb = str(self.virtual_amb_combo.currentData() or "classroom")
-            item = str(self.virtual_item_combo.currentData() or "clean")
-            self.ctrl.sync_virtual_settings(amb, item, laser_pwm=self.pwm_slider.value(), broadcast=True)
+            self.ctrl.sync_virtual_settings(amb, self._current_item, laser_pwm=self.pwm_slider.value(), broadcast=True)
             if self._solo_peer is not None:
-                self._solo_peer.sync_virtual_settings(amb, item, laser_pwm=self.pwm_slider.value(), broadcast=False)
-            self.bench_2d.set_channel_item(item)
-            for k, pb in self._scenario_pills.items():
-                pb.blockSignals(True)
-                pb.setChecked(k == item)
-                pb.blockSignals(False)
+                self._solo_peer.sync_virtual_settings(amb, self._current_item, laser_pwm=self.pwm_slider.value(), broadcast=False)
+            self.bench_2d.set_channel_item(self._current_item)
         else:
             self.bench_2d.set_channel_item("clean")
 
@@ -1007,46 +1042,48 @@ class MainWindow(QMainWindow):
             if cur in ports:
                 self.com_combo.setCurrentText(cur)
         else:
-            self.com_combo.addItem("(Chưa cắm ESP32)")
+            self.com_combo.addItem("(Chưa cắm)")
+            self.esp_status_lbl.setText("Cắm cáp USB-C để tự nhận mạch...")
         if self.ctrl.hw_mode == "real":
             self.ctrl.set_hw_mode("real", self.com_combo.currentText())
 
     def _auto_detect_ports(self):
+        if self._detect_worker is not None and self._detect_worker.isRunning():
+            return
         self.btn_detect_com.setEnabled(False)
-        self.btn_detect_com.setText("Đang tìm...")
+        self.esp_status_lbl.setText("Đang tự nhận mạch ESP32...")
         self._detect_worker = AutoDetectComWorker(self)
         self._detect_worker.finished_detect.connect(self._on_ports_detected)
         self._detect_worker.error_occurred.connect(
-            lambda e: (self.btn_detect_com.setEnabled(True), self.btn_detect_com.setText("Tự dò mạch"), self._append_log(f"[COM] {e}"))
+            lambda e: (self.btn_detect_com.setEnabled(True), self.esp_status_lbl.setText("Chưa nhận thấy mạch."), self._append_log(f"[COM] {e}"))
         )
         self._detect_worker.start()
 
     def _on_ports_detected(self, res: dict):
         self.btn_detect_com.setEnabled(True)
-        self.btn_detect_com.setText("Tự dò mạch")
         self._refresh_com_ports()
         found = res.get("alice") if self.ctrl.role == "Alice" else res.get("bob")
         if found:
             self.com_combo.setCurrentText(str(found))
             self.ctrl.set_hw_mode("real", str(found))
-            self._append_log(f"[COM] Đã thấy mạch {self.ctrl.role} tại {found}.")
+            self.esp_status_lbl.setText(f"Đã nhận mạch {self.ctrl.role} · {found}")
         else:
-            self._append_log("[COM] Chưa thấy mạch ESP32. Có thể chuyển 'Thử trên máy' để test trước.")
+            self.esp_status_lbl.setText("Chưa thấy mạch phù hợp — kiểm tra dây USB-C.")
 
     def _on_peers_discovered(self, peers: List[dict]):
         self.peer_combo.blockSignals(True)
         self.peer_combo.clear()
         if not peers:
-            self.peer_combo.addItem("(Đang tìm máy Alice trong Wi-Fi...)", None)
+            self.peer_combo.addItem("Đang tìm Alice...", None)
         else:
             for p in peers:
-                mode_tag = "Mô phỏng" if p.get("hw_mode") == "virtual" else "ESP32"
-                self.peer_combo.addItem(f"{p['name']} ({p['ip']} · {mode_tag})", p)
+                self.peer_combo.addItem(f"{p['name']} · {p['ip']}", p)
         self.peer_combo.blockSignals(False)
         if peers and not self.ctrl.is_connected() and self._solo_peer is None:
             first = peers[0]
             self.ip_input.setText(str(first["ip"]))
             self.port_input.setText(str(first["port"]))
+            self.btn_connect_lan.setText(f"Nối với {first['name']}")
 
     def _on_discovered_peer_chosen(self, idx: int):
         p = self.peer_combo.itemData(idx)
@@ -1072,11 +1109,10 @@ class MainWindow(QMainWindow):
             if not (1024 <= port <= 65535):
                 raise ValueError
         except ValueError:
-            QMessageBox.warning(self, "Sai Cổng", "Cổng TCP phải nằm trong 1024 – 65535.")
-            return
+            port = 5050
         ip = self.ip_input.text().strip()
         if self.ctrl.role == "Bob" and ip in ("", "0.0.0.0"):
-            QMessageBox.warning(self, "Thiếu IP Alice", "Bob cần chọn máy Alice (hoặc bấm 'Cùng máy').")
+            QMessageBox.information(self, "Chưa thấy Alice", "Hãy bật Phát Wi-Fi hoặc Mở phòng trên máy Alice trước!")
             return
         self._save_current_role_settings()
         if self.ctrl.role == "Alice":
@@ -1094,7 +1130,6 @@ class MainWindow(QMainWindow):
         self.start_solo_sandbox()
 
     def start_solo_sandbox(self):
-        """Tu tao tram doi tac ao chay ngam tren localhost de 1 nguoi test duoc ngay trong 0.1s."""
         if self.ctrl.hw_mode == "real":
             self._set_hw_mode("virtual")
         self._stop_solo_peer()
@@ -1102,12 +1137,10 @@ class MainWindow(QMainWindow):
 
         port = _find_free_localhost_port()
         peer = HermexSessionController(self)
-        opp_role = "Bob" if self.ctrl.role == "Alice" else "Alice"
-        peer.set_role(opp_role)
+        peer.set_role("Bob" if self.ctrl.role == "Alice" else "Alice")
         peer.set_hw_mode("virtual")
         amb = str(self.virtual_amb_combo.currentData() or "classroom")
-        item = str(self.virtual_item_combo.currentData() or "clean")
-        peer.sync_virtual_settings(amb, item, laser_pwm=self.pwm_slider.value(), broadcast=False)
+        peer.sync_virtual_settings(amb, self._current_item, laser_pwm=self.pwm_slider.value(), broadcast=False)
         self._solo_peer = peer
 
         if self.ctrl.role == "Alice":
@@ -1155,27 +1188,32 @@ class MainWindow(QMainWindow):
                 self.samples_spin.setValue(n_smp)
                 self.tq_spin.setValue(tq)
                 self.tl_spin.setValue(tl)
-                self.kpi_qber_sub.setText(f"Dưới {tq}% là an toàn")
-                self.kpi_l_sub.setText(f"Từ {tl}% là tia sạch")
+                self.kpi_qber_sub.setText(f"Dưới {tq}% là ổn")
+                self.kpi_l_sub.setText(f"Từ {tl}% là sạch")
                 break
 
     def _start_bb84_clicked(self):
-        # Neu chua noi 2 may ma dang o che do Thu tren may -> tu bat Solo 1 minh va chay luon!
         if not self.ctrl.is_connected():
             if self.ctrl.hw_mode == "real":
-                QMessageBox.information(
-                    self,
-                    "Chưa nối 2 máy",
-                    "Khi cắm mạch ESP32 thật, hãy bấm 'Mở phòng chờ' (Alice) và 'Vào phòng Alice' (Bob) trước nhé!",
-                )
+                QMessageBox.information(self, "Chưa nối 2 máy", "Hãy bấm Phát Wi-Fi trên Alice rồi nối máy Bob trước nhé!")
                 return
             self._pending_solo_action = "start_bb84"
             self.start_solo_sandbox()
             return
+        self._run_bb84_session_now(self.nbits_spin.value())
 
-        self._run_bb84_session_now()
+    def _start_game_real_round(self):
+        """Chay 1 hiep 24 luot nhanh cho Game Thach do Eve tren mach that (hoac thu 1 may)."""
+        if not self.ctrl.is_connected():
+            if self.ctrl.hw_mode == "real":
+                QMessageBox.information(self, "Chưa nối 2 máy", "Hãy nối 2 máy Alice và Bob để chạy hiệp đo ESP32 thật!")
+                return
+            self._pending_solo_action = "start_game_round"
+            self.start_solo_sandbox()
+            return
+        self._run_bb84_session_now(24)
 
-    def _run_bb84_session_now(self):
+    def _run_bb84_session_now(self, rounds: int):
         self._save_current_role_settings()
         if self.ctrl.hw_mode == "real":
             self.ctrl.set_hw_mode("real", self.com_combo.currentText())
@@ -1186,7 +1224,7 @@ class MainWindow(QMainWindow):
         self.kpi_key_val.setText("— bit")
         self.btn_goto_chat.setVisible(False)
         self.ctrl.start_bb84_session(
-            n_rounds=self.nbits_spin.value(),
+            n_rounds=rounds,
             wait_ms=self.wait_spin.value(),
             n_samples=self.samples_spin.value(),
             t_q=float(self.tq_spin.value()),
@@ -1196,33 +1234,19 @@ class MainWindow(QMainWindow):
 
     def _on_try_stem_scenario(self, scenario: str):
         self.tabs.setCurrentIndex(0)
-        self._select_scenario_pill(scenario)
-        self.result_title.setText("Đã đặt tình huống vào tia sáng — bấm '▶ Bắt đầu tạo khóa' bên trái để xem kết quả!")
+        self._select_scenario(scenario)
 
     def _on_tab_changed(self, idx: int):
-        is_game = (idx == 1)
-        self.game_ctrl.activate(is_game)
-
-    def _on_game_key_unlocked(self, n_bits: int, label: str):
-        # Chi tao khoa demo noi bo cho che do Thu 1 minh de hoc sinh thu nhan tin ngay sau khi qua Man 1
-        if self.ctrl.is_connected() and self._solo_peer is None:
-            return
-        demo_bits = [random.randint(0, 1) for _ in range(max(16, n_bits))]
-        if self._solo_peer is not None and self.ctrl.is_connected():
-            self.ctrl._activate_key(demo_bits, f"Mở khóa từ {label}")
-            self._solo_peer._activate_key(list(demo_bits), f"Mở khóa từ {label}")
-        else:
-            self._pending_solo_action = f"game_key:{n_bits}:{label}"
-            self.start_solo_sandbox()
+        self.pixel_game.set_tab_active(idx == 1)
 
     def keyPressEvent(self, ev):
-        if self.tabs.currentIndex() == 1 and self.game_ctrl.handle_key(ev.key()):
+        if self.tabs.currentIndex() == 1 and self.pixel_game.handle_key(ev.key()):
             ev.accept()
             return
         super().keyPressEvent(ev)
 
     # ------------------------------------------------------------------
-    # XU LY TIN HIEU TU CONTROLLER
+    # XU LY TIN HIEU CONTROLLER
     # ------------------------------------------------------------------
     def _on_angle_updated(self, role: str, ang: int):
         self.bench_2d.set_angle(role, ang)
@@ -1233,47 +1257,42 @@ class MainWindow(QMainWindow):
     def _on_lan_state_changed(self, state: str, detail: str):
         is_solo = self._solo_peer is not None
         if state == "connected":
-            self.lan_chip.setText("🧪 Đang thử 1 mình" if is_solo else f"🟢 Đã nối 2 máy ({detail})")
+            self.lan_chip.setText("Chạy thử 1 máy" if is_solo else f"Đã nối · {detail}")
             self.lan_chip.setObjectName("LanChipOk")
-            self.btn_connect_lan.setText("Ngắt nối LAN")
-            self.btn_solo_demo.setText("Tắt thử 1 mình" if is_solo else "Thử 1 mình")
-            self.progress_bar.setFormat("Đã sẵn sàng — bấm Bắt đầu tạo khóa")
+            self.btn_connect_lan.setText("Ngắt nối")
+            self.btn_solo_demo.setText("Tắt thử" if is_solo else "Thử 1 máy")
+            self.progress_bar.setFormat("Đã sẵn sàng")
             self._set_pipeline_step(0, False)
             if self._pending_solo_action == "start_bb84":
                 self._pending_solo_action = None
-                QTimer.singleShot(50, self._run_bb84_session_now)
-            elif self._pending_solo_action and self._pending_solo_action.startswith("game_key:") and self._solo_peer is not None:
-                _, nb_s, lbl = self._pending_solo_action.split(":", 2)
+                QTimer.singleShot(50, lambda: self._run_bb84_session_now(self.nbits_spin.value()))
+            elif self._pending_solo_action == "start_game_round":
                 self._pending_solo_action = None
-                bits = [random.randint(0, 1) for _ in range(max(16, int(nb_s)))]
-                self.ctrl._activate_key(bits, f"Mở khóa từ {lbl}")
-                self._solo_peer._activate_key(list(bits), f"Mở khóa từ {lbl}")
+                QTimer.singleShot(50, lambda: self._run_bb84_session_now(24))
         elif state in ("listening", "connecting"):
-            self.lan_chip.setText(f"{'Chờ máy Bob...' if state == 'listening' else 'Đang tìm Alice...'}")
+            self.lan_chip.setText("Đang chờ Bob..." if state == "listening" else "Đang nối Alice...")
             self.lan_chip.setObjectName("LanChipWarn")
-            self.btn_connect_lan.setText("Hủy chờ")
-            self.btn_solo_demo.setText("Thử 1 mình")
-            self.progress_bar.setFormat("Đang chờ máy kia kết nối...")
+            self.btn_connect_lan.setText("Hủy")
+            self.progress_bar.setFormat("Đang chờ kết nối...")
         else:
-            self.lan_chip.setText("Chưa nối · Có thể bấm Bắt đầu thử ngay")
+            self.lan_chip.setText("Sẵn sàng")
             self.lan_chip.setObjectName("LanChipOff")
-            self.btn_connect_lan.setText("Mở phòng chờ" if self.ctrl.role == "Alice" else "Vào phòng Alice")
-            self.btn_solo_demo.setText("Thử 1 mình")
-            self.progress_bar.setFormat("Bấm 'Bắt đầu tạo khóa' để thử ngay trên 1 máy")
+            self.btn_connect_lan.setText("Mở phòng" if self.ctrl.role == "Alice" else "Nối với Alice")
+            self.btn_solo_demo.setText("Thử 1 máy")
+            self.progress_bar.setFormat("Sẵn sàng")
         self.lan_chip.style().unpolish(self.lan_chip)
         self.lan_chip.style().polish(self.lan_chip)
 
     def _on_ping_updated(self, rtt_ms: float):
         if self.ctrl.is_connected() and self._solo_peer is None:
             peer = self.ctrl.peer_info.get("hostname", "LAN")
-            self.lan_chip.setText(f"🟢 Đã nối {peer} ({rtt_ms:.0f}ms)")
+            self.lan_chip.setText(f"Đã nối {peer} · {rtt_ms:.0f}ms")
 
     def _on_peer_info(self, info: dict):
         if self.ctrl.is_connected() and self._solo_peer is None:
-            self.lan_chip.setText(f"🟢 Đã nối {info.get('role', '')} ({info.get('hostname', '')})")
+            self.lan_chip.setText(f"Đã nối {info.get('role', '')}")
 
     def _set_pipeline_step(self, active_idx: int, failed: bool = False):
-        # Anh xa 5 buoc core (0..4) -> 4 buoc ngan gon tren Hero
         mapped = min(len(self.step_pills) - 1, active_idx)
         for i, lbl in enumerate(self.step_pills):
             if active_idx < 0:
@@ -1291,12 +1310,13 @@ class MainWindow(QMainWindow):
     def _on_progress_changed(self, val: int, mx: int, label: str):
         self.progress_bar.setMaximum(max(1, mx))
         self.progress_bar.setValue(val)
-        self.progress_bar.setFormat(f"{label} (%p%)")
+        self.progress_bar.setFormat(f"{label} %p%")
 
-    def _on_busy_changed(self, busy: bool, task_name: str):
+    def _on_busy_changed(self, busy: bool, _task_name: str):
         self.btn_start_bb84.setEnabled(not busy)
         self.btn_stop.setEnabled(busy)
-        self.btn_start_bb84.setText(f"Đang chạy: {task_name}" if busy else "▶ BẮT ĐẦU TẠO KHÓA")
+        idle_txt = "Tạo khóa →" if self.ctrl.role == "Alice" else "← Tạo khóa"
+        self.btn_start_bb84.setText("Đang đo..." if busy else idle_txt)
 
     def _on_channel_result(self, info: dict):
         status = str(info["status"])
@@ -1313,29 +1333,28 @@ class MainWindow(QMainWindow):
 
         if status == "GREEN":
             self.status_banner.setStyleSheet(banner_css("#00E5A8", "#080B33", "#080B33"))
-            self.status_banner.setText(f"ĐÈN XANH  |  An toàn (Lỗi {qber:.1f}% · Sáng {mean_l * 100:.0f}%)")
+            self.status_banner.setText("AN TOÀN · ĐÃ MỞ KHÓA")
             self.btn_goto_chat.setVisible(True)
         elif status == "YELLOW":
             self.status_banner.setStyleSheet(banner_css("#FFD43B", "#080B33", "#080B33"))
-            self.status_banner.setText(f"ĐÈN VÀNG  |  Có đồ che tia (Sáng {mean_l * 100:.0f}%)")
+            self.status_banner.setText("VẬT CẢN CHE TIA")
             self.btn_goto_chat.setVisible(False)
         else:
             self.status_banner.setStyleSheet(banner_css("#FF2E55", "#FFFFFF", "#080B33"))
-            self.status_banner.setText("ĐÈN ĐỎ  |  Nghi ngờ nghe lén · ĐÃ HỦY KHÓA!")
+            self.status_banner.setText("PHÁT HIỆN EVE · HỦY KHÓA")
             self.btn_goto_chat.setVisible(False)
 
         self.result_title.setText(str(info.get("title", "")))
-        self.result_hint.setText(str(info.get("hint", "")))
         self.btn_save_tn5.setEnabled(self.ctrl.role == "Bob")
 
     def _on_key_state_changed(self, active: bool, n_bits: int, fp: str, reason: str):
         if active:
             self.kpi_key_val.setText(f"{n_bits} bit")
-            self.kpi_key_sub.setText(f"Khóa #{fp} · Sẵn sàng nhắn tin")
+            self.kpi_key_sub.setText(f"Khóa #{fp} sẵn sàng")
             self.btn_goto_chat.setVisible(True)
         else:
             self.kpi_key_val.setText("Đã khóa")
-            self.kpi_key_sub.setText(reason[:42])
+            self.kpi_key_sub.setText(reason[:36])
             self.btn_goto_chat.setVisible(False)
 
     def _on_challenge_event(self, key: str):
@@ -1348,19 +1367,18 @@ class MainWindow(QMainWindow):
 
     def _append_packet(self, direction: str, msg: dict, nbytes: int):
         self._packet_count += 1
-        idx = self.tabs.indexOf(self._logs_tab_widget)
-        if idx >= 0:
-            self.tabs.setTabText(idx, f"📜 Nhật ký kỹ thuật ({self._packet_count})")
         ts = datetime.now().strftime("%H:%M:%S")
         safe = dict(msg)
         if "ciphertext_hex" in safe and len(str(safe["ciphertext_hex"])) > 64:
-            safe["ciphertext_hex"] = str(safe["ciphertext_hex"])[:64] + f"...({len(str(safe['ciphertext_hex'])) // 2} B)"
+            safe["ciphertext_hex"] = str(safe["ciphertext_hex"])[:64] + "..."
         self.packet_console.appendPlainText(f"[{ts}] {direction} ({nbytes} B): {json.dumps(safe, ensure_ascii=False)}")
 
     def _on_ctrl_error(self, msg: str):
-        self.result_title.setText(f"Chú ý: {msg}")
+        self.result_title.setText(msg)
 
     def closeEvent(self, event):
+        self._esp_watch_timer.stop()
+        self.pixel_game.set_tab_active(False)
         self._save_current_role_settings()
         self._stop_discovery_threads()
         self._stop_solo_peer()

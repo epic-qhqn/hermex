@@ -282,12 +282,23 @@ class TestHermexV3(unittest.TestCase):
             self.assertEqual(win.tabs.count(), 3)
             self.assertIsNotNone(win.bench_2d)
             self.assertEqual(win.backdrop._bg.upper(), "#B00E37")
+            # Alice: Sidebar ben TRAI (index 0)
+            self.assertEqual(win.ws_lay.indexOf(win.sidebar_card), 0)
 
             win.btn_role_bob.click()
             QCoreApplication.processEvents()
             self.assertEqual(win.backdrop._bg.upper(), "#1F2FBF")
+            # Bob: Dao nguoc guong Sidebar sang ben PHAI (index 1)
+            self.assertEqual(win.ws_lay.indexOf(win.sidebar_card), 1)
 
-            # Bat Tab Nhat ky ky thuat qua action trong Menu Ky thuat
+            # Kiem tra bo Sprite Pixel Art offline (CC0) & Anh nhieu tuyet AES
+            from Hermex_app.ui.pixel_sprites import list_installed_sprites
+            from Hermex_app.ui.aes_visualizer import ciphertext_to_noise_pixmap
+            self.assertGreaterEqual(len(list_installed_sprites()), 20)
+            noise_pm = ciphertext_to_noise_pixmap(b"hermex-aes-cipher-bytes", 64, 32)
+            self.assertFalse(noise_pm.isNull())
+
+            # Bat/tat Tab Nhat ky qua menu Cai dat
             win.act_logs_tab.setChecked(True)
             win._toggle_logs_tab(True)
             self.assertEqual(win.tabs.count(), 4)
@@ -316,6 +327,10 @@ class TestHermexV3(unittest.TestCase):
                 os.remove(settings_tmp)
 
     def test_06_game_campaign_and_solo_demo(self):
+        from Hermex_app.core.wifi_hotspot import get_hotspot_status
+        hs = get_hotspot_status()
+        self.assertIsInstance(hs.ssid, str)
+
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
             settings_tmp = tf.name
         try:
@@ -324,36 +339,41 @@ class TestHermexV3(unittest.TestCase):
             win.tabs.setCurrentIndex(1)
             QCoreApplication.processEvents()
 
-            gc = win.game_ctrl
-            gc.start_current_level()
-            # Test chong chap 50/50 khi lech co so & bat dung bit khi trung co so
-            gc.select_bob_basis("+")
-            gc._on_photon_hit_bob(45, "x", 0, False)
-            self.assertEqual(gc.bits_caught, 0)
-            for _ in range(8):
-                gc._on_photon_hit_bob(0, "+", 0, False)
-            self.assertEqual(gc.phase, "inspect")
-            gc.submit_verdict("GREEN")
-            self.assertEqual(gc.phase, "result")
-            self.assertEqual(gc.hearts, 3)
-            self.assertGreater(gc.score, 100)
+            pg = win.pixel_game
+            # 1. Che do Nguoi gac tia (4 man + 50/50 + bay 22.5)
+            pg._select_game_mode("defender")
+            pg.start_defender_stage()
+            pg.set_bob_basis("+")
+            pg._on_photon_hit("x", 45)
+            self.assertEqual(pg._bits, 0)
+            for _ in range(6):
+                pg._on_photon_hit("+", 0)
+            self.assertEqual(pg._phase, "stamp")
+            pg.submit_defender_stamp("GREEN")
+            self.assertEqual(pg._phase, "done")
+            self.assertGreater(pg._score, 100)
 
-            # Test Man 4 Bay diem mu Eve 22.5
-            gc.level_idx = 3
-            from Hermex_app.ui.bb84_game import CAMPAIGN_LEVELS
-            gc.active_spec = CAMPAIGN_LEVELS[3]
-            gc.start_current_level()
-            gc._enter_inspect_phase()
-            gc.submit_verdict("GREEN")  # Sap bay 22.5!
-            self.assertEqual(gc.hearts, 2)
+            pg._stage_idx = 3  # Man 4: Bay 22.5
+            pg.start_defender_stage()
+            pg._enter_defender_stamp()
+            pg.submit_defender_stamp("RED")
+            self.assertTrue(pg.arena.eve_busted)
 
-            # Choi lai man 4 va tom dung Eve
-            gc.start_current_level()
-            gc._enter_inspect_phase()
-            gc.submit_verdict("RED")
-            self.assertEqual(gc.hearts, 2)
+            # 2. Che do Doi vai lam Pixel Eve
+            pg._select_game_mode("spy")
+            pg.spy_slider.setValue(225)
+            pg.run_spy_attempt()
+            self.assertTrue(pg.arena.eve_busted)
 
-            # Test Solo 1-click sandbox (1 cua so tu ghep LAN noi bo)
+            # 3. Che do Choi mach ESP32 (H2 Xoay kinh bat vung sang)
+            pg._select_game_mode("hw")
+            pg._set_hw_sub("h2")
+            pg._update_h2_brightness(50.0)
+            for _ in range(32):
+                pg._tick_h2()
+            self.assertGreaterEqual(pg._hw_score_h2, 100)
+
+            # 4. Solo 1 may tu ghep LAN noi bo
             win.tabs.setCurrentIndex(0)
             win.start_solo_sandbox()
             self.assertTrue(_pump_until(lambda: win.ctrl.is_connected(), timeout_s=5.0))
