@@ -1,8 +1,11 @@
 /*
   hermex_bob_esp32c3.ino - ESP32-C3 Super Mini (Bob)
   Board: ESP32C3 Dev Module | USB CDC On Boot: Enabled | Lib: ESP32Servo
-  Servo: GPIO4 | LDR (chia ap): GPIO1 (ADC1_CH1)
-  Lenh Serial (115200): "<goc>\n" (delay 200ms), "<goc>,<wait_ms>\n", "R\n" -> "LDR:<val>"
+  Phan cung chot:
+    - Nguon Servo: Adapter 5V 1A + cum tu dem 2000uF (2x1000uF) -> BAT BUOC xoay mem 5 deg / 18ms
+    - Servo MG996R: GPIO4 (qua tro R2B 220 Ohm)
+    - Module LDR LM393 (3V3 + tu 104): AO -> GPIO1 (ADC1_CH1)
+  Lenh Serial (115200): "<goc>\n" (delay 300ms), "<goc>,<wait_ms>\n", "R\n" -> "LDR:<val>"
 */
 
 #include <ESP32Servo.h>
@@ -10,13 +13,13 @@
 const int SERVO_PIN = 4;  // GPIO4 va GPIO1 deu khong phai chan strapping
 const int LDR_PIN = 1;
 
-const unsigned long SETTLE_DELAY_MS = 200;
+const unsigned long SETTLE_DELAY_MS = 300;
 const unsigned long MAX_WAIT_MS = 5000;
 
 const int MIN_ANGLE = 0;
 const int MAX_ANGLE = 180;
-const int SERVO_STEP_DEG = 2;
-const unsigned long SERVO_STEP_DELAY_MS = 12;
+const int SERVO_STEP_DEG = 5;
+const unsigned long SERVO_STEP_DELAY_MS = 18;
 
 const int LDR_BURST_SAMPLES = 16;
 const int LDR_TRIM_EDGE = 3;
@@ -29,7 +32,6 @@ bool isValidAngle(int angle) {
   return (angle >= MIN_ANGLE && angle <= MAX_ANGLE);
 }
 
-// Kiem tra chuoi so truoc toInt() vi String::toInt() tra ve 0 khi loi
 bool isNumericString(const String &s) {
   if (s.length() == 0) return false;
   for (unsigned int i = 0; i < s.length(); i++) {
@@ -42,7 +44,7 @@ void moveServoSmooth(int targetAngle) {
   targetAngle = constrain(targetAngle, MIN_ANGLE, MAX_ANGLE);
   int step = (targetAngle > currentAngle) ? SERVO_STEP_DEG : -SERVO_STEP_DEG;
   while (currentAngle != targetAngle) {
-    if (abs(targetAngle - currentAngle) < SERVO_STEP_DEG) {
+    if (abs(targetAngle - currentAngle) <= SERVO_STEP_DEG) {
       currentAngle = targetAngle;
     } else {
       currentAngle += step;
@@ -148,7 +150,6 @@ void handleAngleCommand(String line) {
 void readSerialCommands() {
   while (Serial.available() > 0) {
     char c = Serial.read();
-
     if (c == '\n') {
       if (inputBuffer.length() > 0) {
         handleAngleCommand(inputBuffer);
@@ -166,6 +167,8 @@ void readSerialCommands() {
 void setup() {
   Serial.begin(115200);
   analogReadResolution(12);
+  ESP32PWM::allocateTimer(0);
+  myServo.setPeriodHertz(50);
   myServo.attach(SERVO_PIN);
   myServo.write(0);
   currentAngle = 0;

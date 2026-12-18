@@ -44,9 +44,9 @@ class ChatPanelWidget(QWidget):
 
         # Thanh trang thai khoa & chon che do gui
         top_bar = QFrame()
-        top_bar.setObjectName("SoftTintCard")
+        top_bar.setObjectName("SoftBox")
         tb_lay = QHBoxLayout(top_bar)
-        tb_lay.setContentsMargins(12, 8, 12, 8)
+        tb_lay.setContentsMargins(10, 7, 10, 7)
         tb_lay.setSpacing(8)
 
         lbl_m = QLabel("Chế độ nhắn tin:")
@@ -70,8 +70,8 @@ class ChatPanelWidget(QWidget):
 
         self.key_pill = QLabel("Chưa có khóa BB84 · Chạy tạo khóa để mở chat mật")
         self.key_pill.setStyleSheet(
-            "background: #FEF3C7; color: #92400E; border: 1px solid #F59E0B; "
-            "border-radius: 7px; padding: 4px 10px; font-size: 11.5px; font-weight: 700;"
+            "background: #FFF9DB; color: #080B33; border: 1.5px solid #080B33; "
+            "border-radius: 0px; padding: 4px 10px; font-size: 11.5px; font-weight: 800;"
         )
         tb_lay.addWidget(self.key_pill)
         outer.addWidget(top_bar)
@@ -81,7 +81,7 @@ class ChatPanelWidget(QWidget):
 
         # --- TRAI: KHUNG CHAT ---
         chat_card = QFrame()
-        chat_card.setObjectName("Card")
+        chat_card.setObjectName("LightCard")
         cc_lay = QVBoxLayout(chat_card)
         cc_lay.setContentsMargins(10, 10, 10, 10)
         cc_lay.setSpacing(8)
@@ -127,18 +127,18 @@ class ChatPanelWidget(QWidget):
 
         # --- PHAI: GOC NHIN EVE TREN DUONG TRUYEN LAN ---
         eve_card = QFrame()
-        eve_card.setObjectName("DarkCard")
+        eve_card.setObjectName("DarkSubCard")
         ec_lay = QVBoxLayout(eve_card)
         ec_lay.setContentsMargins(12, 10, 12, 10)
         ec_lay.setSpacing(8)
 
         e_hdr = QHBoxLayout()
         e_title = QLabel("👁 GÓC NHÌN KẺ NGHE LÉN (EVE) TRÊN WI-FI / LAN")
-        e_title.setObjectName("DarkSectionTitle")
+        e_title.setObjectName("DarkCardEyebrow")
         clr_btn = QPushButton("Xóa")
         clr_btn.setStyleSheet(
             "background: transparent; color: #CBD5E1; border: 1px solid #3B49A8; "
-            "border-radius: 6px; padding: 2px 9px; font-size: 11px;"
+            "border-radius: 0px; padding: 2px 9px; font-size: 11px;"
         )
         e_hdr.addWidget(e_title)
         e_hdr.addStretch(1)
@@ -154,7 +154,7 @@ class ChatPanelWidget(QWidget):
         ec_lay.addWidget(e_desc)
 
         self.eve_console = QPlainTextEdit()
-        self.eve_console.setObjectName("ConsoleDark")
+        self.eve_console.setObjectName("PacketConsole")
         self.eve_console.setReadOnly(True)
         self.eve_console.setMaximumBlockCount(400)
         clr_btn.clicked.connect(self.eve_console.clear)
@@ -262,7 +262,7 @@ class ChatPanelWidget(QWidget):
         else:
             bg = "#EEF2FF" if (is_sec and ok) else ("#FEF2F2" if not ok else "#F8FAFC")
             bd = "#3B82F6" if (is_sec and ok) else ("#EF4444" if not ok else "#CBD5E1")
-        bubble.setStyleSheet(f"QFrame {{ background: {bg}; border: 1.5px solid {bd}; border-radius: 11px; }}")
+        bubble.setStyleSheet(f"QFrame {{ background: {bg}; border: 2px solid #080B33; border-radius: 0px; }}")
         b_lay = QVBoxLayout(bubble)
         b_lay.setContentsMargins(10, 7, 10, 7)
         b_lay.setSpacing(3)
@@ -311,7 +311,7 @@ class ChatPanelWidget(QWidget):
         r_lay.setContentsMargins(0, 0, 0, 0)
         card = QFrame()
         card.setStyleSheet(
-            "QFrame { background: #ECFDF5; border: 1.5px solid #10B981; border-radius: 11px; }"
+            "QFrame { background: #E9FFF5; border: 2px solid #080B33; border-radius: 0px; }"
         )
         c_lay = QVBoxLayout(card)
         c_lay.setContentsMargins(10, 8, 10, 8)

@@ -23,6 +23,7 @@ from .lan_transport import PersistentTcpWorker
 from .qkd_engine import (
     ALICE_ANGLE_MAP,
     BOB_ANGLE_MAP,
+    DEFAULT_LASER_PWM,
     DEFAULT_N_SAMPLES,
     DEFAULT_T_BLOCK,
     DEFAULT_T_BLOCK_RATIO,
@@ -58,6 +59,7 @@ class HermexSessionController(QObject):
     pipeline_step_changed = pyqtSignal(int, bool)  # step_idx (-1..5), failed
     progress_changed = pyqtSignal(int, int, str)   # val, max, label
     angle_updated = pyqtSignal(str, int)           # role, angle_deg
+    laser_pwm_changed = pyqtSignal(int)            # 0..255 (GPIO3 C1815 PWM)
     channel_result = pyqtSignal(dict)              # status, qber, mean_l, title, hint, code, ...
     key_state_changed = pyqtSignal(bool, int, str, str)  # active, n_bits, fingerprint, reason
 
@@ -89,6 +91,8 @@ class HermexSessionController(QObject):
         self.n_rounds: int = 80
         self.wait_ms: int = DEFAULT_WAIT_MS
         self.n_samples: int = DEFAULT_N_SAMPLES
+        self.laser_pwm: int = int(self.calib_2d.get("laser_pwm", DEFAULT_LASER_PWM)) if self.calib_2d else DEFAULT_LASER_PWM
+        self.per_round_dark_diff: bool = True
         self.t_q: float = DEFAULT_T_Q
         self.t_l: float = DEFAULT_T_L
         self.t_block_l: float = DEFAULT_T_BLOCK
@@ -118,9 +122,15 @@ class HermexSessionController(QObject):
         self.bob_bases: List[str] = []
         self.bob_angles: List[int] = []
         self.bob_adcs: List[int] = []
+        self.bob_dark_adcs: List[int] = []
         self.bob_bits: List[int] = []
         self.bob_norm_l: List[float] = []
         self.bob_blocked: List[int] = []
+        self._cur_round_dark_adc: Optional[int] = None
+        self._cur_sim_alice_angle: Optional[int] = None
+        self._session_laser_pwm: int = self.laser_pwm
+        self._session_dark_diff: bool = False
+        self._laser_phase: str = "idle"  # off_for_dark | on_for_light | idle
 
         self.matched_indices: List[int] = []
         self.sample_indices: List[int] = []
@@ -171,14 +181,25 @@ class HermexSessionController(QObject):
         analysis = analyze_environment(self.i_dark_session, self.dark_sd, self.calib_2d)
         self.calib_updated.emit(self.calib_2d or {}, analysis)
 
-    def sync_virtual_settings(self, ambient_mode: str, channel_item: str, broadcast: bool = True):
+    def sync_virtual_settings(
+        self,
+        ambient_mode: str,
+        channel_item: str,
+        laser_pwm: Optional[int] = None,
+        broadcast: bool = True,
+    ):
         self.virtual_cfg.ambient_mode = ambient_mode
         self.virtual_cfg.channel_item = channel_item
+        if laser_pwm is not None:
+            self.laser_pwm = max(0, min(255, int(laser_pwm)))
+            self.virtual_cfg.laser_pwm = self.laser_pwm
+            self.laser_pwm_changed.emit(self.laser_pwm)
         if broadcast and self.is_connected():
             self._send_tcp({
                 "type": "VIRTUAL_SYNC",
                 "ambient_mode": ambient_mode,
                 "channel_item": channel_item,
+                "laser_pwm": self.laser_pwm,
             })
 
     def _revoke_key(self, reason: str):
@@ -287,6 +308,8 @@ class HermexSessionController(QObject):
         self.hw = HardwareSessionWorker(self.com_port, self.role, virtual_cfg=vcfg, parent=self)
         self.hw.board_ready.connect(self._on_hw_ready)
         self.hw.alice_angle_done.connect(self._on_alice_angle_done)
+        self.hw.alice_laser_done.connect(self._on_alice_laser_done)
+        self.hw.bob_dark_done.connect(self._on_bob_dark_done)
         self.hw.bob_measure_done.connect(self._on_bob_measure_done)
         self.hw.error_occurred.connect(self._on_hw_error)
         self.hw.start()
@@ -501,17 +524,22 @@ class HermexSessionController(QObject):
         self._calib_pairs = base_pairs * 2
         self._calib_wait_ms = max(250, self.wait_ms)
         self._calib_map_sent = {f"{k[0]},{k[1]}": v for k, v in amap.items()}
+        self._session_laser_pwm = self.laser_pwm
         self.progress_changed.emit(0, len(self._calib_pairs), "Đang chuẩn bị phần cứng hiệu chuẩn...")
 
         def _send_init():
+            if self.hw and self.hw.supports_laser_pwm:
+                self.hw.enqueue_alice_laser(-1, self.laser_pwm)
+            self.laser_pwm_changed.emit(self.laser_pwm)
             self.log_emitted.emit(
-                f"[Alice] Quét hiệu chuẩn nhanh {len(self._calib_pairs)} bước (0°/45° sáng-tối)..."
+                f"[Alice] Quét hiệu chuẩn nhanh {len(self._calib_pairs)} bước (0°/45° sáng-tối, PWM={self.laser_pwm})..."
             )
             self._send_tcp({
                 "type": "CALIB_INIT",
                 "pairs": [[a, b] for a, b in self._calib_pairs],
                 "wait_ms": self._calib_wait_ms,
                 "alice_angle_map": self._calib_map_sent,
+                "laser_pwm": self.laser_pwm,
             })
 
         self._ensure_hw_started(_send_init)
@@ -530,8 +558,11 @@ class HermexSessionController(QObject):
 
         def _send_init():
             self.log_emitted.emit(
-                f"[Alice] Khởi chạy BB84 {self.n_rounds} lượt | Q ≤ {self.t_q:.0f}%, L ≥ {self.t_l * 100:.0f}%..."
+                f"[Alice] Khởi chạy BB84 {self.n_rounds} lượt | Q ≤ {self.t_q:.0f}%, L ≥ {self.t_l * 100:.0f}% | PWM Laser={self.laser_pwm}..."
             )
+            use_diff = bool(self.per_round_dark_diff and self.hw is not None and self.hw.supports_laser_pwm)
+            self._session_dark_diff = use_diff
+            self._session_laser_pwm = self.laser_pwm
             self._send_tcp({
                 "type": "SESSION_INIT",
                 "n_rounds": self.n_rounds,
@@ -542,6 +573,8 @@ class HermexSessionController(QObject):
                 "t_block_ratio": self.t_block_ratio,
                 "condition_tag": self.condition_tag,
                 "alice_hw_mode": self.hw_mode,
+                "laser_pwm": self.laser_pwm,
+                "per_round_dark_diff": use_diff,
             })
 
         self._ensure_hw_started(_send_init)
@@ -587,6 +620,10 @@ class HermexSessionController(QObject):
         if mtype == "VIRTUAL_SYNC":
             self.virtual_cfg.ambient_mode = str(msg.get("ambient_mode", self.virtual_cfg.ambient_mode))
             self.virtual_cfg.channel_item = str(msg.get("channel_item", self.virtual_cfg.channel_item))
+            if "laser_pwm" in msg:
+                self.laser_pwm = max(0, min(255, int(msg["laser_pwm"])))
+                self.virtual_cfg.laser_pwm = self.laser_pwm
+                self.laser_pwm_changed.emit(self.laser_pwm)
             return
 
         if mtype == "TASK_ABORT":
@@ -702,7 +739,17 @@ class HermexSessionController(QObject):
             return
         if self.role == "Bob" and mtype == "ROUND_READY":
             sim_a = msg.get("_sim_alice_angle")
-            self._bob_on_round_ready(int(msg["round"]), int(sim_a) if sim_a is not None else None)
+            self._bob_on_round_ready(
+                int(msg["round"]),
+                int(sim_a) if sim_a is not None else None,
+                dark_first=bool(msg.get("dark_first", False)),
+            )
+            return
+        if self.role == "Alice" and mtype == "ROUND_DARK_ACK":
+            self._alice_on_round_dark_ack(int(msg["round"]))
+            return
+        if self.role == "Bob" and mtype == "ROUND_LIGHT_READY":
+            self._bob_on_round_light_ready(int(msg["round"]), int(msg.get("laser_pwm", self._session_laser_pwm)))
             return
         if self.role == "Alice" and mtype == "ROUND_ACK":
             r_idx = int(msg["round"])
@@ -767,6 +814,8 @@ class HermexSessionController(QObject):
         self._calib_pairs = [(int(a), int(b)) for a, b in msg["pairs"]]
         self._calib_wait_ms = int(msg.get("wait_ms", DEFAULT_WAIT_MS))
         self._calib_map_sent = dict(msg.get("alice_angle_map") or {})
+        self._session_laser_pwm = int(msg.get("laser_pwm", self.laser_pwm))
+        self.laser_pwm_changed.emit(self._session_laser_pwm)
         self.progress_changed.emit(0, len(self._calib_pairs), "Đang mở cảm biến Bob...")
 
         def _ready():
@@ -797,11 +846,15 @@ class HermexSessionController(QObject):
         self._finish_task("[Alice] Hoàn tất hiệu chuẩn đồng bộ 2 trạm và đã lưu calib_2d.json!")
 
     # ------------------------------------------------------------------
-    # BB84 HARDWARE / VIRTUAL FLOW
+    # BB84 HARDWARE / VIRTUAL FLOW (HO TRO TAT/BAT LASER DOC ADC_dark -> ADC_light)
     # ------------------------------------------------------------------
 
     def _alice_start_next_round(self, r_idx: int):
         if r_idx >= self.n_rounds:
+            if self.hw and self.hw.supports_laser_pwm:
+                self._laser_phase = "idle"
+                self.hw.enqueue_alice_laser(-1, self._session_laser_pwm)
+            self.laser_pwm_changed.emit(self._session_laser_pwm)
             self.log_emitted.emit("[Alice] Đã phát xong toàn bộ các lượt ánh sáng. Chờ Bob gửi cơ sở để Sifting...")
             return
         if r_idx == 0:
@@ -816,11 +869,35 @@ class HermexSessionController(QObject):
             a_ang, b_ang = self._calib_pairs[r_idx]
             self._send_tcp({"type": "CALIB_STEP", "step": r_idx, "alice_angle": a_ang, "bob_angle": b_ang})
             return
-        payload: Dict[str, object] = {"type": "ROUND_READY", "round": r_idx}
-        # Chi gui goc mo phong khi CA HAI tram dang o che do Gia lap (khong bao gio gui khi chay phan cung that!)
+        if self._session_dark_diff and self.hw and self.hw.supports_laser_pwm:
+            self._laser_phase = "off_for_dark"
+            self.laser_pwm_changed.emit(0)
+            self.hw.enqueue_alice_laser(r_idx, 0)
+            return
+        self.laser_pwm_changed.emit(self._session_laser_pwm)
+        payload: Dict[str, object] = {"type": "ROUND_READY", "round": r_idx, "dark_first": False}
         if self.hw_mode == "virtual" and self.peer_info.get("hw_mode") == "virtual":
             payload["_sim_alice_angle"] = self.alice_angles[r_idx]
         self._send_tcp(payload)
+
+    def _on_alice_laser_done(self, r_idx: int, pwm: int):
+        if r_idx < 0:
+            return
+        if self._laser_phase == "off_for_dark":
+            self._laser_phase = "idle"
+            payload: Dict[str, object] = {"type": "ROUND_READY", "round": r_idx, "dark_first": True}
+            if self.hw_mode == "virtual" and self.peer_info.get("hw_mode") == "virtual":
+                payload["_sim_alice_angle"] = self.alice_angles[r_idx]
+            self._send_tcp(payload)
+        elif self._laser_phase == "on_for_light":
+            self._laser_phase = "idle"
+            self._send_tcp({"type": "ROUND_LIGHT_READY", "round": r_idx, "laser_pwm": pwm})
+
+    def _alice_on_round_dark_ack(self, r_idx: int):
+        self._laser_phase = "on_for_light"
+        self.laser_pwm_changed.emit(self._session_laser_pwm)
+        if self.hw:
+            self.hw.enqueue_alice_laser(r_idx, self._session_laser_pwm)
 
     def _bob_on_session_init(self, msg: dict):
         self._reset_run_buffers()
@@ -832,6 +909,8 @@ class HermexSessionController(QObject):
         self.t_block_l = float(msg.get("t_block_l", DEFAULT_T_BLOCK))
         self.t_block_ratio = float(msg.get("t_block_ratio", DEFAULT_T_BLOCK_RATIO))
         self.condition_tag = str(msg.get("condition_tag", "lan_demo"))
+        self._session_laser_pwm = int(msg.get("laser_pwm", self.laser_pwm))
+        self._session_dark_diff = bool(msg.get("per_round_dark_diff", False))
         self.busy_changed.emit(True, f"Đo BB84 ({self.n_rounds} lượt)")
         self.pipeline_step_changed.emit(0, False)
         self.progress_changed.emit(0, self.n_rounds, "Đang mở cảm biến Bob...")
@@ -840,21 +919,50 @@ class HermexSessionController(QObject):
         self.bob_angles = [BOB_ANGLE_MAP[b] for b in self.bob_bases]
 
         def _ready():
+            diff_txt = " | Trừ nền mỗi lượt (GPIO3 C1815)" if self._session_dark_diff else ""
             self.log_emitted.emit(
-                f"[Bob] Sẵn sàng đo {self.n_rounds} lượt | I_dark = {self.i_dark_session:.1f} | Mẫu/lượt = {self.n_samples}"
+                f"[Bob] Sẵn sàng đo {self.n_rounds} lượt | I_dark = {self.i_dark_session:.1f} | Mẫu = {self.n_samples}{diff_txt}"
             )
             self._send_tcp({"type": "SESSION_READY", "n_rounds": self.n_rounds, "i_dark": self.i_dark_session})
 
         self._ensure_hw_started(_ready)
 
-    def _bob_on_round_ready(self, r_idx: int, sim_alice_angle: Optional[int]):
+    def _bob_on_round_ready(self, r_idx: int, sim_alice_angle: Optional[int], dark_first: bool = False):
         if r_idx == 0:
             self.pipeline_step_changed.emit(1, False)
         ang = self.bob_angles[r_idx]
+        self._cur_sim_alice_angle = sim_alice_angle if self.hw_mode == "virtual" else None
         self.angle_updated.emit("Bob", ang)
+        if not self.hw:
+            return
+        if dark_first:
+            self.laser_pwm_changed.emit(0)
+            self.hw.enqueue_bob_move_and_dark(
+                r_idx, ang, self.wait_ms, n_samples=self.n_samples, sim_alice_angle=self._cur_sim_alice_angle
+            )
+        else:
+            self._cur_round_dark_adc = None
+            self.laser_pwm_changed.emit(self._session_laser_pwm)
+            self.hw.enqueue_bob_measure(
+                r_idx, ang, self.wait_ms, n_samples=self.n_samples, sim_alice_angle=self._cur_sim_alice_angle
+            )
+
+    def _on_bob_dark_done(self, r_idx: int, adc_dark: int):
+        self._cur_round_dark_adc = int(adc_dark)
+        self._send_tcp({"type": "ROUND_DARK_ACK", "round": r_idx, "adc_dark": self._cur_round_dark_adc})
+
+    def _bob_on_round_light_ready(self, r_idx: int, laser_pwm: int):
+        self._session_laser_pwm = laser_pwm
+        self.laser_pwm_changed.emit(laser_pwm)
+        ang = self.bob_angles[r_idx]
         if self.hw:
-            sim_a = sim_alice_angle if self.hw_mode == "virtual" else None
-            self.hw.enqueue_bob_measure(r_idx, ang, self.wait_ms, n_samples=self.n_samples, sim_alice_angle=sim_a)
+            self.hw.enqueue_bob_light(
+                r_idx,
+                ang,
+                n_samples=self.n_samples,
+                sim_alice_angle=self._cur_sim_alice_angle,
+                sim_pwm=laser_pwm,
+            )
 
     def _on_bob_measure_done(self, r_idx: int, adc_med: int):
         if self._active_task == "calib":
@@ -874,6 +982,7 @@ class HermexSessionController(QObject):
                     alice_map=amap or None,
                     wait_ms=self._calib_wait_ms,
                     existing_calib=self.calib_2d,
+                    laser_pwm=self._session_laser_pwm,
                 )
                 save_calib_2d(new_calib)
                 self.calib_2d = new_calib
@@ -885,13 +994,17 @@ class HermexSessionController(QObject):
             return
 
         ang = self.bob_angles[r_idx]
+        # Uu tien dung ADC_dark vua do ngay tai luot nay (tinh hieu ADC_light - ADC_dark sach nhieu!)
+        dark_used = float(self._cur_round_dark_adc) if self._cur_round_dark_adc is not None else self.i_dark_session
         b_bit, norm_l, is_blk = decode_bob_2d(
-            adc_med, ang, self.i_dark_session, self.calib_2d, t_block_override=self.t_block_l
+            adc_med, ang, dark_used, self.calib_2d, t_block_override=self.t_block_l
         )
         self.bob_adcs.append(adc_med)
+        self.bob_dark_adcs.append(int(round(dark_used)))
         self.bob_bits.append(b_bit)
         self.bob_norm_l.append(norm_l)
         self.bob_blocked.append(is_blk)
+        self._cur_round_dark_adc = None
         self.progress_changed.emit(r_idx + 1, self.n_rounds, f"Đo BB84 lượt {r_idx + 1}/{self.n_rounds}")
         self._send_tcp({"type": "ROUND_ACK", "round": r_idx})
 

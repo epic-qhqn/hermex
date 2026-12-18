@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QProgressBar,
     QPushButton,
+    QSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -134,27 +135,39 @@ class CalibrationWizardDialog(QDialog):
         sub.setWordWrap(True)
         root.addWidget(sub)
 
-        # --- BUOC 1: LIVE LDR METER ---
+        # --- BUOC 1: LIVE LDR METER + PWM LASER C1815 ---
         c1 = QFrame()
-        c1.setObjectName("Card")
+        c1.setObjectName("LightCard")
         c1_lay = QVBoxLayout(c1)
         c1_lay.setContentsMargins(12, 10, 12, 10)
         c1_lay.setSpacing(8)
         r1_top = QHBoxLayout()
-        t1 = QLabel("Bước 1 · Đồng hồ ánh sáng LDR trực tiếp (Canh tia laser & xem nhiễu phòng)")
-        t1.setObjectName("SectionTitle")
+        t1 = QLabel("Bước 1 · Đồng hồ LDR trực tiếp & Chỉnh PWM Laser (GPIO 3 · 2SC1815)")
+        t1.setObjectName("SidebarHeading")
         self.adc_big = QLabel("ADC: —")
         self.adc_big.setStyleSheet(
-            "font-family: 'JetBrains Mono', monospace; font-size: 14px; font-weight: 800; color: #2446E6;"
+            "font-family: 'JetBrains Mono', monospace; font-size: 13px; font-weight: 800; color: #1F2FBF;"
         )
         self.live_btn = QPushButton("Bật đồng hồ LDR trực tiếp")
-        self.live_btn.setObjectName("SoftBtn")
+        self.live_btn.setObjectName("SoftCobaltBtn")
         self.live_btn.setCheckable(True)
         self.live_btn.clicked.connect(self._toggle_live_meter)
         r1_top.addWidget(t1, stretch=1)
         r1_top.addWidget(self.adc_big)
         r1_top.addWidget(self.live_btn)
         c1_lay.addLayout(r1_top)
+
+        pwm_row = QHBoxLayout()
+        pwm_row.addWidget(QLabel("Công suất Laser (PWM 2,5kHz):"))
+        self.pwm_slider = QSlider(Qt.Orientation.Horizontal)
+        self.pwm_slider.setRange(40, 255)
+        self.pwm_slider.setValue(self.ctrl.laser_pwm)
+        self.pwm_val_lbl = QLabel(f"{self.ctrl.laser_pwm} / 255")
+        self.pwm_val_lbl.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-weight: 800; color: #B00E37;")
+        self.pwm_slider.valueChanged.connect(self._on_pwm_changed)
+        pwm_row.addWidget(self.pwm_slider, stretch=1)
+        pwm_row.addWidget(self.pwm_val_lbl)
+        c1_lay.addLayout(pwm_row)
 
         self.sparkline = LiveLdrSparkline()
         self.sparkline.set_dark_ref(self.ctrl.i_dark_session)
@@ -167,49 +180,51 @@ class CalibrationWizardDialog(QDialog):
 
         # Buoc 2: Do nen toi
         c2 = QFrame()
-        c2.setObjectName("Card")
+        c2.setObjectName("LightCard")
         c2_lay = QVBoxLayout(c2)
         c2_lay.setContentsMargins(12, 10, 12, 10)
         c2_lay.setSpacing(6)
         t2 = QLabel("Bước 2 · Lấy nền sáng phòng (I_dark)")
-        t2.setObjectName("SectionTitle")
+        t2.setObjectName("SidebarHeading")
         c2_lay.addWidget(t2)
         d2 = QLabel(
             "Tắt tia laser hoặc lấy tay che miệng phễu đen rồi bấm nút bên dưới (mất ~2 giây). "
             "Bước này chạy trên máy Bob (hoặc Giả lập)."
         )
-        d2.setObjectName("MutedText")
+        d2.setObjectName("MutedNote")
         d2.setWordWrap(True)
         c2_lay.addWidget(d2)
         self.dark_status_lbl = QLabel(f"Hiện tại: I_dark = {self.ctrl.i_dark_session:.1f} ADC")
-        self.dark_status_lbl.setStyleSheet("font-weight: 700; color: #0F172A;")
+        self.dark_status_lbl.setStyleSheet("font-weight: 700; color: #080B33;")
         c2_lay.addWidget(self.dark_status_lbl)
         self.dark_prog = QProgressBar()
+        self.dark_prog.setObjectName("LaserProgress")
         self.dark_prog.setValue(0)
         self.dark_prog.setFormat("Chưa đo")
         c2_lay.addWidget(self.dark_prog)
         self.dark_btn = QPushButton("Đo nền tối ngay (15 mẫu)")
-        self.dark_btn.setObjectName("GoldBtn")
+        self.dark_btn.setObjectName("SoftCobaltBtn")
         self.dark_btn.clicked.connect(self._run_dark_measure)
         c2_lay.addWidget(self.dark_btn)
         mid_row.addWidget(c2, stretch=1)
 
         # Buoc 3: Quet 2 tram
         c3 = QFrame()
-        c3.setObjectName("Card")
+        c3.setObjectName("LightCard")
         c3_lay = QVBoxLayout(c3)
         c3_lay.setContentsMargins(12, 10, 12, 10)
         c3_lay.setSpacing(6)
         t3 = QLabel("Bước 3 · Quét tự động 4 cặp góc BB84 (~6s)")
-        t3.setObjectName("SectionTitle")
+        t3.setObjectName("SidebarHeading")
         c3_lay.addWidget(t3)
         d3 = QLabel(
             "Bật lại tia laser, đảm bảo đường truyền SẠCH (không đặt kính Eve hay vật cản) rồi bấm 1 nút để Alice & Bob tự quét và đồng bộ calib_2d.json."
         )
-        d3.setObjectName("MutedText")
+        d3.setObjectName("MutedNote")
         d3.setWordWrap(True)
         c3_lay.addWidget(d3)
         self.scan_prog = QProgressBar()
+        self.scan_prog.setObjectName("LaserProgress")
         self.scan_prog.setValue(0)
         self.scan_prog.setFormat("Sẵn sàng quét 2 trạm")
         c3_lay.addWidget(self.scan_prog)
@@ -223,15 +238,15 @@ class CalibrationWizardDialog(QDialog):
 
         # --- KET QUA PHAN TICH & DE XUAT TU DONG ---
         c4 = QFrame()
-        c4.setObjectName("SoftTintCard")
+        c4.setObjectName("SoftBox")
         c4_lay = QVBoxLayout(c4)
         c4_lay.setContentsMargins(12, 10, 12, 10)
         c4_lay.setSpacing(6)
         r4_top = QHBoxLayout()
         self.grade_title = QLabel("Đánh giá môi trường: ...")
-        self.grade_title.setStyleSheet("font-size: 13px; font-weight: 800; color: #0B1136;")
+        self.grade_title.setStyleSheet("font-size: 13px; font-weight: 800; color: #080B33;")
         self.apply_btn = QPushButton("Áp dụng hồ sơ đề xuất")
-        self.apply_btn.setObjectName("GoldBtn")
+        self.apply_btn.setObjectName("PrimaryBtn")
         self.apply_btn.clicked.connect(self._apply_suggestion)
         r4_top.addWidget(self.grade_title, stretch=1)
         r4_top.addWidget(self.apply_btn)
@@ -257,6 +272,15 @@ class CalibrationWizardDialog(QDialog):
         close_btn.clicked.connect(self.accept)
         foot.addWidget(close_btn)
         root.addLayout(foot)
+
+    def _on_pwm_changed(self, val: int):
+        self.pwm_val_lbl.setText(f"{val} / 255")
+        self.ctrl.sync_virtual_settings(
+            self.ctrl.virtual_cfg.ambient_mode,
+            self.ctrl.virtual_cfg.channel_item,
+            laser_pwm=val,
+            broadcast=True,
+        )
 
     def _stop_live_meter(self):
         if self._live_worker is not None:

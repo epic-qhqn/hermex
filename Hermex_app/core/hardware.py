@@ -1,4 +1,4 @@
-"""Giao tiep phan cung ESP32-C3 that & Mo phong vat ly sa ban quang hoc (Virtual Bench)."""
+"""Giao tiep phan cung ESP32-C3 that (Servo + Laser PWM 2SC1815) & Sa ban ao Malus."""
 import math
 import queue
 import random
@@ -49,7 +49,7 @@ def probe_esp32_port(port_name: str, baudrate: int = 115200) -> Tuple[Optional[s
         if role is None:
             return None, False
 
-        supports_f1 = False
+        supports_ext = False
         if role == "bob":
             ser.reset_input_buffer()
             ser.write(b"R\n")
@@ -58,22 +58,21 @@ def probe_esp32_port(port_name: str, baudrate: int = 115200) -> Tuple[Optional[s
             while time.monotonic() < deadline:
                 line = ser.readline().decode("utf-8", errors="ignore").strip()
                 if line.startswith("LDR:"):
-                    supports_f1 = True
+                    supports_ext = True
                     break
         else:
             ser.reset_input_buffer()
-            ser.write(b"15\n")
+            ser.write(b"L:255\n")
             ser.flush()
-            deadline = time.monotonic() + 2.0
+            deadline = time.monotonic() + 1.2
             while time.monotonic() < deadline:
                 line = ser.readline().decode("utf-8", errors="ignore").strip()
-                if line.startswith("OK:15"):
-                    supports_f1 = True
+                if line.startswith("LASER:"):
+                    supports_ext = True
                     break
-            ser.write(b"0\n")
-            ser.flush()
-            ser.readline()
-        return role, supports_f1
+                if line.startswith("ERR:"):
+                    break
+        return role, supports_ext
     except Exception:
         return None, False
     finally:
@@ -88,21 +87,23 @@ def auto_detect_esp32_ports(baudrate: int = 115200) -> Dict[str, object]:
     result: Dict[str, object] = {
         "alice": None,
         "bob": None,
+        "alice_pwm": False,
         "bob_f1": False,
         "ports": list_available_ports(),
     }
     for port in result["ports"]:  # type: ignore[union-attr]
-        role, f1 = probe_esp32_port(str(port), baudrate=baudrate)
+        role, ext = probe_esp32_port(str(port), baudrate=baudrate)
         if role == "alice" and result["alice"] is None:
             result["alice"] = port
+            result["alice_pwm"] = ext
         elif role == "bob" and result["bob"] is None:
             result["bob"] = port
-            result["bob_f1"] = f1
+            result["bob_f1"] = ext
     return result
 
 
 class SyncESP32Board:
-    """Giao tiep Serial dong bo voi ESP32-C3 that (Alice va Bob)."""
+    """Giao tiep Serial dong bo voi ESP32-C3 Alice (Servo GPIO4 + Laser C1815 GPIO3) va Bob (Servo GPIO4 + LM393 GPIO1)."""
 
     def __init__(self, port: str, baudrate: int = 115200, timeout: float = 2.0):
         self.port = port
@@ -110,8 +111,9 @@ class SyncESP32Board:
         self.timeout = timeout
         self._ser: Optional[serial.Serial] = None
         self.supports_f1 = False
+        self.supports_laser_pwm = False
 
-    def connect(self, detect_f1: bool = False) -> None:
+    def connect(self, detect_f1: bool = False, detect_laser_pwm: bool = False) -> None:
         try:
             self._ser = serial.Serial(self.port, self.baudrate, timeout=self.timeout, write_timeout=1.5)
         except Exception as e:
@@ -120,6 +122,8 @@ class SyncESP32Board:
         self._ser.reset_input_buffer()
         if detect_f1:
             self.supports_f1 = self._probe_fast_read()
+        if detect_laser_pwm:
+            self.supports_laser_pwm = self._probe_laser_pwm()
 
     def disconnect(self) -> None:
         if self._ser is not None:
@@ -159,15 +163,38 @@ class SyncESP32Board:
         except Exception:
             return False
 
-    def send_alice_angle(self, angle: int, settle_s: float = 0.05) -> int:
+    def _probe_laser_pwm(self) -> bool:
+        try:
+            ser = self._require()
+            ser.reset_input_buffer()
+            ser.write(b"L:255\n")
+            ser.flush()
+            self._read_matching("LASER:", max_wait_s=1.2)
+            return True
+        except Exception:
+            return False
+
+    def send_alice_angle(self, angle: int, settle_s: float = 0.04) -> int:
         ser = self._require()
         ang = max(0, min(180, int(angle)))
         ser.reset_input_buffer()
         ser.write(f"{ang}\n".encode("ascii"))
         ser.flush()
-        line = self._read_matching("OK:", max_wait_s=4.0)
+        line = self._read_matching("OK:", max_wait_s=4.5)
         if settle_s > 0:
             time.sleep(settle_s)
+        return int(line.split(":", 1)[1])
+
+    def set_alice_laser(self, pwm: int) -> int:
+        """Bat/tat/chinh PWM Laser qua 2SC1815 (GPIO3, 0..255). Tuong thich an toan firmware cu."""
+        val = max(0, min(255, int(pwm)))
+        if not self.supports_laser_pwm:
+            return val
+        ser = self._require()
+        ser.reset_input_buffer()
+        ser.write(f"L:{val}\n".encode("ascii"))
+        ser.flush()
+        line = self._read_matching("LASER:", max_wait_s=1.5)
         return int(line.split(":", 1)[1])
 
     def read_bob_fast(self) -> int:
@@ -177,7 +204,15 @@ class SyncESP32Board:
         line = self._read_matching("LDR:", max_wait_s=1.5)
         return int(line.split(":", 1)[1])
 
-    def measure_bob_median(self, angle: int, wait_ms: int = 250, n_samples: int = 5) -> int:
+    def read_bob_median_fast(self, n_samples: int = 5) -> int:
+        samples = []
+        for idx in range(max(1, n_samples)):
+            samples.append(self.read_bob_fast())
+            if idx < n_samples - 1:
+                time.sleep(0.012)
+        return int(round(statistics.median(samples)))
+
+    def measure_bob_median(self, angle: int, wait_ms: int = 300, n_samples: int = 5) -> int:
         ser = self._require()
         ang = max(0, min(180, int(angle)))
         w = max(0, min(5000, int(wait_ms)))
@@ -187,23 +222,23 @@ class SyncESP32Board:
         else:
             ser.write(f"{ang}\n".encode("ascii"))
         ser.flush()
-        first = int(self._read_matching("LDR:", max_wait_s=max(4.0, w / 1000.0 + 3.0)).split(":", 1)[1])
+        first = int(self._read_matching("LDR:", max_wait_s=max(4.5, w / 1000.0 + 3.5)).split(":", 1)[1])
         samples = [first]
         if self.supports_f1 and n_samples > 1:
             for _ in range(n_samples - 1):
-                time.sleep(0.015)
+                time.sleep(0.012)
                 samples.append(self.read_bob_fast())
         return int(round(statistics.median(samples)))
 
 
 # ----------------------------------------------------------------------
-# MO PHONG VAT LY SA BAN QUANG HOC (VIRTUAL BENCH)
+# MO PHONG VAT LY SA BAN QUANG HOC (VIRTUAL BENCH + PWM LASER)
 # ----------------------------------------------------------------------
 
 VIRTUAL_AMBIENT_PRESETS = {
-    "dark":      {"label": "Phòng tối (Lab)",        "i_dark": 3650.0, "noise": 10.0, "g_room": 0.00},
-    "classroom": {"label": "Phòng học bật đèn trần", "i_dark": 2960.0, "noise": 18.0, "g_room": 0.22},
-    "hall":      {"label": "Hội trường sáng mạnh",   "i_dark": 2380.0, "noise": 28.0, "g_room": 0.52},
+    "dark":      {"label": "Phòng tối (Lab)",        "i_dark": 3650.0, "noise": 10.0},
+    "classroom": {"label": "Phòng học bật đèn trần", "i_dark": 2960.0, "noise": 18.0},
+    "hall":      {"label": "Hội trường sáng mạnh",   "i_dark": 2380.0, "noise": 28.0},
 }
 
 VIRTUAL_CHANNEL_ITEMS = [
@@ -225,6 +260,7 @@ class VirtualBenchConfig:
         self.ambient_mode: str = "classroom"
         self.channel_item: str = "clean"
         self.laser_on: bool = True
+        self.laser_pwm: int = 255
         self.alice_angle: float = 0.0
         self.bob_angle: float = 0.0
 
@@ -233,19 +269,20 @@ class VirtualBenchConfig:
         alice_angle: Optional[float] = None,
         bob_angle: Optional[float] = None,
         laser_on: Optional[bool] = None,
+        laser_pwm: Optional[int] = None,
     ) -> int:
         amb = VIRTUAL_AMBIENT_PRESETS.get(self.ambient_mode, VIRTUAL_AMBIENT_PRESETS["classroom"])
         i_dark = amb["i_dark"]
         noise = amb["noise"]
         use_laser = self.laser_on if laser_on is None else laser_on
+        pwm = self.laser_pwm if laser_pwm is None else max(0, min(255, int(laser_pwm)))
         a_deg = self.alice_angle if alice_angle is None else float(alice_angle)
         b_deg = self.bob_angle if bob_angle is None else float(bob_angle)
 
-        if not use_laser:
+        if not use_laser or pwm <= 0:
             val = i_dark + random.gauss(0.0, noise * 0.7)
             return max(120, min(4095, int(round(val))))
 
-        # Do ro phim phan cuc LCD thuc te (~3.5%) + sai so co khi nho (~1.2 deg)
         leak = 0.035
         a_eff = a_deg + random.gauss(0.0, 1.2)
         b_eff = b_deg + random.gauss(0.0, 1.2)
@@ -260,16 +297,14 @@ class VirtualBenchConfig:
             eve_deg = float(item.split("_", 1)[1])
             t1 = leak + (1.0 - leak) * (math.cos(math.radians(a_eff - eve_deg)) ** 2)
             t2 = leak + (1.0 - leak) * (math.cos(math.radians(eve_deg - b_eff)) ** 2)
-            # Them suy hao vat ly nhe cua tam phim Eve (~0.92) de khop bang 3.3 (60-70% o 22.5 deg)
             trans = 0.91 * t1 * t2
         else:
             c2 = math.cos(math.radians(a_eff - b_eff)) ** 2
             trans = leak + (1.0 - leak) * c2
 
-        # Mo hinh cau chia ap LDR nghich bien (polarity = -1): sang cang manh -> ADC cang giam
-        # Do dan G_dark = 4095 / i_dark; them G_laser ti le tuyen tinh voi cuong do sang trans
+        pwm_scale = pwm / 255.0
         g_dark = 4095.0 / max(150.0, i_dark)
-        g_laser_max = 4.2  # cho do tuong phan thuc te ~1600-2500 ADC
+        g_laser_max = 4.2 * pwm_scale
         g_total = g_dark + g_laser_max * max(0.0, trans)
         adc_ideal = 4095.0 / g_total
         adc_noisy = adc_ideal + random.gauss(0.0, noise)
@@ -289,7 +324,7 @@ class AutoDetectComWorker(QThread):
 
 class DarkMeasureWorker(QThread):
     finished_dark = pyqtSignal(float, float)
-    progress_sample = pyqtSignal(int, int, int)  # idx, total, val
+    progress_sample = pyqtSignal(int, int, int)
     error_occurred = pyqtSignal(str)
 
     def __init__(
@@ -338,8 +373,6 @@ class DarkMeasureWorker(QThread):
 
 
 class LiveLdrMonitorWorker(QThread):
-    """Doc gia tri ADC LDR lien tuc (~8-10Hz) phuc vu thanh do truc tiep trong Tro ly Hieu chuan."""
-
     adc_sample = pyqtSignal(int)
     error_occurred = pyqtSignal(str)
 
@@ -380,11 +413,13 @@ class LiveLdrMonitorWorker(QThread):
 
 
 class HardwareSessionWorker(QThread):
-    """Worker dieu khien phan cung suot phien (ho tro ca ESP32 that lan Gia lap ao)."""
+    """Worker dieu khien phan cung suot phien (ho tro Servo mem + Laser PWM C1815 + do ADC_dark/ADC_light)."""
 
     board_ready = pyqtSignal(bool)
     alice_angle_done = pyqtSignal(int)
-    bob_measure_done = pyqtSignal(int, int)
+    alice_laser_done = pyqtSignal(int, int)   # round_idx, pwm
+    bob_measure_done = pyqtSignal(int, int)   # round_idx, adc_median
+    bob_dark_done = pyqtSignal(int, int)      # round_idx, adc_dark_median
     error_occurred = pyqtSignal(str)
 
     def __init__(
@@ -398,11 +433,37 @@ class HardwareSessionWorker(QThread):
         self.port = port
         self.role = role
         self.virtual_cfg = virtual_cfg
+        self.supports_laser_pwm = True if virtual_cfg is not None else False
         self.cmd_queue: "queue.Queue[tuple]" = queue.Queue()
         self._stop_flag = False
 
-    def enqueue_alice_angle(self, round_idx: int, angle: int, settle_s: float = 0.05):
+    def enqueue_alice_angle(self, round_idx: int, angle: int, settle_s: float = 0.04):
         self.cmd_queue.put(("alice", round_idx, angle, settle_s))
+
+    def enqueue_alice_laser(self, round_idx: int, pwm: int, settle_s: float = 0.03):
+        self.cmd_queue.put(("alice_laser", round_idx, pwm, settle_s))
+
+    def enqueue_bob_move_and_dark(
+        self,
+        round_idx: int,
+        angle: int,
+        wait_ms: int,
+        n_samples: int = 5,
+        sim_alice_angle: Optional[int] = None,
+    ):
+        """Xoay servo Bob, cho on dinh wait_ms (mac dinh 300ms), roi doc ADC_dark luc Laser dang tat."""
+        self.cmd_queue.put(("bob_dark", round_idx, angle, wait_ms, n_samples, sim_alice_angle))
+
+    def enqueue_bob_light(
+        self,
+        round_idx: int,
+        angle: int,
+        n_samples: int = 5,
+        sim_alice_angle: Optional[int] = None,
+        sim_pwm: int = 255,
+    ):
+        """Doc ADC_light sau khi Alice bat Laser (khong xoay them)."""
+        self.cmd_queue.put(("bob_light", round_idx, angle, n_samples, sim_alice_angle, sim_pwm))
 
     def enqueue_bob_measure(
         self,
@@ -412,6 +473,7 @@ class HardwareSessionWorker(QThread):
         n_samples: int = 5,
         sim_alice_angle: Optional[int] = None,
     ):
+        """Tuong thich che do doc 1 lan (firmware cu hoac khong chop tat Laser)."""
         self.cmd_queue.put(("bob", round_idx, angle, wait_ms, n_samples, sim_alice_angle))
 
     def stop(self):
@@ -421,7 +483,8 @@ class HardwareSessionWorker(QThread):
 
     def run(self):
         if self.virtual_cfg is not None:
-            time.sleep(0.12)
+            time.sleep(0.08)
+            self.supports_laser_pwm = True
             self.board_ready.emit(True)
             while not self._stop_flag:
                 try:
@@ -434,14 +497,44 @@ class HardwareSessionWorker(QThread):
                 if kind == "alice":
                     _, r_idx, angle, _ = task
                     self.virtual_cfg.alice_angle = float(angle)
-                    time.sleep(0.018)
+                    time.sleep(0.015)
                     self.alice_angle_done.emit(r_idx)
+                elif kind == "alice_laser":
+                    _, r_idx, pwm, _ = task
+                    self.virtual_cfg.laser_pwm = max(0, min(255, int(pwm)))
+                    self.virtual_cfg.laser_on = pwm > 0
+                    time.sleep(0.010)
+                    self.alice_laser_done.emit(r_idx, int(pwm))
+                elif kind == "bob_dark":
+                    _, r_idx, angle, _wait_ms, n_samples, sim_a = task
+                    self.virtual_cfg.bob_angle = float(angle)
+                    if sim_a is not None:
+                        self.virtual_cfg.alice_angle = float(sim_a)
+                    time.sleep(0.015)
+                    vals = [self.virtual_cfg.compute_adc(laser_on=False) for _ in range(max(1, n_samples))]
+                    self.bob_dark_done.emit(r_idx, int(round(statistics.median(vals))))
+                elif kind == "bob_light":
+                    _, r_idx, angle, n_samples, sim_a, sim_pwm = task
+                    self.virtual_cfg.bob_angle = float(angle)
+                    if sim_a is not None:
+                        self.virtual_cfg.alice_angle = float(sim_a)
+                    time.sleep(0.015)
+                    vals = [
+                        self.virtual_cfg.compute_adc(
+                            alice_angle=self.virtual_cfg.alice_angle,
+                            bob_angle=float(angle),
+                            laser_on=True,
+                            laser_pwm=sim_pwm,
+                        )
+                        for _ in range(max(1, n_samples))
+                    ]
+                    self.bob_measure_done.emit(r_idx, int(round(statistics.median(vals))))
                 elif kind == "bob":
                     _, r_idx, angle, _wait_ms, n_samples, sim_a = task
                     self.virtual_cfg.bob_angle = float(angle)
                     if sim_a is not None:
                         self.virtual_cfg.alice_angle = float(sim_a)
-                    time.sleep(0.022)
+                    time.sleep(0.020)
                     vals = [
                         self.virtual_cfg.compute_adc(
                             alice_angle=self.virtual_cfg.alice_angle,
@@ -450,18 +543,19 @@ class HardwareSessionWorker(QThread):
                         )
                         for _ in range(max(1, n_samples))
                     ]
-                    adc = int(round(statistics.median(vals)))
-                    self.bob_measure_done.emit(r_idx, adc)
+                    self.bob_measure_done.emit(r_idx, int(round(statistics.median(vals))))
             return
 
         board = SyncESP32Board(self.port)
         try:
-            board.connect(detect_f1=(self.role == "Bob"))
+            board.connect(detect_f1=(self.role == "Bob"), detect_laser_pwm=(self.role == "Alice"))
+            self.supports_laser_pwm = board.supports_laser_pwm
             if self.role == "Alice":
                 board.send_alice_angle(0, settle_s=0.25)
+                self.board_ready.emit(board.supports_laser_pwm)
             else:
                 board.measure_bob_median(0, wait_ms=200, n_samples=1)
-            self.board_ready.emit(board.supports_f1)
+                self.board_ready.emit(board.supports_f1)
         except Exception as e:
             self.error_occurred.emit(f"Không mở được ESP32 tại {self.port}: {e}")
             return
@@ -479,6 +573,22 @@ class HardwareSessionWorker(QThread):
                     _, r_idx, angle, settle_s = task
                     board.send_alice_angle(angle, settle_s=settle_s)
                     self.alice_angle_done.emit(r_idx)
+                elif kind == "alice_laser":
+                    _, r_idx, pwm, settle_s = task
+                    actual = board.set_alice_laser(pwm)
+                    if settle_s > 0:
+                        time.sleep(settle_s)
+                    self.alice_laser_done.emit(r_idx, actual)
+                elif kind == "bob_dark":
+                    _, r_idx, angle, wait_ms, n_samples, _sim_a = task
+                    # Xoay + cho on dinh wait_ms (300ms) -> lay ADC_dark
+                    first = board.measure_bob_median(angle, wait_ms=wait_ms, n_samples=n_samples)
+                    self.bob_dark_done.emit(r_idx, first)
+                elif kind == "bob_light":
+                    _, r_idx, _angle, n_samples, _sim_a, _sim_pwm = task
+                    time.sleep(0.06)  # cho LDR dap ung sau khi bat Laser
+                    adc = board.read_bob_median_fast(n_samples=n_samples) if board.supports_f1 else board.measure_bob_median(_angle, wait_ms=80, n_samples=1)
+                    self.bob_measure_done.emit(r_idx, adc)
                 elif kind == "bob":
                     _, r_idx, angle, wait_ms, n_samples, _sim_a = task
                     adc = board.measure_bob_median(angle, wait_ms=wait_ms, n_samples=n_samples)
@@ -486,4 +596,9 @@ class HardwareSessionWorker(QThread):
         except Exception as e:
             self.error_occurred.emit(f"Lỗi phần cứng giữa phiên ({self.port}): {e}")
         finally:
+            if self.role == "Alice" and self.supports_laser_pwm:
+                try:
+                    board.set_alice_laser(255)
+                except Exception:
+                    pass
             board.disconnect()

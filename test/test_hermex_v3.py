@@ -1,4 +1,4 @@
-"""Bo kiem thu tich hop toan dien Hermex Studio v3 (3D + Vat ly Malus + 2 tram LAN TCP/UDP + GUI 5 tab)."""
+"""Bo kiem thu tich hop toan dien Hermex Studio v3 (3D OpenGL + SVG + Malus + 2 tram LAN TCP/UDP + GUI 3 tab)."""
 import json
 import os
 import random
@@ -34,7 +34,10 @@ from Hermex_app.core.qkd_engine import (
     identify_channel_case,
     sift_keys,
 )
+from Hermex_app.ui.circuit_viewer import CircuitDiagramsDialog
+from Hermex_app.ui.help_coach import StemMiniLabDialog
 from Hermex_app.ui.main_window import MainWindow
+from Hermex_app.ui.optical_bench_3d import Model3DInspectorDialog
 
 
 def _pump_until(pred, timeout_s: float = 12.0):
@@ -206,6 +209,8 @@ class TestHermexV3(unittest.TestCase):
                 "BB84 clean did not produce active key",
             )
             self.assertEqual(alice.session_key_fp, bob.session_key_fp, "Alice & Bob key fingerprints mismatch!")
+            self.assertTrue(alice.per_round_dark_diff)
+            self.assertEqual(len(bob.bob_dark_adcs), 64, "Per-round ADC_dark count mismatch!")
 
             # 4. Nhan tin bao mat AES-256-GCM 2 chieu
             self.assertTrue(alice.send_chat("Bi mat luong tu 2026!", secure=True))
@@ -256,6 +261,16 @@ class TestHermexV3(unittest.TestCase):
         self.assertIn("checks", diag)
         self.assertIn("firewall_ps_command", diag)
 
+        diag_dir = os.path.join(ROOT_DIR, "Hermex_app", "assets", "diagrams")
+        expected_svgs = [
+            "hermex-so-do-khoi.svg",
+            "hermex-tram-alice-di-day.svg",
+            "hermex-tram-bob-di-day.svg",
+            "hermex-so-do-han-day-minh-hoa.svg",
+        ]
+        for fname in expected_svgs:
+            self.assertTrue(os.path.isfile(os.path.join(diag_dir, fname)), f"Missing SVG diagram: {fname}")
+
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
             settings_tmp = tf.name
         try:
@@ -264,8 +279,29 @@ class TestHermexV3(unittest.TestCase):
             for tab_idx in range(win.tabs.count()):
                 win.tabs.setCurrentIndex(tab_idx)
                 QCoreApplication.processEvents()
-            self.assertEqual(win.tabs.count(), 5)
-            self.assertEqual(len(win.model_3d_tab.parts), 32)
+            self.assertEqual(win.tabs.count(), 3)
+            self.assertEqual(len(win.bench_3d.parts), 32)
+            self.assertEqual(win.backdrop._bg.upper(), "#B00E37")
+
+            win.btn_role_bob.click()
+            QCoreApplication.processEvents()
+            self.assertEqual(win.backdrop._bg.upper(), "#1F2FBF")
+
+            circ_dlg = CircuitDiagramsDialog(win)
+            circ_dlg.show()
+            QCoreApplication.processEvents()
+            circ_dlg.close()
+
+            stem_dlg = StemMiniLabDialog(win._completed_challenges, initial_tab=0, parent=win)
+            stem_dlg.show()
+            QCoreApplication.processEvents()
+            stem_dlg.close()
+
+            insp_dlg = Model3DInspectorDialog(win)
+            insp_dlg.show()
+            QCoreApplication.processEvents()
+            insp_dlg.close()
+
             win.close()
         finally:
             if os.path.isfile(settings_tmp):

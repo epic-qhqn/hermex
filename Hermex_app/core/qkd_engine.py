@@ -10,8 +10,9 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 ALICE_ANGLE_MAP = {("+", 0): 0, ("+", 1): 90, ("x", 0): 45, ("x", 1): 135}
 BOB_ANGLE_MAP = {"+": 0, "x": 45}
 
-DEFAULT_WAIT_MS = 250
+DEFAULT_WAIT_MS = 300
 DEFAULT_N_SAMPLES = 5
+DEFAULT_LASER_PWM = 255
 DEFAULT_T_Q = 15.0
 DEFAULT_T_L = 0.78
 DEFAULT_T_BLOCK = 0.24

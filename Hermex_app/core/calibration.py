@@ -7,6 +7,7 @@ from typing import Dict, List, Optional, Tuple
 
 from .qkd_engine import (
     ALICE_ANGLE_MAP,
+    DEFAULT_LASER_PWM,
     DEFAULT_T_BLOCK,
     DEFAULT_T_L,
     DEFAULT_T_Q,
@@ -189,6 +190,7 @@ def compute_quick_calib_2d(
     alice_map: Optional[Dict[Tuple[str, int], int]] = None,
     wait_ms: int = DEFAULT_WAIT_MS,
     existing_calib: Optional[dict] = None,
+    laser_pwm: int = DEFAULT_LASER_PWM,
 ) -> dict:
     amap = dict(ALICE_ANGLE_MAP)
     if alice_map:
@@ -267,6 +269,7 @@ def compute_quick_calib_2d(
         "per_bob_angle": per_bob,
         "static_threshold_net": round(static_thr_net, 2),
         "optimal_wait_ms": int(wait_ms),
+        "laser_pwm": int(max(0, min(255, laser_pwm))),
         "t_q": float(DEFAULT_T_Q),
         "t_l": float(DEFAULT_T_L),
         "t_block": float(DEFAULT_T_BLOCK),
