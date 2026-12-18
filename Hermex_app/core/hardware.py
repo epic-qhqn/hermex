@@ -105,10 +105,11 @@ def auto_detect_esp32_ports(baudrate: int = 115200) -> Dict[str, object]:
 class SyncESP32Board:
     """Giao tiep Serial dong bo voi ESP32-C3 Alice (Servo GPIO4 + Laser C1815 GPIO3) va Bob (Servo GPIO4 + LM393 GPIO1)."""
 
-    def __init__(self, port: str, baudrate: int = 115200, timeout: float = 2.0):
+    def __init__(self, port: str, baudrate: int = 115200, timeout: float = 2.0, servo_trim: int = 0):
         self.port = port
         self.baudrate = baudrate
         self.timeout = timeout
+        self.servo_trim = max(-15, min(15, int(servo_trim)))
         self._ser: Optional[serial.Serial] = None
         self.supports_f1 = False
         self.supports_laser_pwm = False
@@ -176,7 +177,7 @@ class SyncESP32Board:
 
     def send_alice_angle(self, angle: int, settle_s: float = 0.04) -> int:
         ser = self._require()
-        ang = max(0, min(180, int(angle)))
+        ang = max(0, min(180, int(angle) + self.servo_trim))
         ser.reset_input_buffer()
         ser.write(f"{ang}\n".encode("ascii"))
         ser.flush()
@@ -214,7 +215,7 @@ class SyncESP32Board:
 
     def measure_bob_median(self, angle: int, wait_ms: int = 300, n_samples: int = 5) -> int:
         ser = self._require()
-        ang = max(0, min(180, int(angle)))
+        ang = max(0, min(180, int(angle) + self.servo_trim))
         w = max(0, min(5000, int(wait_ms)))
         ser.reset_input_buffer()
         if self.supports_f1:
@@ -352,7 +353,7 @@ class DarkMeasureWorker(QThread):
             self.finished_dark.emit(round(med, 2), round(sd, 2))
             return
 
-        board = SyncESP32Board(self.port)
+        board = SyncESP32Board(self.port, servo_trim=self.servo_trim)
         try:
             board.connect(detect_f1=True)
             board.measure_bob_median(0, wait_ms=180, n_samples=1)
@@ -398,7 +399,7 @@ class LiveLdrMonitorWorker(QThread):
                 time.sleep(0.11)
             return
 
-        board = SyncESP32Board(self.port)
+        board = SyncESP32Board(self.port, servo_trim=self.servo_trim)
         try:
             board.connect(detect_f1=True)
             while not self._stop_flag:
@@ -427,12 +428,14 @@ class HardwareSessionWorker(QThread):
         port: str,
         role: str,
         virtual_cfg: Optional[VirtualBenchConfig] = None,
+        servo_trim: int = 0,
         parent=None,
     ):
         super().__init__(parent)
         self.port = port
         self.role = role
         self.virtual_cfg = virtual_cfg
+        self.servo_trim = max(-15, min(15, int(servo_trim)))
         self.supports_laser_pwm = True if virtual_cfg is not None else False
         self.cmd_queue: "queue.Queue[tuple]" = queue.Queue()
         self._stop_flag = False
@@ -546,7 +549,7 @@ class HardwareSessionWorker(QThread):
                     self.bob_measure_done.emit(r_idx, int(round(statistics.median(vals))))
             return
 
-        board = SyncESP32Board(self.port)
+        board = SyncESP32Board(self.port, servo_trim=self.servo_trim)
         try:
             board.connect(detect_f1=(self.role == "Bob"), detect_laser_pwm=(self.role == "Alice"))
             self.supports_laser_pwm = board.supports_laser_pwm
@@ -601,4 +604,47 @@ class HardwareSessionWorker(QThread):
                     board.set_alice_laser(255)
                 except Exception:
                     pass
+            board.disconnect()
+
+
+class QuickHwTestWorker(QThread):
+    """Gui lenh xoay thu goc Servo hoac bat/tat PWM Laser nhanh de can chinh ban quang hoc."""
+
+    finished_msg = pyqtSignal(bool, str)
+
+    def __init__(
+        self,
+        port: str,
+        role: str,
+        angle: Optional[int] = None,
+        laser_pwm: Optional[int] = None,
+        servo_trim: int = 0,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.port = port
+        self.role = role
+        self.angle = angle
+        self.laser_pwm = laser_pwm
+        self.servo_trim = max(-15, min(15, int(servo_trim)))
+
+    def run(self):
+        board = SyncESP32Board(self.port, servo_trim=self.servo_trim)
+        try:
+            board.connect(detect_f1=(self.role == "Bob"), detect_laser_pwm=(self.role == "Alice"))
+            parts = []
+            if self.angle is not None:
+                if self.role == "Alice":
+                    actual = board.send_alice_angle(self.angle, settle_s=0.1)
+                    parts.append(f"Servo Alice -> {self.angle}° (gửi {actual}°)")
+                else:
+                    adc = board.measure_bob_median(self.angle, wait_ms=260, n_samples=3)
+                    parts.append(f"Servo Bob -> {self.angle}° (LDR={adc})")
+            if self.laser_pwm is not None and self.role == "Alice":
+                val = board.set_alice_laser(self.laser_pwm)
+                parts.append(f"Laser PWM={val}")
+            self.finished_msg.emit(True, " · ".join(parts) or "Đã kiểm tra xong")
+        except Exception as exc:
+            self.finished_msg.emit(False, f"Không gửi được lệnh tới {self.port}: {exc}")
+        finally:
             board.disconnect()

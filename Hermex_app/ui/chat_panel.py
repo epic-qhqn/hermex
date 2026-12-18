@@ -17,8 +17,9 @@ from PyQt6.QtWidgets import (
 
 from ..core.protocol_session import HermexSessionController
 from ..core.qkd_engine import is_image_file
+from ..core.sound_fx import SFX
 from .aes_visualizer import AesVisualizerWidget
-from .pixel_sprites import get_icon
+from .pixel_sprites import get_icon, get_sprite
 
 
 class ChatPanelWidget(QWidget):
@@ -105,6 +106,10 @@ class ChatPanelWidget(QWidget):
         self.attach_btn.setEnabled(False)
         self.attach_btn.clicked.connect(self._choose_and_send_file)
 
+        self.demo_img_btn = QPushButton("Thử ảnh mẫu")
+        self.demo_img_btn.setIcon(get_icon("gem_gold"))
+        self.demo_img_btn.clicked.connect(self._demo_sample_image_aes)
+
         self.input_edit = QLineEdit()
         self.input_edit.setPlaceholderText("Nhập tin nhắn rồi nhấn Enter...")
         self.input_edit.returnPressed.connect(self._send_current_text)
@@ -114,6 +119,7 @@ class ChatPanelWidget(QWidget):
         self.send_btn.clicked.connect(self._send_current_text)
 
         comp_row.addWidget(self.attach_btn)
+        comp_row.addWidget(self.demo_img_btn)
         comp_row.addWidget(self.input_edit, stretch=1)
         comp_row.addWidget(self.send_btn)
         cc_lay.addLayout(comp_row)
@@ -198,8 +204,9 @@ class ChatPanelWidget(QWidget):
         txt = str(info.get("text", ""))
         wire = str(info.get("wire_preview", ""))
 
-        # Cap nhat truc quan 3 chang AES
+        # Cap nhat truc quan 3 chang AES + am thanh
         self.aes_viz.canvas.show_text_transfer(txt, is_sec, wire, self.ctrl.session_key_fp)
+        SFX.play("aes_lock" if is_sec else "click")
 
         row = QWidget()
         r_lay = QHBoxLayout(row)
@@ -240,6 +247,7 @@ class ChatPanelWidget(QWidget):
         fpath = str(info.get("path", ""))
         cipher_prev = str(info.get("cipher_preview", ""))
         self.aes_viz.canvas.show_file_transfer(fname, fpath if is_image_file(fname) else "", cipher_prev, str(info.get("key_fp", "")))
+        SFX.play("aes_lock")
 
         row = QWidget()
         r_lay = QHBoxLayout(row)
@@ -285,3 +293,20 @@ class ChatPanelWidget(QWidget):
         )
         if path:
             self.ctrl.send_secure_file(path)
+
+    def _demo_sample_image_aes(self):
+        """1 cham tao anh mau Pixel Art va trinh dien ma hoa anh thanh nhieu tuyet AES -> Giai ma."""
+        import tempfile
+        from ..core.qkd_engine import encrypt_bytes_aes_gcm
+
+        pm = get_sprite("chest_red", scale=6)
+        sample_path = os.path.join(tempfile.gettempdir(), "hermex_sample_aes.png")
+        pm.save(sample_path, "PNG")
+        bits = self.ctrl.session_key_bits if self.ctrl.session_key_bits else [1, 0, 1, 1, 0, 1, 0, 0, 1, 1, 0, 1, 0, 1, 1, 0]
+        with open(sample_path, "rb") as f:
+            raw = f.read()
+        enc = encrypt_bytes_aes_gcm(raw, "anh_mau_hermex.png", bits)
+        fp = self.ctrl.session_key_fp or "DEMO"
+        cipher_preview = (enc["nonce_hex"] + enc["ciphertext_hex"][:48]).upper()
+        self.aes_viz.canvas.show_file_transfer("anh_mau_hermex.png", sample_path, cipher_preview, fp)
+        SFX.play("aes_lock")

@@ -1,4 +1,4 @@
-"""Thanh Huong dan Ngu canh (Coach Strip), nut '?' giai thich nhanh va Mini-Lab STEM."""
+"""Nut '?' giai thich nhanh va Mini-Lab STEM (Malus, Chong chap 45, Diem mu 22.5)."""
 import math
 from typing import Dict
 
@@ -15,40 +15,6 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-
-
-COACH_STEPS = [
-    (
-        "lan",
-        "Mẹo bắt đầu",
-        "Có 1 máy? Bấm ngay nút vàng bên trái để chơi thử. Có 2 máy? Mở ở cả 2 bên rồi bấm 'Nối 2 máy'.",
-    ),
-    (
-        "calib",
-        "Đã nối xong!",
-        "Bây giờ hãy chọn tình huống đặt vào tia sáng rồi bấm 'Bắt đầu tạo khóa'.",
-    ),
-    (
-        "bb84",
-        "Đang bắn tia laser...",
-        "Nhìn 2 vòng kính đang xoay trên sa bàn: mỗi lượt đo cả lúc tắt đèn và lúc bật đèn để chống nhiễu.",
-    ),
-    (
-        "result_green",
-        "Đèn Xanh — Đường truyền an toàn!",
-        "Khóa bí mật đã sẵn sàng (không đi qua Wi-Fi). Sang ngay tab 'Nhắn tin mật' để gửi tin khóa chặt!",
-    ),
-    (
-        "result_red",
-        "Đèn Đỏ — Phát hiện có kính nghe lén!",
-        "Lỗi tăng hoặc Độ sáng rớt dưới 78% (kể cả góc 22,5°). Hệ thống đã tự hủy khóa để bảo vệ tin!",
-    ),
-    (
-        "result_yellow",
-        "Đèn Vàng — Có vật cản che tia",
-        "Ánh sáng bị tay hoặc giấy che gần hết (< 24%), không phải gián điệp. Bỏ vật cản rồi chạy lại nhé!",
-    ),
-]
 
 
 class ConceptHelpButton(QPushButton):
@@ -77,80 +43,6 @@ class ConceptHelpButton(QPushButton):
         box.exec()
         if ml_btn is not None and box.clickedButton() == ml_btn:
             self._on_minilab()
-
-
-class StepCoachStrip(QFrame):
-    """Thanh huong dan tich hop truc tiep theo ngu canh, gon gang, co nut '?' & Skip nhanh."""
-
-    skip_requested = pyqtSignal()
-    open_minilab_requested = pyqtSignal()
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setObjectName("CoachStrip")
-        self._idx = 0
-        self._dismissed = False
-        self._build_ui()
-        self.set_stage("lan")
-
-    def _build_ui(self):
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(10, 6, 10, 6)
-        lay.setSpacing(8)
-
-        col = QVBoxLayout()
-        col.setSpacing(2)
-        self.title_lbl = QLabel("")
-        self.title_lbl.setStyleSheet("font-weight: 800; font-size: 12px; color: #080B33;")
-        self.body_lbl = QLabel("")
-        self.body_lbl.setWordWrap(True)
-        self.body_lbl.setStyleSheet("font-size: 11.5px; color: #232A52;")
-        col.addWidget(self.title_lbl)
-        col.addWidget(self.body_lbl)
-        lay.addLayout(col, stretch=1)
-
-        self.btn_lab = QPushButton("? Mini-Lab && Thử thách")
-        self.btn_lab.setObjectName("SoftCobaltBtn")
-        self.btn_lab.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_lab.clicked.connect(self.open_minilab_requested.emit)
-
-        self.btn_next = QPushButton("Bước tiếp ▸")
-        self.btn_next.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_next.clicked.connect(self._advance_step)
-
-        self.btn_skip = QPushButton("Skip / Ẩn")
-        self.btn_skip.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_skip.clicked.connect(self._dismiss)
-
-        lay.addWidget(self.btn_lab)
-        lay.addWidget(self.btn_next)
-        lay.addWidget(self.btn_skip)
-
-    def set_stage(self, key: str):
-        if self._dismissed:
-            return
-        for i, (k, title, desc) in enumerate(COACH_STEPS):
-            if k == key:
-                self._idx = i
-                self.title_lbl.setText(title)
-                self.body_lbl.setText(desc)
-                break
-
-    def show_again(self):
-        self._dismissed = False
-        self.setVisible(True)
-
-    def _advance_step(self):
-        self._idx = (self._idx + 1) % len(COACH_STEPS)
-        _, title, desc = COACH_STEPS[self._idx]
-        self.title_lbl.setText(title)
-        self.body_lbl.setText(desc)
-        self.skip_requested.emit()
-
-    def _dismiss(self):
-        self._dismissed = True
-        self.setVisible(False)
-        self.skip_requested.emit()
 
 
 class StemMiniLabDialog(QDialog):

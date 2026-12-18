@@ -1,5 +1,5 @@
 """He thong mau sac 2 tong Alice/Bob & giao dien vuong vuc sac net ban goc cua Hermex."""
-from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import QGraphicsDropShadowEffect, QPushButton, QWidget
 
@@ -417,6 +417,11 @@ QPushButton#PrimaryBtn:hover {
     background-color: #2B2FE8;
     color: #FFFFFF;
 }
+QPushButton#PrimaryBtn:pressed {
+    border-bottom: 2px solid #080B33;
+    padding-top: 12px;
+    padding-bottom: 8px;
+}
 QPushButton#PrimaryBtn:disabled {
     background-color: #E7E9F6;
     color: #7D85AD;
@@ -434,6 +439,11 @@ QPushButton#DangerBtn {
 }
 QPushButton#DangerBtn:hover {
     background-color: #FF2E55;
+}
+QPushButton#DangerBtn:pressed {
+    border-bottom: 2px solid #080B33;
+    padding-top: 12px;
+    padding-bottom: 8px;
 }
 QPushButton#DangerBtn:disabled {
     background-color: #F1F3FA;
@@ -528,6 +538,12 @@ QPushButton#StampRedBtn {
     font-weight: 800;
 }
 QPushButton#StampRedBtn:hover { background-color: #B00E37; }
+QPushButton#GamePlusBtn:pressed, QPushButton#GameCrossBtn:pressed,
+QPushButton#StampGreenBtn:pressed, QPushButton#StampYellowBtn:pressed, QPushButton#StampRedBtn:pressed {
+    border-bottom: 2px solid #080B33;
+    padding-top: 12px;
+    padding-bottom: 8px;
+}
 QPushButton#ScenarioPill {
     background-color: #0F175E;
     color: #D7DFFF;
@@ -546,6 +562,33 @@ QPushButton#ScenarioPill:checked {
     color: #080B33;
     border-color: #FFD43B;
     font-weight: 800;
+}
+
+/* Thanh truot QSlider vuong vuc 0px dong bo 100% ngon ngu thiet ke */
+QSlider::groove:horizontal {
+    height: 8px;
+    background: #DCE2F8;
+    border: 1.5px solid #080B33;
+    border-radius: 0px;
+}
+QSlider::sub-page:horizontal {
+    background: #2B2FE8;
+    border: 1.5px solid #080B33;
+    border-radius: 0px;
+}
+QSlider::handle:horizontal {
+    background: #FFD43B;
+    border: 2px solid #080B33;
+    border-radius: 0px;
+    width: 14px;
+    margin: -5px 0;
+}
+QSlider::handle:horizontal:hover {
+    background: #2B2FE8;
+    border-color: #080B33;
+}
+QSlider::handle:horizontal:pressed {
+    background: #080B33;
 }
 
 QProgressBar#LaserProgress {
@@ -661,20 +704,43 @@ class HermexLogoWidget(QWidget):
 
 
 class ThresholdBar(QWidget):
-    """Thanh muc QBER / L vuong vuc co vach nguong vang."""
+    """Thanh muc QBER / L vuong vuc truot em (tu dung timer khi xong de 0% CPU)."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setFixedHeight(9)
         self._ratio = 0.0
+        self._cur_ratio = 0.0
         self._thresh = 0.78
         self._state = "IDLE"
+        self._anim = QTimer(self)
+        self._anim.setInterval(16)
+        self._anim.timeout.connect(self._step)
 
     def set_value(self, ratio: float, threshold: float, state: str = "IDLE"):
         self._ratio = max(0.0, min(1.0, float(ratio)))
         self._thresh = max(0.0, min(1.0, float(threshold)))
         self._state = state
+        if self.isVisible():
+            if not self._anim.isActive():
+                self._anim.start()
+        else:
+            self._cur_ratio = self._ratio
         self.update()
+
+    def _step(self):
+        diff = self._ratio - self._cur_ratio
+        if abs(diff) < 0.005:
+            self._cur_ratio = self._ratio
+            self._anim.stop()
+        else:
+            self._cur_ratio += diff * 0.22
+        self.update()
+
+    def hideEvent(self, ev):
+        self._anim.stop()
+        self._cur_ratio = self._ratio
+        super().hideEvent(ev)
 
     def paintEvent(self, _ev):
         p = QPainter(self)
@@ -684,16 +750,14 @@ class ThresholdBar(QWidget):
         p.drawRect(QRectF(0, 1, w, h - 2))
 
         cols = {
-            "GREEN": QColor("#6FE3B4"),
+            "GREEN": QColor("#00E5A8"),
             "YELLOW": QColor("#FFD43B"),
             "RED": QColor("#FF4D6A"),
             "IDLE": QColor("#8F9BFF"),
         }
-        if self._ratio > 0.005:
-            p.setBrush(cols.get(self._state, QColor("#8F9BFF")))
-            p.drawRect(QRectF(0, 1, min(w, w * self._ratio), h - 2))
-
-        tx = w * self._thresh
-        p.setPen(QPen(QColor("#FFD43B"), 2.0))
-        p.drawLine(QPointF(tx, 0), QPointF(tx, h))
+        p.setBrush(cols.get(self._state, QColor("#8F9BFF")))
+        p.drawRect(QRectF(0, 1, w * self._cur_ratio, h - 2))
+        tx = max(1.0, min(w - 2.0, w * self._thresh))
+        p.setBrush(QColor("#FFD43B"))
+        p.drawRect(QRectF(tx - 1.0, 0.0, 2.5, h))
         p.end()

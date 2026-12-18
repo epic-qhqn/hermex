@@ -83,6 +83,58 @@ def save_calib_2d(calib: dict, path: Optional[str] = None) -> str:
     return dst
 
 
+def apply_servo_trim(angle: int, trim: int = 0) -> int:
+    """Cong goc bu lech co khi servo (-15..+15 deg) va kep an toan [0..180]."""
+    t = max(-15, min(15, int(trim)))
+    return max(0, min(180, int(angle) + t))
+
+
+def get_servo_trim(calib: Optional[dict], role: str) -> int:
+    if not calib:
+        return 0
+    key = "servo_trim_alice" if str(role).lower() == "alice" else "servo_trim_bob"
+    try:
+        return max(-15, min(15, int(calib.get(key, 0))))
+    except Exception:
+        return 0
+
+
+def update_calib_tuning(
+    calib: Optional[dict],
+    *,
+    servo_trim_alice: Optional[int] = None,
+    servo_trim_bob: Optional[int] = None,
+    laser_pwm: Optional[int] = None,
+    t_q: Optional[float] = None,
+    t_l: Optional[float] = None,
+    t_block: Optional[float] = None,
+    optimal_wait_ms: Optional[int] = None,
+) -> dict:
+    """Cap nhat thong so tinh chinh cam bien/servo vao bang calib_2d ma khong mat du lieu quet 2D."""
+    out = dict(calib) if isinstance(calib, dict) else {
+        "schema_version": "hermex_calib_2d_v3",
+        "polarity": -1,
+        "i_dark_cal": 2960.0,
+        "per_bob_angle": {},
+    }
+    if servo_trim_alice is not None:
+        out["servo_trim_alice"] = max(-15, min(15, int(servo_trim_alice)))
+    if servo_trim_bob is not None:
+        out["servo_trim_bob"] = max(-15, min(15, int(servo_trim_bob)))
+    if laser_pwm is not None:
+        out["laser_pwm"] = max(0, min(255, int(laser_pwm)))
+    if t_q is not None:
+        out["t_q"] = round(float(t_q), 1)
+    if t_l is not None:
+        out["t_l"] = round(float(t_l), 2)
+    if t_block is not None:
+        out["t_block"] = round(float(t_block), 2)
+    if optimal_wait_ms is not None:
+        out["optimal_wait_ms"] = max(150, min(600, int(optimal_wait_ms)))
+    out["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    return out
+
+
 def _adc_to_conductance_proxy(adc: float, polarity: int) -> float:
     if polarity == -1:
         denom = min(4095.0, max(120.0, float(adc)))

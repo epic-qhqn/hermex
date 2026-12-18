@@ -136,7 +136,7 @@ class CircuitDiagramsDialog(QDialog):
 
         bom_view = QTextBrowser()
         bom_view.setHtml(BOM_HTML)
-        tabs.addTab(bom_view, "Bảng BOM & Quy tắc hàn")
+        tabs.addTab(bom_view, "Bảng BOM && Quy tắc hàn")
         lay.addWidget(tabs, stretch=1)
 
         foot = QHBoxLayout()

@@ -291,12 +291,29 @@ class TestHermexV3(unittest.TestCase):
             # Bob: Dao nguoc guong Sidebar sang ben PHAI (index 1)
             self.assertEqual(win.ws_lay.indexOf(win.sidebar_card), 1)
 
-            # Kiem tra bo Sprite Pixel Art offline (CC0) & Anh nhieu tuyet AES
+            # Kiem tra bo Sprite Pixel Art offline (CC0), 8 file SFX & Anh nhieu tuyet AES
             from Hermex_app.ui.pixel_sprites import list_installed_sprites
             from Hermex_app.ui.aes_visualizer import ciphertext_to_noise_pixmap
+            from Hermex_app.core.sound_fx import SFX
+            from Hermex_app.core.calibration import apply_servo_trim, update_calib_tuning, get_servo_trim
+            from Hermex_app.ui.calibration_wizard import CalibrationWizardDialog
+
             self.assertGreaterEqual(len(list_installed_sprites()), 20)
+            self.assertGreaterEqual(len(SFX.list_sfx()), 8)
+            self.assertEqual(apply_servo_trim(45, -5), 40)
+            self.assertEqual(apply_servo_trim(0, -10), 0)
+            tuned = update_calib_tuning(None, servo_trim_alice=4, servo_trim_bob=-3, t_q=14.0, t_l=0.76, t_block=0.22)
+            self.assertEqual(get_servo_trim(tuned, "Alice"), 4)
+            self.assertEqual(get_servo_trim(tuned, "Bob"), -3)
             noise_pm = ciphertext_to_noise_pixmap(b"hermex-aes-cipher-bytes", 64, 32)
             self.assertFalse(noise_pm.isNull())
+
+            # Test thu anh mau AES 1 cham & hop thoai Cam bien/Servo 2 tab
+            win.chat_panel._demo_sample_image_aes()
+            cal_dlg = CalibrationWizardDialog(win.ctrl, win)
+            cal_dlg.show()
+            QCoreApplication.processEvents()
+            cal_dlg.close()
 
             # Bat/tat Tab Nhat ky qua menu Cai dat
             win.act_logs_tab.setChecked(True)

@@ -91,10 +91,24 @@ class OpticalBench2DWidget(QWidget):
         self._hover_slot: bool = False
         self._slot_rect = QRectF()
 
+        # Animation tuong tac nhe: vat truot vao khe + vong no goc quay + dai bit Sifting
+        self._slot_drop_y: float = 0.0
+        self._dial_pulse_a: float = 0.0
+        self._dial_pulse_b: float = 0.0
+        self._sifting_bits: List[str] = []  # "keep" | "drop" | "err" (toi da 32 o)
+
         self._timer = QTimer(self)
-        self._timer.setInterval(16)  # ~60 FPS
+        self._timer.setInterval(16)  # ~60 FPS, tu dung khi an tab
         self._timer.timeout.connect(self._tick)
-        self._timer.start()
+
+    def showEvent(self, ev):
+        super().showEvent(ev)
+        if not self._timer.isActive():
+            self._timer.start()
+
+    def hideEvent(self, ev):
+        self._timer.stop()
+        super().hideEvent(ev)
 
     # ------------------------------------------------------------------
     # API DIEU KHIEN SA BAN
@@ -105,9 +119,24 @@ class OpticalBench2DWidget(QWidget):
 
     def set_angle(self, role: str, angle: Optional[int]):
         if role == "Alice":
+            if angle is not None and self._target_alice_deg != float(angle):
+                self._dial_pulse_a = 1.0
             self._target_alice_deg = float(angle) if angle is not None else None
         else:
+            if angle is not None and self._target_bob_deg != float(angle):
+                self._dial_pulse_b = 1.0
             self._target_bob_deg = float(angle) if angle is not None else None
+        self.update()
+
+    def push_sifting_bit(self, state: str):
+        """Them 1 o bit vao dai Sifting mini o day sa ban ('keep'|'drop'|'err')."""
+        self._sifting_bits.append(state)
+        if len(self._sifting_bits) > 36:
+            self._sifting_bits = self._sifting_bits[-36:]
+        self.update()
+
+    def clear_sifting_bits(self):
+        self._sifting_bits.clear()
         self.update()
 
     def set_laser_pwm(self, pwm: int):
@@ -120,7 +149,10 @@ class OpticalBench2DWidget(QWidget):
         self.update()
 
     def set_channel_item(self, item: str):
-        self._channel_item = item or "clean"
+        new_item = item or "clean"
+        if new_item != self._channel_item:
+            self._slot_drop_y = -34.0
+        self._channel_item = new_item
         self.update()
 
     def reset_bench(self):
@@ -284,6 +316,19 @@ class OpticalBench2DWidget(QWidget):
 
         if self._flash_alpha > 0.01:
             self._flash_alpha = max(0.0, self._flash_alpha - 1.4 * dt)
+            dirty = True
+
+        if abs(self._slot_drop_y) > 0.4:
+            self._slot_drop_y *= 0.76
+            dirty = True
+        else:
+            self._slot_drop_y = 0.0
+
+        if self._dial_pulse_a > 0.02:
+            self._dial_pulse_a = max(0.0, self._dial_pulse_a - 2.8 * dt)
+            dirty = True
+        if self._dial_pulse_b > 0.02:
+            self._dial_pulse_b = max(0.0, self._dial_pulse_b - 2.8 * dt)
             dirty = True
 
         if dirty:
@@ -486,6 +531,28 @@ class OpticalBench2DWidget(QWidget):
             if self._mean_l is not None and self._channel_state != "IDLE":
                 att = max(0.28, min(1.0, self._mean_l))
             self._draw_beam(p, x_mid, x_ldr - 16.0, cy, pre_i * att, eve_mode=eve_on)
+            # Song phan cuc manh chay doc tia giua Alice va Bob de thay truc quan goc phan cuc
+            if self._laser_pwm > 0:
+                ang_wave = self._cur_alice_deg if self._target_alice_deg is not None else 0.0
+                w_amp = (10.0 if (int(round(ang_wave)) % 180) in (45, 135) else 7.5) * att
+                w_col = QColor("#FFD43B" if (int(round(ang_wave)) % 180) in (45, 135) else "#00E5A8")
+                w_col.setAlpha(int(120 * att))
+                wave_path = QPainterPath()
+                x_s = x_alice + rad + 4.0
+                x_e = x_bob - rad - 4.0
+                if x_e > x_s + 20:
+                    steps = 36
+                    for i in range(steps + 1):
+                        u = i / steps
+                        wx = x_s + (x_e - x_s) * u
+                        wy = cy + math.sin(u * 4.5 * math.pi - self._phase * 2.0 * math.pi) * w_amp
+                        if i == 0:
+                            wave_path.moveTo(wx, wy)
+                        else:
+                            wave_path.lineTo(wx, wy)
+                    p.setPen(QPen(w_col, 1.4))
+                    p.setBrush(Qt.BrushStyle.NoBrush)
+                    p.drawPath(wave_path)
         else:
             p.setPen(QPen(QColor(255, 212, 59, 65), 1.4, Qt.PenStyle.DashLine))
             p.drawLine(QPointF(x_mid + 12.0, cy), QPointF(x_ldr - 16.0, cy))
@@ -534,8 +601,18 @@ class OpticalBench2DWidget(QWidget):
             show_catch_brackets=self._game_mode,
         )
 
-        # Khe giua (Sạch / Nhựa / Tay che / Kinh Eve)
-        self._slot_rect = QRectF(x_mid - 18.0, cy - 38.0, 36.0, 76.0)
+        # Vong sang vuong mo rong 1 nhip khi xoay kinh
+        for cx_p, pulse, col_p in ((x_alice, self._dial_pulse_a, "#FF4D6D"), (x_bob, self._dial_pulse_b, "#00E5A8")):
+            if pulse > 0.02:
+                sz = rad * 2.0 + (1.0 - pulse) * 26.0
+                pc = QColor(col_p)
+                pc.setAlphaF(pulse * 0.85)
+                p.setPen(QPen(pc, 2.0))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRect(QRectF(cx_p - sz * 0.5, cy - sz * 0.5, sz, sz))
+
+        # Khe giua (Sạch / Nhựa / Tay che / Kinh Eve) co hoat anh truot tu tren xuong
+        self._slot_rect = QRectF(x_mid - 18.0, cy - 38.0 + self._slot_drop_y, 36.0, 76.0)
         if blocked:
             p.setPen(QPen(QColor("#080B33"), 2.0))
             p.setBrush(QColor("#FFD43B"))
@@ -660,6 +737,19 @@ class OpticalBench2DWidget(QWidget):
                 p.setFont(QFont("Be Vietnam Pro", 10, QFont.Weight.ExtraBold))
                 p.setPen(c)
                 p.drawText(QRectF(px - 75.0, py - 12.0, 150.0, 24.0), Qt.AlignmentFlag.AlignCenter, pop.text)
+
+        # Dai Bit Sifting mini o day sa ban (hien thi truc quan tung bit khoa duoc giu/bo)
+        if self._sifting_bits and not self._game_mode:
+            bw, gap = 9.0, 3.0
+            n_b = len(self._sifting_bits)
+            tot_w = n_b * (bw + gap) - gap
+            bx0 = (w - tot_w) * 0.5
+            by = h - 30.0
+            for idx, st in enumerate(self._sifting_bits):
+                col_b = QColor("#00E5A8" if st == "keep" else ("#FF2E55" if st == "err" else "#475569"))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(col_b)
+                p.drawRect(QRectF(bx0 + idx * (bw + gap), by, bw, 9.0))
 
         # Chop vien canh bao khi bat duoc Eve / sap bay
         if self._flash_alpha > 0.01 and self._flash_col is not None:

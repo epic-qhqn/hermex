@@ -20,7 +20,18 @@ from PyQt6.QtWidgets import (
 
 from ..core.hardware import LiveLdrMonitorWorker
 from ..core.protocol_session import HermexSessionController
+from ..core.sound_fx import SFX
 from .pixel_sprites import get_icon, get_sprite
+
+
+@dataclass
+class _PixelSpark:
+    x: float
+    y: float
+    vx: float
+    vy: float
+    color: str
+    life: float = 1.0
 
 
 @dataclass
@@ -104,6 +115,9 @@ class PixelArenaCanvas(QWidget):
         self._tick_n: int = 0
         self._photons: List[_PixelPhoton] = []
         self._pops: List[_PopText] = []
+        self._sparks: List[_PixelSpark] = []
+        self._bob_jump_y: float = 0.0
+        self._eve_jump_y: float = 0.0
         self._shake: float = 0.0
         self._flash_col: Optional[QColor] = None
         self._flash_a: float = 0.0
@@ -111,7 +125,33 @@ class PixelArenaCanvas(QWidget):
         self._timer = QTimer(self)
         self._timer.setInterval(20)
         self._timer.timeout.connect(self._step)
-        self._timer.start()
+
+    def showEvent(self, ev):
+        super().showEvent(ev)
+        if not self._timer.isActive():
+            self._timer.start()
+
+    def hideEvent(self, ev):
+        self._timer.stop()
+        super().hideEvent(ev)
+
+    def burst(self, x_norm: float, color: str, count: int = 8):
+        """Bung hat vuong pixel nhe (gioi han cung <= 28 hat chong lag)."""
+        for _ in range(count):
+            ang = random.uniform(0.0, 2.0 * math.pi)
+            spd = random.uniform(35.0, 115.0)
+            self._sparks.append(
+                _PixelSpark(x=x_norm, y=0.0, vx=math.cos(ang) * spd, vy=math.sin(ang) * spd - 20.0, color=color, life=1.0)
+            )
+        if len(self._sparks) > 28:
+            self._sparks = self._sparks[-28:]
+        self.update()
+
+    def jump_bob(self):
+        self._bob_jump_y = -12.0
+
+    def jump_eve(self):
+        self._eve_jump_y = -14.0
 
     def spawn_photon(self, basis: str, angle: int, speed: float = 0.40):
         self.alice_angle = angle
@@ -121,6 +161,9 @@ class PixelArenaCanvas(QWidget):
     def clear_fx(self):
         self._photons.clear()
         self._pops.clear()
+        self._sparks.clear()
+        self._bob_jump_y = 0.0
+        self._eve_jump_y = 0.0
         self._shake = 0.0
         self._flash_a = 0.0
         self.update()
@@ -187,6 +230,31 @@ class PixelArenaCanvas(QWidget):
             self._flash_a = max(0.0, self._flash_a - 1.2 * dt)
             dirty = True
 
+        if self._sparks:
+            kept_s = []
+            w_ref = max(200.0, float(self.width()))
+            for sp in self._sparks:
+                sp.x += (sp.vx * dt) / w_ref
+                sp.y += sp.vy * dt
+                sp.vy += 210.0 * dt
+                sp.life -= 2.1 * dt
+                if sp.life > 0.05:
+                    kept_s.append(sp)
+            self._sparks = kept_s
+            dirty = True
+
+        if abs(self._bob_jump_y) > 0.3:
+            self._bob_jump_y *= 0.78
+            dirty = True
+        else:
+            self._bob_jump_y = 0.0
+
+        if abs(self._eve_jump_y) > 0.3:
+            self._eve_jump_y *= 0.78
+            dirty = True
+        else:
+            self._eve_jump_y = 0.0
+
         if dirty:
             self.update()
 
@@ -229,12 +297,20 @@ class PixelArenaCanvas(QWidget):
         p.fillRect(QRectF(0, 0, w, floor_y), QColor("#080D2E"))
         p.fillRect(QRectF(0, floor_y, w, h - floor_y), QColor("#121A52"))
 
-        # Hoa tiet gach tuong & san pixel
+        # Hoa tiet gach tuong & san pixel + Man hinh radar mini & den tran phong lab
         p.setPen(QPen(QColor("#172268"), 1.0))
         for gx in range(0, int(w), 24):
             p.drawLine(gx, 0, gx, floor_y)
         for gy in range(0, floor_y, 24):
             p.drawLine(0, gy, int(w), gy)
+
+        # Cua so radar phong thi nghiem (nhap nhay nhe, tao chieu sau)
+        for rx, rcol in ((int(w * 0.28), "#00E5A8"), (int(w * 0.66), "#38BDF8")):
+            p.fillRect(QRectF(rx, 46, 56, 26), QColor("#050820"))
+            p.setPen(QPen(QColor("#29378F"), 1.5))
+            p.drawRect(QRectF(rx, 46, 56, 26))
+            scan_x = rx + 4 + ((self._tick_n // 2) % 46)
+            p.fillRect(QRectF(scan_x, 50, 3, 18), QColor(rcol))
 
         p.setPen(QPen(QColor("#233088"), 2.0))
         p.drawLine(0, floor_y, int(w), floor_y)
@@ -262,7 +338,16 @@ class PixelArenaCanvas(QWidget):
 
         if not blocked:
             col_post = QColor("#FF4D6D" if eve_here else "#FF2E55")
-            if eve_here:
+            if self.mode == "spy":
+                # Do mo tia sau Eve thay doi truc tiep theo goc keo (dinh luat Malus)
+                c0 = math.cos(math.radians(self.eve_angle)) ** 4
+                c45 = math.cos(math.radians(abs(45.0 - self.eve_angle))) ** 4
+                live_l = 0.5 * (c0 + c45)
+                col_post.setAlpha(max(75, min(240, int(255 * live_l))))
+                p.setFont(QFont("JetBrains Mono", 8, QFont.Weight.Bold))
+                p.setPen(QColor("#FF6B86" if live_l < 0.78 else "#00E5A8"))
+                p.drawText(QRectF(x_b_dial - 44, beam_y - 44, 88, 16), Qt.AlignmentFlag.AlignCenter, f"Sáng {live_l * 100:.0f}%")
+            elif eve_here:
                 col_post.setAlpha(155)
             p.fillRect(QRectF(x_mid, beam_y - 3.0, x_b_dial - x_mid, 6.0), col_post)
             if not eve_here:
@@ -274,12 +359,14 @@ class PixelArenaCanvas(QWidget):
         b_lbl = "Thẳng +" if self.bob_basis == "+" else "Chéo ×"
         self._draw_pixel_dial(p, x_b_dial, beam_y, b_deg, "#00E5A8", b_lbl)
 
-        # 4. Nhan vat Pixel Alice (trai) & Bob (phai) + 2 Ruong khoa
+        # 4. Be kim loai & Nhan vat Pixel Alice (trai) & Bob (phai) + 2 Ruong khoa
+        p.fillRect(QRectF(x_alice - 34, floor_y, 68, 6), QColor("#B00E37"))
+        p.fillRect(QRectF(x_bob - 34, floor_y, 68, 6), QColor("#1F2FBF"))
         anim_i = (self._tick_n // 16) % 2
         a_spr = "alice_act" if (self._photons and not self.paused) else f"alice_{anim_i}"
-        b_spr = f"bob_{anim_i}"
+        b_spr = "bob_act" if abs(self._bob_jump_y) > 2.0 else f"bob_{anim_i}"
         p.drawPixmap(int(x_alice - 32), int(floor_y - 58), get_sprite(a_spr, scale=4))
-        p.drawPixmap(int(x_bob - 32), int(floor_y - 58), get_sprite(b_spr, scale=4))
+        p.drawPixmap(int(x_bob - 32), int(floor_y - 58 + self._bob_jump_y), get_sprite(b_spr, scale=4))
         p.drawPixmap(int(x_alice - 56), int(floor_y - 26), get_sprite("chest_red", scale=2))
         p.drawPixmap(int(x_bob + 26), int(floor_y - 26), get_sprite("chest_blue", scale=2))
 
@@ -289,7 +376,7 @@ class PixelArenaCanvas(QWidget):
         elif eve_here or self.mode == "spy":
             e_spr = "eve_busted" if self.eve_busted else f"eve_{anim_i}"
             # Dat Eve dung sat canh tam kinh nghe len de thay ro mat + dau '!' do
-            p.drawPixmap(int(x_mid - 58), int(floor_y - 60), get_sprite(e_spr, scale=4))
+            p.drawPixmap(int(x_mid - 58), int(floor_y - 60 + self._eve_jump_y), get_sprite(e_spr, scale=4))
             if self.eve_active or self.slot_item.startswith("eve_"):
                 deg = self.eve_angle if self.mode == "spy" else (22.5 if "22.5" in self.slot_item else 45.0)
                 p.fillRect(QRectF(x_mid - 8, beam_y - 22, 16, 44), QColor(176, 14, 55, 175))
@@ -327,7 +414,12 @@ class PixelArenaCanvas(QWidget):
         self._draw_speech(p, x_mid, 14.0, self.speech_mid, "#FFD43B")
         self._draw_speech(p, x_bob, 14.0, self.speech_right, "#3B82F6")
 
-        # 8. Chu noi
+        # 8. Hat no pixel & Chu noi
+        for sp in self._sparks:
+            sc = QColor(sp.color)
+            sc.setAlphaF(max(0.0, min(1.0, sp.life)))
+            p.fillRect(QRectF(w * sp.x - 2.5, beam_y + sp.y - 2.5, 5.0, 5.0), sc)
+
         for pp in self._pops:
             c = QColor(pp.color)
             c.setAlphaF(max(0.0, min(1.0, pp.life)))
@@ -496,8 +588,16 @@ class PixelGameWidget(QWidget):
         hl.setContentsMargins(8, 5, 8, 5)
         self.def_title = QLabel("Màn 1")
         self.def_title.setStyleSheet("color: #FFD43B; font-weight: 800;")
-        self.def_hearts = QLabel("♥♥♥")
-        self.def_hearts.setStyleSheet("color: #FF2E55; font-weight: 800;")
+        self._heart_lbls: List[QLabel] = []
+        heart_box = QWidget()
+        hbl = QHBoxLayout(heart_box)
+        hbl.setContentsMargins(0, 0, 0, 0)
+        hbl.setSpacing(3)
+        for _ in range(3):
+            hl_i = QLabel()
+            hl_i.setPixmap(get_sprite("heart", scale=1))
+            hbl.addWidget(hl_i)
+            self._heart_lbls.append(hl_i)
         self.def_bits = QLabel("Khóa: 0/6")
         self.def_bits.setStyleSheet("color: #00E5A8; font-family: 'JetBrains Mono', monospace; font-weight: 800;")
         self.def_score = QLabel("Điểm: 0")
@@ -505,7 +605,7 @@ class PixelGameWidget(QWidget):
         btn_rst = QPushButton("Chơi lại")
         btn_rst.clicked.connect(self.reset_defender)
         hl.addWidget(self.def_title)
-        hl.addWidget(self.def_hearts)
+        hl.addWidget(heart_box)
         hl.addWidget(self.def_bits)
         hl.addStretch(1)
         hl.addWidget(self.def_score)
@@ -786,6 +886,8 @@ class PixelGameWidget(QWidget):
 
     def set_bob_basis(self, basis: str):
         b = "x" if basis in ("x", "×") else "+"
+        if self.arena.bob_basis != b:
+            SFX.play("dial")
         self.arena.bob_basis = b
         self.btn_plus.setChecked(b == "+")
         self.btn_cross.setChecked(b == "x")
@@ -815,9 +917,14 @@ class PixelGameWidget(QWidget):
         if basis == self.arena.bob_basis:
             self._bits += 1
             self._score += 15
+            self.arena.jump_bob()
+            self.arena.burst(0.75, "#00E5A8", count=8)
             self.arena.pop(0.76, "+1 KHÓA", "#00E5A8")
+            SFX.play("catch")
         else:
+            self.arena.burst(0.75, "#9AA6E0", count=5)
             self.arena.pop(0.76, "50/50!", "#9AA6E0")
+            SFX.play("split")
         self._refresh_def_hud()
         if self._bits >= STAGES[self._stage_idx].target_bits:
             self._enter_defender_stamp()
@@ -843,12 +950,22 @@ class PixelGameWidget(QWidget):
             if st.verdict == "RED":
                 self.arena.eve_busted = True
                 self.arena.alarm_on = True
+                self.arena.jump_eve()
+                self.arena.burst(0.50, "#FF2E55", count=12)
                 self.arena.speech_mid = "Hự! Bị phát hiện rồi!"
+                SFX.play("red_alarm")
+            elif st.verdict == "YELLOW":
+                SFX.play("yellow_warn")
+            else:
+                self.arena.jump_bob()
+                self.arena.burst(0.76, "#00E5A8", count=10)
+                SFX.play("green_ok")
             self.arena.pop(0.50, "CHUẨN XÁC!", "#00E5A8", flash=True)
             self.def_res_lbl.setText(f"Chính xác! {st.tip}")
         else:
             self._hearts = max(0, self._hearts - 1)
             self.arena.pop(0.50, "NHẦM RỒI!", "#FF2E55", shake=5.0, flash=True)
+            SFX.play("red_alarm")
             self.def_res_lbl.setText(f"Chưa đúng! {st.tip}")
         self.btn_next_stage.setText("Chơi lại" if self._hearts <= 0 else ("Vòng mới →" if self._stage_idx >= 3 else "Màn tiếp →"))
         self.def_sub.setCurrentIndex(3)
@@ -864,7 +981,8 @@ class PixelGameWidget(QWidget):
     def _refresh_def_hud(self):
         st = STAGES[self._stage_idx]
         self.def_title.setText(f"Màn {st.num}: {st.name}")
-        self.def_hearts.setText("♥" * self._hearts + "♡" * (3 - self._hearts))
+        for i, lbl in enumerate(self._heart_lbls):
+            lbl.setPixmap(get_sprite("heart" if i < self._hearts else "heart_empty", scale=1))
         self.def_bits.setText(f"Khóa: {self._bits}/{st.target_bits}")
         self.def_score.setText(f"Điểm: {self._score}")
 
@@ -890,6 +1008,9 @@ class PixelGameWidget(QWidget):
 
         self.arena.eve_busted = True
         self.arena.alarm_on = True
+        self.arena.jump_eve()
+        self.arena.burst(0.50, "#FF2E55", count=12)
+        SFX.play("red_alarm")
         if qber > 15.0:
             self.spy_status.setText(f"BỊ TÓM! Ở {deg:g}°, tỉ lệ lỗi nhảy lên {qber:.1f}% (>15%). Còi báo động hú ngay!")
             self.arena.speech_mid = f"Lộ lỗi {qber:.0f}% rồi!"
@@ -998,7 +1119,9 @@ class PixelGameWidget(QWidget):
         if self._hw_hold_ms >= 3000:
             self._hw_score_h2 += 100
             self._h2_idx += 1
+            self.arena.burst(0.50, "#00E5A8", count=12)
             self.arena.pop(0.50, "+100 ĐIỂM!", "#00E5A8", flash=True)
+            SFX.play("green_ok")
             self._apply_h2_goal()
         self.arena.update()
 

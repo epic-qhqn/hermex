@@ -53,6 +53,7 @@ from ..core.qkd_engine import (
     DEFAULT_WAIT_MS,
     ENVIRONMENT_PROFILES,
 )
+from ..core.sound_fx import SFX
 from ..core.wifi_hotspot import HotspotInfo, HotspotWorker
 from .calibration_wizard import CalibrationWizardDialog
 from .chat_panel import ChatPanelWidget
@@ -237,6 +238,14 @@ class MainWindow(QMainWindow):
         ul.setContentsMargins(0, 0, 0, 0)
         ul.setSpacing(6)
 
+        self.btn_sfx = QPushButton("Âm: Bật")
+        self.btn_sfx.setIcon(get_icon("alarm"))
+        self.btn_sfx.setObjectName("TopUtilBtn")
+        self.btn_sfx.setCheckable(True)
+        self.btn_sfx.setChecked(True)
+        self.btn_sfx.clicked.connect(self._toggle_sound)
+        ul.addWidget(self.btn_sfx)
+
         self.btn_minilab = QPushButton("Khám phá")
         self.btn_minilab.setIcon(get_icon("gem_gold"))
         self.btn_minilab.setObjectName("TopUtilBtn")
@@ -256,7 +265,7 @@ class MainWindow(QMainWindow):
         self.act_lab_mode.triggered.connect(lambda on: self._set_ui_mode("lab" if on else "learn"))
         tech_menu.addAction(self.act_lab_mode)
 
-        act_calib = QAction("Đo ánh sáng", self)
+        act_calib = QAction("Cảm biến && Servo", self)
         act_calib.triggered.connect(self._open_calibration_wizard)
         tech_menu.addAction(act_calib)
 
@@ -436,6 +445,21 @@ class MainWindow(QMainWindow):
         ml.addWidget(self.ip_hint_lbl)
         self.manual_ip_box.setVisible(False)
         sb.addWidget(self.manual_ip_box)
+
+        # The Chinh nhanh Cam bien & Nguong (can doi cot dieu khien, 1 cham mo hop thoai chinh)
+        self.sensor_quick_card = QFrame()
+        self.sensor_quick_card.setObjectName("SoftBox")
+        sql = QVBoxLayout(self.sensor_quick_card)
+        sql.setContentsMargins(8, 7, 8, 7)
+        sql.setSpacing(5)
+        self.sensor_summary_lbl = QLabel(f"Lỗi ≤ {int(DEFAULT_T_Q)}% · Sáng ≥ {int(DEFAULT_T_L * 100)}%")
+        self.sensor_summary_lbl.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 800; color: #080B33;")
+        btn_sensor_tune = QPushButton("Chỉnh cảm biến && Servo")
+        btn_sensor_tune.setIcon(get_icon("gear"))
+        btn_sensor_tune.clicked.connect(self._open_calibration_wizard)
+        sql.addWidget(self.sensor_summary_lbl)
+        sql.addWidget(btn_sensor_tune)
+        sb.addWidget(self.sensor_quick_card)
 
         # Hop tinh chinh KHKT (chi hien khi bat 'Che do KHKT' trong Cai dat)
         self.lab_params_box = QFrame()
@@ -824,6 +848,12 @@ class MainWindow(QMainWindow):
             if ports and (self._detect_worker is None or not self._detect_worker.isRunning()):
                 self._auto_detect_ports()
 
+    def _toggle_sound(self, on: bool):
+        SFX.set_enabled(on)
+        self.btn_sfx.setText("Âm: Bật" if on else "Âm: Tắt")
+        if on:
+            SFX.play("click")
+
     def _toggle_manual_ip(self, on: bool):
         self.manual_ip_box.setVisible(on)
         self.btn_toggle_ip.setText("Ẩn nhập IP ▴" if on else "Nhập IP tay ▾")
@@ -933,8 +963,11 @@ class MainWindow(QMainWindow):
         self.btn_role_bob.blockSignals(False)
 
         self.backdrop.set_role_color(role)
+        self._select_scenario_silent_sync = False
         self.bench_2d.set_active_role(role)
         self._apply_mirrored_layout(role)
+        if save:
+            SFX.play("click")
 
         self.btn_hotspot.setVisible(is_alice)
         if not is_alice:
@@ -1001,6 +1034,7 @@ class MainWindow(QMainWindow):
 
     def _select_scenario(self, key: str):
         self._current_item = key
+        SFX.play("click")
         if self.ctrl.hw_mode != "virtual":
             self._set_hw_mode("virtual")
         for k, pb in self._scenario_pills.items():
@@ -1160,8 +1194,25 @@ class MainWindow(QMainWindow):
     def _open_calibration_wizard(self):
         dlg = CalibrationWizardDialog(self.ctrl, self)
         dlg.apply_profile_requested.connect(self._apply_profile_key)
+        dlg.tuning_applied.connect(self._on_sensor_tuning_applied)
         dlg.exec()
         self.pwm_slider.setValue(self.ctrl.laser_pwm)
+
+    def _on_sensor_tuning_applied(self, cfg: dict):
+        tq = int(cfg.get("t_q", self.tq_spin.value()))
+        tl = int(cfg.get("t_l", self.tl_spin.value()))
+        w_ms = int(cfg.get("wait_ms", self.wait_spin.value()))
+        pwm = int(cfg.get("laser_pwm", self.pwm_slider.value()))
+        self.tq_spin.setValue(tq)
+        self.tl_spin.setValue(tl)
+        self.wait_spin.setValue(w_ms)
+        self.pwm_slider.setValue(pwm)
+        self.kpi_qber_sub.setText(f"Dưới {tq}% là ổn")
+        self.kpi_l_sub.setText(f"Từ {tl}% là sạch")
+        ta = int(cfg.get("trim_alice", 0))
+        tb = int(cfg.get("trim_bob", 0))
+        trim_txt = f" · Bù {ta:+d}°/{tb:+d}°" if (ta or tb) else ""
+        self.sensor_summary_lbl.setText(f"Lỗi ≤ {tq}% · Sáng ≥ {tl}%{trim_txt}")
 
     def _open_circuit_dialog(self):
         CircuitDiagramsDialog(self).exec()
@@ -1219,6 +1270,8 @@ class MainWindow(QMainWindow):
             self.ctrl.set_hw_mode("real", self.com_combo.currentText())
         self.ctrl.laser_pwm = self.pwm_slider.value()
         self.bench_2d.set_channel_state("IDLE", None)
+        self.bench_2d.clear_sifting_bits()
+        SFX.play("click")
         self.kpi_qber_val.setText("— %")
         self.kpi_l_val.setText("— %")
         self.kpi_key_val.setText("— bit")
@@ -1237,6 +1290,7 @@ class MainWindow(QMainWindow):
         self._select_scenario(scenario)
 
     def _on_tab_changed(self, idx: int):
+        SFX.play("click")
         self.pixel_game.set_tab_active(idx == 1)
 
     def keyPressEvent(self, ev):
@@ -1250,6 +1304,11 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     def _on_angle_updated(self, role: str, ang: int):
         self.bench_2d.set_angle(role, ang)
+        if role == "Bob" and self.bench_2d._target_alice_deg is not None:
+            a_mod = int(round(self.bench_2d._target_alice_deg)) % 180
+            b_mod = int(ang) % 180
+            same = (a_mod in (0, 90) and b_mod in (0, 90)) or (a_mod in (45, 135) and b_mod in (45, 135))
+            self.bench_2d.push_sifting_bit("keep" if same else "drop")
 
     def _on_laser_pwm_updated(self, pwm: int):
         self.bench_2d.set_laser_pwm(pwm)
@@ -1335,14 +1394,17 @@ class MainWindow(QMainWindow):
             self.status_banner.setStyleSheet(banner_css("#00E5A8", "#080B33", "#080B33"))
             self.status_banner.setText("AN TOÀN · ĐÃ MỞ KHÓA")
             self.btn_goto_chat.setVisible(True)
+            SFX.play("green_ok")
         elif status == "YELLOW":
             self.status_banner.setStyleSheet(banner_css("#FFD43B", "#080B33", "#080B33"))
             self.status_banner.setText("VẬT CẢN CHE TIA")
             self.btn_goto_chat.setVisible(False)
+            SFX.play("yellow_warn")
         else:
             self.status_banner.setStyleSheet(banner_css("#FF2E55", "#FFFFFF", "#080B33"))
             self.status_banner.setText("PHÁT HIỆN EVE · HỦY KHÓA")
             self.btn_goto_chat.setVisible(False)
+            SFX.play("red_alarm")
 
         self.result_title.setText(str(info.get("title", "")))
         self.btn_save_tn5.setEnabled(self.ctrl.role == "Bob")

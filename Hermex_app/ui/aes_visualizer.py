@@ -47,9 +47,17 @@ class _AesStageCanvas(QWidget):
         self._eve_msg: str = "Chờ tín hiệu đi qua Wi-Fi..."
 
         self._timer = QTimer(self)
-        self._timer.setInterval(45)
+        self._timer.setInterval(40)
         self._timer.timeout.connect(self._step)
-        self._timer.start()
+
+    def showEvent(self, ev):
+        super().showEvent(ev)
+        if not self._timer.isActive():
+            self._timer.start()
+
+    def hideEvent(self, ev):
+        self._timer.stop()
+        super().hideEvent(ev)
 
     def set_key_info(self, active: bool, fp: str, bits_preview: str = ""):
         self._key_fp = fp if active else ""
@@ -122,13 +130,18 @@ class _AesStageCanvas(QWidget):
         x2 = x1 + box_w + gap
         x3 = x2 + box_w + gap
 
-        # Mui ten giua 3 o
+        # Mui ten giua 3 o + hat du lieu chay doc mui ten khi dang truyen
         p.setPen(QPen(QColor("#FFD43B"), 2.2))
         my = y0 + box_h * 0.5
-        for ax in (x1 + box_w + 4.0, x2 + box_w + 4.0):
+        for idx_a, ax in enumerate((x1 + box_w + 4.0, x2 + box_w + 4.0)):
             p.drawLine(int(ax), int(my), int(ax + gap - 10.0), int(my))
             p.drawLine(int(ax + gap - 14.0), int(my - 5.0), int(ax + gap - 8.0), int(my))
             p.drawLine(int(ax + gap - 14.0), int(my + 5.0), int(ax + gap - 8.0), int(my))
+            if self._mode != "idle" and self._phase < 1.0:
+                u = max(0.0, min(1.0, (self._phase * 2.0) - idx_a))
+                if 0.0 < u < 1.0:
+                    px = ax + (gap - 10.0) * u
+                    p.fillRect(QRectF(px - 3.0, my - 3.0, 6.0, 6.0), QColor("#00E5A8" if self._mode != "plain" else "#FF2E55"))
 
         # Ve 3 the
         titles = [
@@ -198,16 +211,26 @@ class _AesStageCanvas(QWidget):
             p.setPen(QColor("#475569"))
             p.setFont(QFont("Be Vietnam Pro", 8))
             p.drawText(QRectF(c3.x(), y0 + 66, c3.width(), 24), Qt.AlignmentFlag.AlignCenter, "Mở khóa bằng tia sáng")
+        elif self._orig_pix is not None:
+            px = int(x3 + (box_w - self._orig_pix.width()) * 0.5)
+            py = int(y0 + 25)
+            pw, ph = self._orig_pix.width(), self._orig_pix.height()
+            # Hieu ung quet lat tu anh nhieu tuyet -> anh goc (Reveal Wipe)
+            reveal = max(0.0, min(1.0, (self._phase - 0.35) / 0.55))
+            if self._noise_pix is not None and reveal < 1.0:
+                p.drawPixmap(px, py, pw, ph, self._noise_pix)
+            if reveal > 0.02:
+                rw = max(1, int(pw * reveal))
+                p.drawPixmap(px, py, self._orig_pix, 0, 0, rw, ph)
+                if reveal < 0.99:
+                    p.fillRect(QRectF(px + rw, py, 2.0, ph), QColor("#00E5A8"))
+            p.setPen(QColor("#065F46"))
+            p.setFont(QFont("Be Vietnam Pro", 8, QFont.Weight.Bold))
+            p.drawText(QRectF(c3.x(), y0 + box_h - 20, c3.width(), 18), Qt.AlignmentFlag.AlignCenter, "Khớp toàn vẹn" if reveal >= 0.99 else "Đang giải mã...")
         elif self._phase < 0.72:
             p.setPen(QColor("#1F2FBF"))
             p.setFont(QFont("JetBrains Mono", 8, QFont.Weight.Bold))
             p.drawText(c3, Qt.AlignmentFlag.AlignCenter, "Đang giải mã...")
-        elif self._orig_pix is not None:
-            px = int(x3 + (box_w - self._orig_pix.width()) * 0.5)
-            p.drawPixmap(px, int(y0 + 25), self._orig_pix)
-            p.setPen(QColor("#065F46"))
-            p.setFont(QFont("Be Vietnam Pro", 8, QFont.Weight.Bold))
-            p.drawText(QRectF(c3.x(), y0 + box_h - 20, c3.width(), 18), Qt.AlignmentFlag.AlignCenter, "Khớp toàn vẹn")
         else:
             p.setPen(QColor("#065F46" if self._mode != "plain" else "#B00E37"))
             p.setFont(QFont("Be Vietnam Pro", 9, QFont.Weight.Bold))

@@ -1,4 +1,4 @@
-"""Tro ly Hieu chuan Moi truong 3 buoc + Live LDR Meter truc quan."""
+"""Cong cu tinh chinh Cam bien anh sang LM393 & Servo/Laser 2 tab truc quan."""
 from collections import deque
 from typing import Optional
 
@@ -7,26 +7,36 @@ from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import (
     QDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QProgressBar,
     QPushButton,
     QSlider,
+    QSpinBox,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from ..core.calibration import analyze_environment
-from ..core.hardware import DarkMeasureWorker, LiveLdrMonitorWorker
+from ..core.calibration import (
+    analyze_environment,
+    get_servo_trim,
+    save_calib_2d,
+    update_calib_tuning,
+)
+from ..core.hardware import DarkMeasureWorker, LiveLdrMonitorWorker, QuickHwTestWorker
 from ..core.protocol_session import HermexSessionController
+from ..core.qkd_engine import DEFAULT_T_BLOCK, DEFAULT_T_L, DEFAULT_T_Q, DEFAULT_WAIT_MS
+from ..core.sound_fx import SFX
 
 
 class LiveLdrSparkline(QWidget):
-    """Bieu do song gia tri ADC 12-bit (0..4095) cap nhat truc tiep theo thoi gian thuc."""
+    """Bieu do song gia tri ADC 12-bit (0..4095) cap nhat truc tiep khong bo goc."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumHeight(112)
+        self.setMinimumHeight(108)
         self._buf: deque[int] = deque(maxlen=64)
         self._dark_ref: Optional[float] = None
 
@@ -50,7 +60,6 @@ class LiveLdrSparkline(QWidget):
         p.setBrush(QColor("#090E2E"))
         p.drawRect(QRectF(0.5, 0.5, w - 1, h - 1))
 
-        # Cac duong moc ngang 1000 / 2000 / 3000
         p.setFont(QFont("JetBrains Mono", 8))
         for mark in (1000, 2000, 3000):
             y = h - (mark / 4095.0) * (h - 16) - 8
@@ -59,18 +68,17 @@ class LiveLdrSparkline(QWidget):
             p.setPen(QColor("#64748B"))
             p.drawText(QRectF(4, y - 7, 32, 14), Qt.AlignmentFlag.AlignRight, str(mark))
 
-        # Duong moc nen toi I_dark
         if self._dark_ref is not None:
             yd = h - (min(4095.0, max(0.0, self._dark_ref)) / 4095.0) * (h - 16) - 8
-            p.setPen(QPen(QColor("#F6C927"), 1.4, Qt.PenStyle.DashLine))
+            p.setPen(QPen(QColor("#FFD43B"), 1.5, Qt.PenStyle.DashLine))
             p.drawLine(QPointF(38, yd), QPointF(w - 8, yd))
-            p.setPen(QColor("#F6C927"))
-            p.drawText(QRectF(w - 110, max(2, yd - 15), 102, 14), Qt.AlignmentFlag.AlignRight, f"I_dark {self._dark_ref:.0f}")
+            p.setPen(QColor("#FFD43B"))
+            p.drawText(QRectF(w - 115, max(2, yd - 15), 108, 14), Qt.AlignmentFlag.AlignRight, f"Nền tối {self._dark_ref:.0f}")
 
         if len(self._buf) < 2:
-            p.setFont(QFont("Be Vietnam Pro", 10))
+            p.setFont(QFont("Be Vietnam Pro", 9))
             p.setPen(QColor("#94A3B8"))
-            p.drawText(QRectF(0, 0, w, h), Qt.AlignmentFlag.AlignCenter, "Nhấn 'Bật đồng hồ LDR trực tiếp' để xem tín hiệu ánh sáng thời gian thực")
+            p.drawText(QRectF(0, 0, w, h), Qt.AlignmentFlag.AlignCenter, "Bấm 'Xem cảm biến' để theo dõi sóng ánh sáng trực tiếp")
             p.end()
             return
 
@@ -84,34 +92,36 @@ class LiveLdrSparkline(QWidget):
                 path.moveTo(px, py)
             else:
                 path.lineTo(px, py)
-
-        p.setPen(QPen(QColor("#38BDF8"), 2.2))
+        p.setPen(QPen(QColor("#00E5A8"), 2.2))
         p.drawPath(path)
 
         last_val = self._buf[-1]
         lx = 40 + plot_w
         ly = h - (min(4095, max(0, last_val)) / 4095.0) * (h - 16) - 8
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor("#38BDF8"))
-        p.drawEllipse(QPointF(lx, ly), 4.0, 4.0)
+        p.setBrush(QColor("#FFD43B"))
+        p.drawRect(QRectF(lx - 3.5, ly - 3.5, 7.0, 7.0))
         p.end()
 
 
 class CalibrationWizardDialog(QDialog):
-    """Tro ly lay thong so moi truong 3 buoc than thien, tu dong goi y nguong."""
+    """Hop thoai Cam bien & Phan cung 2 tab: Cam bien sang LM393 + Chinh Servo & Laser."""
 
-    apply_profile_requested = pyqtSignal(str)  # standard | hall | harsh
+    apply_profile_requested = pyqtSignal(str)
+    tuning_applied = pyqtSignal(dict)  # {t_q, t_l, t_block, wait_ms, laser_pwm, trim_alice, trim_bob}
 
     def __init__(self, ctrl: HermexSessionController, parent=None):
         super().__init__(parent)
         self.ctrl = ctrl
         self._live_worker: Optional[LiveLdrMonitorWorker] = None
         self._dark_worker: Optional[DarkMeasureWorker] = None
+        self._hw_test_worker: Optional[QuickHwTestWorker] = None
         self._suggested_profile: str = "hall"
 
-        self.setWindowTitle("Đo ánh sáng phòng học (3 bước nhanh)")
-        self.resize(740, 620)
+        self.setWindowTitle("Cảm biến & Phần cứng")
+        self.resize(740, 590)
         self._build_ui()
+        self._load_current_values()
         self._refresh_analysis()
 
         self.ctrl.calib_updated.connect(self._on_calib_updated)
@@ -120,158 +130,305 @@ class CalibrationWizardDialog(QDialog):
 
     def _build_ui(self):
         root = QVBoxLayout(self)
-        root.setContentsMargins(16, 14, 16, 14)
-        root.setSpacing(12)
+        root.setContentsMargins(12, 10, 12, 10)
+        root.setSpacing(8)
 
-        hdr = QLabel("ĐO ÁNH SÁNG PHÒNG (3 BƯỚC NHANH)")
-        hdr.setObjectName("SectionTitle")
-        root.addWidget(hdr)
+        tabs = QTabWidget()
+        tabs.setObjectName("WorkspaceTabs")
+        tabs.addTab(self._build_sensor_tab(), "Cảm biến sáng")
+        tabs.addTab(self._build_servo_laser_tab(), "Servo && Laser")
+        root.addWidget(tabs, stretch=1)
 
-        sub = QLabel(
-            "Giúp thiết bị thích nghi với đèn phòng học / hội trường và căn tia laser đúng tâm phễu đen. "
-            "Khi 2 máy đã ghép đôi LAN, bạn có thể bấm Quét tự động từ máy Alice hoặc Bob đều được."
-        )
-        sub.setObjectName("MutedText")
-        sub.setWordWrap(True)
-        root.addWidget(sub)
+        foot = QHBoxLayout()
+        foot.setSpacing(8)
+        btn_def = QPushButton("Khôi phục mặc định")
+        btn_def.clicked.connect(self._reset_defaults)
+        btn_save = QPushButton("Lưu && Áp dụng")
+        btn_save.setObjectName("PrimaryBtn")
+        btn_save.clicked.connect(self._save_and_apply)
+        btn_close = QPushButton("Đóng")
+        btn_close.clicked.connect(self.accept)
+        foot.addWidget(btn_def)
+        foot.addStretch(1)
+        foot.addWidget(btn_save)
+        foot.addWidget(btn_close)
+        root.addLayout(foot)
 
-        # --- BUOC 1: LIVE LDR METER + PWM LASER C1815 ---
+    def _build_sensor_tab(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(8)
+
+        # 1. Dong ho song LM393
         c1 = QFrame()
         c1.setObjectName("LightCard")
-        c1_lay = QVBoxLayout(c1)
-        c1_lay.setContentsMargins(12, 10, 12, 10)
-        c1_lay.setSpacing(8)
-        r1_top = QHBoxLayout()
-        t1 = QLabel("Bước 1 · Đồng hồ LDR trực tiếp & Chỉnh PWM Laser (GPIO 3 · 2SC1815)")
+        c1l = QVBoxLayout(c1)
+        c1l.setContentsMargins(10, 8, 10, 8)
+        c1l.setSpacing(6)
+        r1 = QHBoxLayout()
+        t1 = QLabel("Sóng ánh sáng cảm biến LM393")
         t1.setObjectName("SidebarHeading")
         self.adc_big = QLabel("ADC: —")
-        self.adc_big.setStyleSheet(
-            "font-family: 'JetBrains Mono', monospace; font-size: 13px; font-weight: 800; color: #1F2FBF;"
-        )
-        self.live_btn = QPushButton("Bật đồng hồ LDR trực tiếp")
+        self.adc_big.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 13px; font-weight: 800; color: #1F2FBF;")
+        self.live_btn = QPushButton("Xem cảm biến")
         self.live_btn.setObjectName("SoftCobaltBtn")
         self.live_btn.setCheckable(True)
         self.live_btn.clicked.connect(self._toggle_live_meter)
-        r1_top.addWidget(t1, stretch=1)
-        r1_top.addWidget(self.adc_big)
-        r1_top.addWidget(self.live_btn)
-        c1_lay.addLayout(r1_top)
+        r1.addWidget(t1, stretch=1)
+        r1.addWidget(self.adc_big)
+        r1.addWidget(self.live_btn)
+        c1l.addLayout(r1)
+        self.sparkline = LiveLdrSparkline()
+        c1l.addWidget(self.sparkline)
+        lay.addWidget(c1)
+
+        # 2. Do nen toi & Quet 2 tram
+        mid = QHBoxLayout()
+        mid.setSpacing(8)
+        c2 = QFrame()
+        c2.setObjectName("SoftBox")
+        l2 = QVBoxLayout(c2)
+        l2.setContentsMargins(10, 8, 10, 8)
+        l2.setSpacing(5)
+        self.dark_status_lbl = QLabel(f"Nền tối hiện tại: {self.ctrl.i_dark_session:.0f} ADC")
+        self.dark_status_lbl.setStyleSheet("font-weight: 800; color: #080B33;")
+        self.dark_prog = QProgressBar()
+        self.dark_prog.setObjectName("LaserProgress")
+        self.dark_prog.setValue(0)
+        self.dark_prog.setFormat("Sẵn sàng")
+        self.dark_btn = QPushButton("Đo nền tối")
+        self.dark_btn.setObjectName("SoftCobaltBtn")
+        self.dark_btn.clicked.connect(self._run_dark_measure)
+        l2.addWidget(self.dark_status_lbl)
+        l2.addWidget(self.dark_prog)
+        l2.addWidget(self.dark_btn)
+        mid.addWidget(c2, stretch=1)
+
+        c3 = QFrame()
+        c3.setObjectName("SoftBox")
+        l3 = QVBoxLayout(c3)
+        l3.setContentsMargins(10, 8, 10, 8)
+        l3.setSpacing(5)
+        l3.addWidget(QLabel("Quét sáng/tối 2 trạm tự động"))
+        self.scan_prog = QProgressBar()
+        self.scan_prog.setObjectName("LaserProgress")
+        self.scan_prog.setValue(0)
+        self.scan_prog.setFormat("Chờ 2 máy nối")
+        self.scan_btn = QPushButton("Quét 2 trạm")
+        self.scan_btn.setObjectName("PrimaryBtn")
+        self.scan_btn.clicked.connect(self._run_two_station_scan)
+        l3.addWidget(self.scan_prog)
+        l3.addWidget(self.scan_btn)
+        mid.addWidget(c3, stretch=1)
+        lay.addLayout(mid)
+
+        # 3. 3 Thanh truot chinh nguong + 3 nut moi truong nhanh
+        c4 = QFrame()
+        c4.setObjectName("LightCard")
+        l4 = QVBoxLayout(c4)
+        l4.setContentsMargins(10, 8, 10, 8)
+        l4.setSpacing(6)
+
+        pre_row = QHBoxLayout()
+        pre_row.addWidget(QLabel("Chọn nhanh phòng:"))
+        for lbl, key, tq, tl, tb in (
+            ("Phòng tối", "standard", 11, 82, 22),
+            ("Lớp học", "hall", 15, 78, 24),
+            ("Hội trường sáng", "harsh", 18, 72, 26),
+        ):
+            b = QPushButton(lbl)
+            b.clicked.connect(lambda _=False, k=key, q=tq, l=tl, bl=tb: self._apply_quick_room(k, q, l, bl))
+            pre_row.addWidget(b)
+        l4.addLayout(pre_row)
+
+        grid = QGridLayout()
+        grid.setSpacing(6)
+        self.sl_tq, self.lbl_tq = self._make_slider_row(5, 25, "%")
+        self.sl_tl, self.lbl_tl = self._make_slider_row(55, 90, "%")
+        self.sl_tb, self.lbl_tb = self._make_slider_row(10, 40, "%")
+        grid.addWidget(QLabel("Ngưỡng lỗi QBER:"), 0, 0)
+        grid.addWidget(self.sl_tq, 0, 1)
+        grid.addWidget(self.lbl_tq, 0, 2)
+        grid.addWidget(QLabel("Ngưỡng sáng an toàn:"), 1, 0)
+        grid.addWidget(self.sl_tl, 1, 1)
+        grid.addWidget(self.lbl_tl, 1, 2)
+        grid.addWidget(QLabel("Ngưỡng vật cản che:"), 2, 0)
+        grid.addWidget(self.sl_tb, 2, 1)
+        grid.addWidget(self.lbl_tb, 2, 2)
+        l4.addLayout(grid)
+
+        self.grade_title = QLabel("Đánh giá môi trường: ...")
+        self.grade_title.setStyleSheet("font-weight: 800; color: #080B33;")
+        self.grade_detail = QLabel("")
+        self.grade_detail.setWordWrap(True)
+        self.grade_detail.setStyleSheet("font-size: 11.5px; color: #232A52;")
+        l4.addWidget(self.grade_title)
+        l4.addWidget(self.grade_detail)
+        lay.addWidget(c4)
+        return w
+
+    def _build_servo_laser_tab(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(10)
+
+        # 1. Bu lech goc co khi Servo
+        c1 = QFrame()
+        c1.setObjectName("LightCard")
+        l1 = QVBoxLayout(c1)
+        l1.setContentsMargins(12, 10, 12, 10)
+        l1.setSpacing(8)
+        h1 = QLabel("BÙ LỆCH GÓC SERVO & XOAY THỬ TRỰC TIẾP")
+        h1.setObjectName("SidebarHeading")
+        l1.addWidget(h1)
+        l1.addWidget(QLabel("Nếu dán phim phân cực hơi lệch vài độ, kéo thanh dưới để bù mà không cần tháo keo:"))
+
+        g = QGridLayout()
+        self.sl_trim_a, self.lbl_trim_a = self._make_slider_row(-15, 15, "°")
+        self.sl_trim_b, self.lbl_trim_b = self._make_slider_row(-15, 15, "°")
+        g.addWidget(QLabel("Bù góc Alice:"), 0, 0)
+        g.addWidget(self.sl_trim_a, 0, 1)
+        g.addWidget(self.lbl_trim_a, 0, 2)
+        g.addWidget(QLabel("Bù góc Bob:"), 1, 0)
+        g.addWidget(self.sl_trim_b, 1, 1)
+        g.addWidget(self.lbl_trim_b, 1, 2)
+        l1.addLayout(g)
+
+        ang_row = QHBoxLayout()
+        ang_row.addWidget(QLabel("Xoay thử mạch đang cắm:"))
+        for deg in (0, 45, 90, 135):
+            b = QPushButton(f"{deg}°")
+            b.clicked.connect(lambda _=False, a=deg: self._test_hw_now(angle=a))
+            ang_row.addWidget(b)
+        l1.addLayout(ang_row)
+        lay.addWidget(c1)
+
+        # 2. Chinh cong suat Laser PWM + Thoi gian cho
+        c2 = QFrame()
+        c2.setObjectName("LightCard")
+        l2 = QVBoxLayout(c2)
+        l2.setContentsMargins(12, 10, 12, 10)
+        l2.setSpacing(8)
+        h2 = QLabel("CÔNG SUẤT LASER & ĐỘ ỔN ĐỊNH")
+        h2.setObjectName("SidebarHeading")
+        l2.addWidget(h2)
 
         pwm_row = QHBoxLayout()
-        pwm_row.addWidget(QLabel("Công suất Laser (PWM 2,5kHz):"))
+        pwm_row.addWidget(QLabel("Công suất Laser:"))
         self.pwm_slider = QSlider(Qt.Orientation.Horizontal)
         self.pwm_slider.setRange(40, 255)
-        self.pwm_slider.setValue(self.ctrl.laser_pwm)
-        self.pwm_val_lbl = QLabel(f"{self.ctrl.laser_pwm} / 255")
+        self.pwm_val_lbl = QLabel("255 / 255")
         self.pwm_val_lbl.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-weight: 800; color: #B00E37;")
         self.pwm_slider.valueChanged.connect(self._on_pwm_changed)
         pwm_row.addWidget(self.pwm_slider, stretch=1)
         pwm_row.addWidget(self.pwm_val_lbl)
-        c1_lay.addLayout(pwm_row)
+        l2.addLayout(pwm_row)
 
-        self.sparkline = LiveLdrSparkline()
+        ls_btns = QHBoxLayout()
+        b_lon = QPushButton("Bật thử Laser")
+        b_lon.setObjectName("SoftCobaltBtn")
+        b_lon.clicked.connect(lambda: self._test_hw_now(laser_pwm=self.pwm_slider.value()))
+        b_loff = QPushButton("Tắt Laser")
+        b_loff.clicked.connect(lambda: self._test_hw_now(laser_pwm=0))
+        ls_btns.addWidget(b_lon)
+        ls_btns.addWidget(b_loff)
+        ls_btns.addStretch(1)
+        ls_btns.addWidget(QLabel("Chờ servo:"))
+        self.wait_spin = QSpinBox()
+        self.wait_spin.setRange(150, 500)
+        self.wait_spin.setSingleStep(25)
+        self.wait_spin.setSuffix(" ms")
+        ls_btns.addWidget(self.wait_spin)
+        l2.addLayout(ls_btns)
+
+        self.hw_test_status = QLabel("Sẵn sàng kiểm tra mạch ESP32.")
+        self.hw_test_status.setStyleSheet("background: #080B33; color: #FFD43B; padding: 7px 10px; font-family: 'JetBrains Mono', monospace; font-weight: 700;")
+        l2.addWidget(self.hw_test_status)
+        lay.addWidget(c2)
+        lay.addStretch(1)
+        return w
+
+    def _make_slider_row(self, lo: int, hi: int, suffix: str):
+        sl = QSlider(Qt.Orientation.Horizontal)
+        sl.setRange(lo, hi)
+        lbl = QLabel(f"{sl.value():+d}{suffix}" if lo < 0 else f"{sl.value()}{suffix}")
+        lbl.setFixedWidth(48)
+        lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        lbl.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-weight: 800;")
+        sl.valueChanged.connect(lambda v: lbl.setText(f"{v:+d}{suffix}" if lo < 0 else f"{v}{suffix}"))
+        return sl, lbl
+
+    def _load_current_values(self):
+        cal = self.ctrl.calib_2d or {}
         self.sparkline.set_dark_ref(self.ctrl.i_dark_session)
-        c1_lay.addWidget(self.sparkline)
-        root.addWidget(c1)
+        self.sl_tq.setValue(int(round(float(cal.get("t_q", DEFAULT_T_Q)))))
+        self.sl_tl.setValue(int(round(float(cal.get("t_l", DEFAULT_T_L)) * 100)))
+        self.sl_tb.setValue(int(round(float(cal.get("t_block", DEFAULT_T_BLOCK)) * 100)))
+        self.sl_trim_a.setValue(get_servo_trim(cal, "Alice"))
+        self.sl_trim_b.setValue(get_servo_trim(cal, "Bob"))
+        self.pwm_slider.setValue(int(cal.get("laser_pwm", self.ctrl.laser_pwm)))
+        self.wait_spin.setValue(int(cal.get("optimal_wait_ms", DEFAULT_WAIT_MS)))
 
-        # --- BUOC 2 & 3 ---
-        mid_row = QHBoxLayout()
-        mid_row.setSpacing(10)
+    def _apply_quick_room(self, key: str, tq: int, tl: int, tb: int):
+        SFX.play("click")
+        self._suggested_profile = key
+        self.sl_tq.setValue(tq)
+        self.sl_tl.setValue(tl)
+        self.sl_tb.setValue(tb)
 
-        # Buoc 2: Do nen toi
-        c2 = QFrame()
-        c2.setObjectName("LightCard")
-        c2_lay = QVBoxLayout(c2)
-        c2_lay.setContentsMargins(12, 10, 12, 10)
-        c2_lay.setSpacing(6)
-        t2 = QLabel("Bước 2 · Lấy nền sáng phòng (I_dark)")
-        t2.setObjectName("SidebarHeading")
-        c2_lay.addWidget(t2)
-        d2 = QLabel(
-            "Tắt tia laser hoặc lấy tay che miệng phễu đen rồi bấm nút bên dưới (mất ~2 giây). "
-            "Bước này chạy trên máy Bob (hoặc Giả lập)."
+    def _reset_defaults(self):
+        SFX.play("click")
+        self.sl_tq.setValue(int(round(DEFAULT_T_Q)))
+        self.sl_tl.setValue(int(round(DEFAULT_T_L * 100)))
+        self.sl_tb.setValue(int(round(DEFAULT_T_BLOCK * 100)))
+        self.sl_trim_a.setValue(0)
+        self.sl_trim_b.setValue(0)
+        self.pwm_slider.setValue(255)
+        self.wait_spin.setValue(DEFAULT_WAIT_MS)
+
+    def _save_and_apply(self):
+        SFX.play("green_ok")
+        updated = update_calib_tuning(
+            self.ctrl.calib_2d,
+            servo_trim_alice=self.sl_trim_a.value(),
+            servo_trim_bob=self.sl_trim_b.value(),
+            laser_pwm=self.pwm_slider.value(),
+            t_q=float(self.sl_tq.value()),
+            t_l=self.sl_tl.value() / 100.0,
+            t_block=self.sl_tb.value() / 100.0,
+            optimal_wait_ms=self.wait_spin.value(),
         )
-        d2.setObjectName("MutedNote")
-        d2.setWordWrap(True)
-        c2_lay.addWidget(d2)
-        self.dark_status_lbl = QLabel(f"Hiện tại: I_dark = {self.ctrl.i_dark_session:.1f} ADC")
-        self.dark_status_lbl.setStyleSheet("font-weight: 700; color: #080B33;")
-        c2_lay.addWidget(self.dark_status_lbl)
-        self.dark_prog = QProgressBar()
-        self.dark_prog.setObjectName("LaserProgress")
-        self.dark_prog.setValue(0)
-        self.dark_prog.setFormat("Chưa đo")
-        c2_lay.addWidget(self.dark_prog)
-        self.dark_btn = QPushButton("Đo nền tối ngay (15 mẫu)")
-        self.dark_btn.setObjectName("SoftCobaltBtn")
-        self.dark_btn.clicked.connect(self._run_dark_measure)
-        c2_lay.addWidget(self.dark_btn)
-        mid_row.addWidget(c2, stretch=1)
+        self.ctrl.calib_2d = updated
+        self.ctrl.laser_pwm = self.pwm_slider.value()
+        try:
+            save_calib_2d(updated)
+        except Exception:
+            pass
+        self.tuning_applied.emit({
+            "t_q": self.sl_tq.value(),
+            "t_l": self.sl_tl.value(),
+            "t_block": self.sl_tb.value(),
+            "wait_ms": self.wait_spin.value(),
+            "laser_pwm": self.pwm_slider.value(),
+            "trim_alice": self.sl_trim_a.value(),
+            "trim_bob": self.sl_trim_b.value(),
+        })
+        self.accept()
 
-        # Buoc 3: Quet 2 tram
-        c3 = QFrame()
-        c3.setObjectName("LightCard")
-        c3_lay = QVBoxLayout(c3)
-        c3_lay.setContentsMargins(12, 10, 12, 10)
-        c3_lay.setSpacing(6)
-        t3 = QLabel("Bước 3 · Quét tự động 4 cặp góc BB84 (~6s)")
-        t3.setObjectName("SidebarHeading")
-        c3_lay.addWidget(t3)
-        d3 = QLabel(
-            "Bật lại tia laser, đảm bảo đường truyền SẠCH (không đặt kính Eve hay vật cản) rồi bấm 1 nút để Alice & Bob tự quét và đồng bộ calib_2d.json."
-        )
-        d3.setObjectName("MutedNote")
-        d3.setWordWrap(True)
-        c3_lay.addWidget(d3)
-        self.scan_prog = QProgressBar()
-        self.scan_prog.setObjectName("LaserProgress")
-        self.scan_prog.setValue(0)
-        self.scan_prog.setFormat("Sẵn sàng quét 2 trạm")
-        c3_lay.addWidget(self.scan_prog)
-        self.scan_btn = QPushButton("Quét hiệu chuẩn đồng bộ 2 trạm")
-        self.scan_btn.setObjectName("PrimaryBtn")
-        self.scan_btn.clicked.connect(self._run_two_station_scan)
-        c3_lay.addWidget(self.scan_btn)
-        mid_row.addWidget(c3, stretch=1)
-
-        root.addLayout(mid_row)
-
-        # --- KET QUA PHAN TICH & DE XUAT TU DONG ---
-        c4 = QFrame()
-        c4.setObjectName("SoftBox")
-        c4_lay = QVBoxLayout(c4)
-        c4_lay.setContentsMargins(12, 10, 12, 10)
-        c4_lay.setSpacing(6)
-        r4_top = QHBoxLayout()
-        self.grade_title = QLabel("Đánh giá môi trường: ...")
-        self.grade_title.setStyleSheet("font-size: 13px; font-weight: 800; color: #080B33;")
-        self.apply_btn = QPushButton("Áp dụng hồ sơ đề xuất")
-        self.apply_btn.setObjectName("PrimaryBtn")
-        self.apply_btn.clicked.connect(self._apply_suggestion)
-        r4_top.addWidget(self.grade_title, stretch=1)
-        r4_top.addWidget(self.apply_btn)
-        c4_lay.addLayout(r4_top)
-
-        self.grade_summary = QLabel("")
-        self.grade_summary.setWordWrap(True)
-        self.grade_summary.setStyleSheet("color: #334155;")
-        c4_lay.addWidget(self.grade_summary)
-
-        self.detail_table_lbl = QLabel("")
-        self.detail_table_lbl.setStyleSheet(
-            "font-family: 'JetBrains Mono', monospace; font-size: 11.5px; color: #1E293B; "
-            "background: #FFFFFF; border: 1px solid #DCE4F5; border-radius: 7px; padding: 7px;"
-        )
-        self.detail_table_lbl.setWordWrap(True)
-        c4_lay.addWidget(self.detail_table_lbl)
-        root.addWidget(c4)
-
-        foot = QHBoxLayout()
-        foot.addStretch(1)
-        close_btn = QPushButton("Đóng trợ lý")
-        close_btn.clicked.connect(self.accept)
-        foot.addWidget(close_btn)
-        root.addLayout(foot)
+    def _test_hw_now(self, angle: Optional[int] = None, laser_pwm: Optional[int] = None):
+        SFX.play("dial")
+        if self.ctrl.hw_mode != "real" or not self.ctrl.com_port or self.ctrl.com_port.startswith("("):
+            self.hw_test_status.setText("Chế độ Mô phỏng: đã thử thông số (cắm ESP32 thật để xoay servo).")
+            return
+        if self._hw_test_worker is not None and self._hw_test_worker.isRunning():
+            return
+        trim = self.sl_trim_a.value() if self.ctrl.role == "Alice" else self.sl_trim_b.value()
+        self.hw_test_status.setText("Đang gửi lệnh xuống ESP32...")
+        self._hw_test_worker = QuickHwTestWorker(self.ctrl.com_port, self.ctrl.role, angle, laser_pwm, trim, self)
+        self._hw_test_worker.finished_msg.connect(lambda _ok, msg: self.hw_test_status.setText(msg))
+        self._hw_test_worker.start()
 
     def _on_pwm_changed(self, val: int):
         self.pwm_val_lbl.setText(f"{val} / 255")
@@ -282,119 +439,88 @@ class CalibrationWizardDialog(QDialog):
             broadcast=True,
         )
 
-    def _stop_live_meter(self):
+    def _toggle_live_meter(self, checked: bool):
+        SFX.play("click")
+        if checked:
+            self._start_live()
+        else:
+            self._stop_live()
+
+    def _start_live(self):
+        self._stop_live()
+        self.sparkline.clear_data()
+        self.live_btn.setText("Dừng xem")
+        self._live_worker = LiveLdrMonitorWorker(self.ctrl.hw_mode, self.ctrl.com_port, self.ctrl.virtual_cfg, self)
+        self._live_worker.sample_ready.connect(self._on_live_sample)
+        self._live_worker.error_occurred.connect(lambda e: (self.adc_big.setText("Lỗi"), self.grade_detail.setText(e), self._stop_live()))
+        self._live_worker.start()
+
+    def _stop_live(self):
         if self._live_worker is not None:
             w = self._live_worker
             self._live_worker = None
             w.stop()
-        if self.live_btn.isChecked():
-            self.live_btn.blockSignals(True)
-            self.live_btn.setChecked(False)
-            self.live_btn.setText("Bật đồng hồ LDR trực tiếp")
-            self.live_btn.blockSignals(False)
+        self.live_btn.blockSignals(True)
+        self.live_btn.setChecked(False)
+        self.live_btn.setText("Xem cảm biến")
+        self.live_btn.blockSignals(False)
 
-    def _toggle_live_meter(self, checked: bool):
-        if not checked:
-            self._stop_live_meter()
-            return
-        if self.ctrl.is_busy():
-            self.live_btn.setChecked(False)
-            return
-        vcfg = self.ctrl.virtual_cfg if self.ctrl.hw_mode == "virtual" else None
-        if vcfg is None and (self.ctrl.role != "Bob" or not self.ctrl.com_port or self.ctrl.com_port.startswith("(")):
-            self.adc_big.setText("Chỉ đọc trực tiếp trên Bob (hoặc Giả lập)")
-            self.live_btn.setChecked(False)
-            return
-
-        self.sparkline.clear_data()
-        self.live_btn.setText("Dừng đồng hồ LDR")
-        self._live_worker = LiveLdrMonitorWorker(self.ctrl.com_port, virtual_cfg=vcfg, parent=self)
-        self._live_worker.adc_sample.connect(self._on_live_adc)
-        self._live_worker.error_occurred.connect(self._on_live_err)
-        self._live_worker.start()
-
-    def _on_live_adc(self, adc: int):
+    def _on_live_sample(self, adc: int):
+        self.adc_big.setText(f"ADC: {adc}")
         self.sparkline.push(adc)
-        pct = max(0, min(100, int(round((1.0 - adc / 4095.0) * 100))))
-        self.adc_big.setText(f"ADC: {adc}  (sáng ~{pct}%)")
-
-    def _on_live_err(self, msg: str):
-        self.adc_big.setText(msg)
-        self._stop_live_meter()
 
     def _run_dark_measure(self):
-        self._stop_live_meter()
-        vcfg = self.ctrl.virtual_cfg if self.ctrl.hw_mode == "virtual" else None
-        if vcfg is None and (not self.ctrl.com_port or self.ctrl.com_port.startswith("(")):
-            self.dark_status_lbl.setText("Lỗi: Chưa chọn cổng COM ESP32 của Bob.")
-            return
+        SFX.play("click")
+        self._stop_live()
         self.dark_btn.setEnabled(False)
-        self.dark_prog.setMaximum(15)
         self.dark_prog.setValue(0)
-        self._dark_worker = DarkMeasureWorker(self.ctrl.com_port, samples=15, virtual_cfg=vcfg, parent=self)
-        self._dark_worker.progress_sample.connect(
-            lambda i, tot, v: (self.dark_prog.setValue(i), self.dark_prog.setFormat(f"Mẫu {i}/{tot}: {v}"))
-        )
+        self.dark_prog.setFormat("Đang đo %p%")
+        self._dark_worker = DarkMeasureWorker(self.ctrl.hw_mode, self.ctrl.com_port, self.ctrl.virtual_cfg, n_samples=15, parent=self)
+        self._dark_worker.progress.connect(lambda c, t: (self.dark_prog.setMaximum(t), self.dark_prog.setValue(c)))
         self._dark_worker.finished_dark.connect(self._on_dark_done)
-        self._dark_worker.error_occurred.connect(self._on_dark_err)
+        self._dark_worker.error_occurred.connect(lambda e: (self.dark_btn.setEnabled(True), self.dark_prog.setFormat("Lỗi"), self.grade_detail.setText(e)))
         self._dark_worker.start()
 
     def _on_dark_done(self, med: float, sd: float):
         self.dark_btn.setEnabled(True)
+        self.dark_prog.setValue(self.dark_prog.maximum())
+        self.dark_prog.setFormat(f"Xong · {med:.0f} ADC")
         self.ctrl.set_dark_baseline(med, sd)
         self.sparkline.set_dark_ref(med)
-        self.dark_status_lbl.setText(f"Đã lưu: I_dark = {med:.1f} ADC (độ ổn định SD = {sd:.1f})")
-        self.dark_prog.setFormat("Hoàn tất đo nền tối")
+        self.dark_status_lbl.setText(f"Nền tối hiện tại: {med:.0f} ADC (nhiễu ±{sd:.1f})")
+        SFX.play("green_ok")
         self._refresh_analysis()
 
-    def _on_dark_err(self, msg: str):
-        self.dark_btn.setEnabled(True)
-        self.dark_status_lbl.setText(msg)
-
     def _run_two_station_scan(self):
-        self._stop_live_meter()
+        SFX.play("click")
+        self._stop_live()
+        if not self.ctrl.is_connected():
+            self.scan_prog.setFormat("Cần nối 2 máy trước")
+            return
         self.ctrl.start_quick_calibration()
 
     def _on_ctrl_progress(self, val: int, mx: int, label: str):
-        if "Hiệu chuẩn" in label or self.ctrl._active_task == "calib":
-            self.scan_prog.setMaximum(max(1, mx))
-            self.scan_prog.setValue(val)
-            self.scan_prog.setFormat(label)
+        self.scan_prog.setMaximum(max(1, mx))
+        self.scan_prog.setValue(val)
+        self.scan_prog.setFormat(f"{label} %p%")
 
-    def _on_ctrl_busy(self, busy: bool, _name: str):
+    def _on_ctrl_busy(self, busy: bool, _task: str):
         self.scan_btn.setEnabled(not busy)
         self.dark_btn.setEnabled(not busy)
 
     def _on_calib_updated(self, _calib: dict, _analysis: dict):
         self._refresh_analysis()
-        self.scan_prog.setFormat("Đã đồng bộ calib_2d.json cho cả 2 máy!")
 
     def _refresh_analysis(self):
-        cal = self.ctrl.calib_2d
-        ana = analyze_environment(self.ctrl.i_dark_session, self.ctrl.dark_sd, cal)
-        self._suggested_profile = str(ana.get("suggested_profile", "hall"))
-        color_map = {"good": "#047857", "warn": "#B45309", "bad": "#BE123C"}
-        col = color_map.get(str(ana.get("grade")), "#0B1136")
-        self.grade_title.setText(f"Đánh giá tự động: {ana['title']}")
-        self.grade_title.setStyleSheet(f"font-size: 13px; font-weight: 800; color: {col};")
-        tips_txt = "\n".join(f"• {t}" for t in ana.get("tips", []))
-        self.grade_summary.setText(f"{ana['summary']}\n{tips_txt}")
-
-        if cal and cal.get("per_bob_angle"):
-            b0 = cal["per_bob_angle"].get("0", {})
-            b45 = cal["per_bob_angle"].get("45", {})
-            self.detail_table_lbl.setText(
-                f"Cập nhật: {cal.get('calibrated_at', '—')}  |  I_dark = {cal.get('i_dark_cal')}  |  Cực tính = {cal.get('polarity')}\n"
-                f"• Góc 0° (+):  Sáng = {b0.get('i_bright_raw', '—')} | Tối = {b0.get('i_extinct_raw', '—')} | Tương phản = {b0.get('col_span_net', '—')} | Rò sáng = {b0.get('leakage_pct', '—')}%\n"
-                f"• Góc 45° (×): Sáng = {b45.get('i_bright_raw', '—')} | Tối = {b45.get('i_extinct_raw', '—')} | Tương phản = {b45.get('col_span_net', '—')} | Rò sáng = {b45.get('leakage_pct', '—')}%"
-            )
-        else:
-            self.detail_table_lbl.setText("Chưa có bảng calib_2d.json — hãy chạy Bước 2 và Bước 3 để đo trực tiếp.")
-
-    def _apply_suggestion(self):
-        self.apply_profile_requested.emit(self._suggested_profile)
-        self.accept()
+        an = analyze_environment(self.ctrl.i_dark_session, self.ctrl.dark_sd, self.ctrl.calib_2d)
+        self._suggested_profile = str(an.get("suggested_profile", "hall"))
+        self.grade_title.setText(f"Đánh giá ánh sáng: {an.get('title', 'Đang sẵn sàng')}")
+        self.grade_detail.setText(str(an.get("summary", "")))
 
     def closeEvent(self, event):
-        self._stop_live_meter()
+        self._stop_live()
+        if self._dark_worker is not None and self._dark_worker.isRunning():
+            self._dark_worker.wait(1500)
+        if self._hw_test_worker is not None and self._hw_test_worker.isRunning():
+            self._hw_test_worker.wait(1500)
         super().closeEvent(event)

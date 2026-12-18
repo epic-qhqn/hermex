@@ -15,6 +15,7 @@ from .calibration import (
     analyze_environment,
     compute_quick_calib_2d,
     decode_bob_2d,
+    get_servo_trim,
     load_calib_2d,
     save_calib_2d,
 )
@@ -305,7 +306,8 @@ class HermexSessionController(QObject):
             self.error_emitted.emit("Chưa chọn cổng COM cho ESP32-C3 (hoặc hãy chuyển sang Chế độ Giả lập phần cứng).")
             self._finish_task("Thiếu cổng COM.")
             return
-        self.hw = HardwareSessionWorker(self.com_port, self.role, virtual_cfg=vcfg, parent=self)
+        trim = get_servo_trim(self.calib_2d, self.role)
+        self.hw = HardwareSessionWorker(self.com_port, self.role, virtual_cfg=vcfg, servo_trim=trim, parent=self)
         self.hw.board_ready.connect(self._on_hw_ready)
         self.hw.alice_angle_done.connect(self._on_alice_angle_done)
         self.hw.alice_laser_done.connect(self._on_alice_laser_done)
