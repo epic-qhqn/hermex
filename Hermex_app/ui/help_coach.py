@@ -253,7 +253,7 @@ class StemMiniLabDialog(QDialog):
         top = QHBoxLayout()
         t = QLabel(str(concept["title"]))
         t.setStyleSheet("font-weight: 800; font-size: 12.5px; color: #080B33;")
-        btn_more = QPushButton("Xem công thức / sâu hơn")
+        btn_more = QPushButton("Xem công thức")
         btn_more.setCheckable(True)
         btn_more.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_more.setStyleSheet(
@@ -282,7 +282,7 @@ class StemMiniLabDialog(QDialog):
 
         def _toggle(checked: bool):
             sci_lbl.setVisible(checked)
-            btn_more.setText("Thu gọn" if checked else "Xem công thức / sâu hơn")
+            btn_more.setText("Thu gọn" if checked else "Xem công thức")
 
         btn_more.toggled.connect(_toggle)
         return box
@@ -317,7 +317,7 @@ class StemMiniLabDialog(QDialog):
         detail_lbl = QLabel("")
         detail_lbl.setWordWrap(True)
         detail_lbl.setStyleSheet("color: #FFFFFF; font-size: 11.5px;")
-        btn_try = QPushButton("Thử ngay trên sa bàn")
+        btn_try = QPushButton("Thử ngay")
         btn_try.setObjectName("SoftCobaltBtn")
         btn_try.setCursor(Qt.CursorShape.PointingHandCursor)
         detail_row.addWidget(detail_lbl, stretch=1)
@@ -354,6 +354,8 @@ class StemMiniLabDialog(QDialog):
         _select_grade(2)  # Mac dinh highlight Vat ly 11 (Phan cuc & Malus)
         lay.addWidget(bridge_box)
 
+        lay.addWidget(self._tiered_concept_card(get_concept("basics"), "#FFD43B"))
+        lay.addWidget(self._tiered_concept_card(get_concept("polarizer"), "#FFD43B"))
         lay.addWidget(self._tiered_concept_card(get_concept("why_qkd"), "#B00E37"))
         lay.addWidget(self._tiered_concept_card(get_concept("bb84"), "#1F2FBF"))
         lay.addWidget(self._tiered_concept_card(get_concept("no_cloning"), "#00A87A"))
@@ -734,7 +736,7 @@ class StemMiniLabDialog(QDialog):
             color = "#1F2FBF" if is_ctrl else ("#047857" if ok else "#080B33")
             lbl = QLabel(f"[{tag}]  {title}")
             lbl.setStyleSheet(f"font-weight: 700; color: {color};")
-            btn = QPushButton("Đặt ngay trên sa bàn" if is_ctrl else "Thử ngay trên sa bàn")
+            btn = QPushButton("Đặt ngay" if is_ctrl else "Thử ngay")
             btn.setObjectName("SoftCobaltBtn")
             btn.clicked.connect(lambda _=False, sc=scenario: (self.try_scenario_requested.emit(sc), self.accept()))
             rl.addWidget(lbl, stretch=1)

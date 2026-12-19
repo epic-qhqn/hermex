@@ -451,7 +451,7 @@ class TestHermexV3(unittest.TestCase):
         self.assertIn("arduino_cli_ok", tc)
 
         # 3. Dialog Nap ESP32, Mini-Lab 5 tab & QuantumFactCard 3 tang
-        self.assertEqual(len(QUANTUM_CONCEPTS), 8)
+        self.assertEqual(len(QUANTUM_CONCEPTS), 10)
         for c in QUANTUM_CONCEPTS:
             self.assertTrue(str(c.get("hook", "")).strip())
             self.assertTrue(str(c.get("plain", "")).strip())
@@ -800,6 +800,77 @@ class TestHermexV3(unittest.TestCase):
 
         # Mau qua it -> bao chua du du lieu
         self.assertFalse(estimate_eve_angle([0.7], [0.7])["ok"])
+
+    def test_14_student_friendly_ux(self):
+        """The kien thuc co cau noi don gian, bam lap khong tao nhieu phien, ten nut ngan, goi y thu tiep."""
+        from PyQt6.QtWidgets import QPushButton
+
+        from Hermex_app.ui.click_guard import reset_guards
+        from Hermex_app.ui.quantum_cards import QUANTUM_CONCEPTS, TRY_TARGETS
+
+        # 1. Moi the kien thuc co hook, plain, science va tinh huong de thu (khong dung gach dai)
+        for c in QUANTUM_CONCEPTS:
+            for key in ("hook", "plain", "science"):
+                self.assertTrue(str(c.get(key, "")).strip(), f"{c['id']} thieu {key}")
+                self.assertNotIn("\u2014", str(c[key]))
+                self.assertNotIn("\u2013", str(c[key]))
+            self.assertTrue(TRY_TARGETS.get(str(c["id"])), f"{c['id']} thieu tinh huong Thu")
+        ids = [str(c["id"]) for c in QUANTUM_CONCEPTS]
+        self.assertEqual(ids[:2], ["basics", "polarizer"], "2 the nen tang phai nam dau tien")
+
+        fd, settings_tmp = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        try:
+            reset_guards()
+            win = MainWindow(initial_role="alice", settings_path=settings_tmp)
+            win.resize(1280, 720)
+            win.show()
+            _pump_until(lambda: False, timeout_s=0.4)
+
+            # 2. Ten nut ngan gon (cau nhan nhanh trong o chat la noi dung tin nhan nen khong tinh)
+            quick_phrases = {"Xin chào từ trạm lượng tử!", "Mật khẩu Lab: 2026", "BB84 chống nghe lén!"}
+            for b in win.findChildren(QPushButton):
+                txt = b.text().replace("&&", "&")
+                if txt in quick_phrases:
+                    continue
+                self.assertLessEqual(len(txt), 18, f"Ten nut qua dai: {txt!r}")
+
+            # 3. Nut Thu tren the kien thuc chon san tinh huong tuong ung
+            win.fact_card._idx = ids.index("malus_225")  # the Malus va diem mu 22,5 do
+            win.fact_card._render()
+            win.fact_card.btn_try.click()
+            self.assertEqual(win._current_item, "eve_22.5")
+
+            # 4. Bam Tao khoa lien tuc chi chay 1 phien, khong dung lai nhieu cap may thu
+            win._select_scenario("clean")
+            starts = {"n": 0, "solo": 0}
+            orig_start = win.ctrl.start_bb84_session
+            orig_solo = win.start_solo_sandbox
+
+            def _count_start(*a, **k):
+                starts["n"] += 1
+                return orig_start(*a, **k)
+
+            def _count_solo(*a, **k):
+                starts["solo"] += 1
+                return orig_solo(*a, **k)
+
+            win.ctrl.start_bb84_session = _count_start
+            win.start_solo_sandbox = _count_solo
+            for _ in range(10):
+                win.btn_start_bb84.click()
+                _pump_until(lambda: False, timeout_s=0.01)
+            self.assertTrue(_pump_until(lambda: win.ctrl.last_channel_status == "GREEN" and not win.ctrl.is_busy(), timeout_s=15.0))
+            self.assertEqual(starts["n"], 1)
+            self.assertEqual(starts["solo"], 1)
+
+            # 5. Sau ket qua co goi y thu tinh huong tiep theo
+            self.assertIn("Đã thử 1/4", win.result_title.text())
+            self.assertIn("thử tiếp", win.result_title.text())
+            win.close()
+        finally:
+            if os.path.isfile(settings_tmp):
+                os.remove(settings_tmp)
 
 
 if __name__ == "__main__":

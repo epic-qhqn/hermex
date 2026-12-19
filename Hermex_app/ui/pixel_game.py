@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
 from ..core.hardware import LiveLdrMonitorWorker
 from ..core.protocol_session import HermexSessionController
 from ..core.sound_fx import SFX
+from .click_guard import click_ok
 from .pixel_sprites import get_icon, get_sprite
 from .quantum_cards import GAME_QUANTUM_SECRETS
 
@@ -1160,18 +1161,21 @@ class PixelGameWidget(QWidget):
         self.btn_m_def.setObjectName("SoftCobaltBtn")
         self.btn_m_def.setCheckable(True)
         self.btn_m_def.clicked.connect(lambda: self._select_game_mode("defender"))
+        self.btn_m_def.setToolTip("Chặn Eve và giữ khóa an toàn")
 
-        self.btn_m_spy = QPushButton("Đổi vai làm Eve")
+        self.btn_m_spy = QPushButton("Làm Eve")
         self.btn_m_spy.setIcon(get_icon("eve_0"))
         self.btn_m_spy.setObjectName("SoftCobaltBtn")
         self.btn_m_spy.setCheckable(True)
         self.btn_m_spy.clicked.connect(lambda: self._select_game_mode("spy"))
+        self.btn_m_spy.setToolTip("Bạn đóng vai Eve, thử nghe lén mà không bị bắt")
 
-        self.btn_m_hw = QPushButton("Chơi mạch ESP32")
+        self.btn_m_hw = QPushButton("Mạch thật")
         self.btn_m_hw.setIcon(get_icon("bolt"))
         self.btn_m_hw.setObjectName("SoftCobaltBtn")
         self.btn_m_hw.setCheckable(True)
         self.btn_m_hw.clicked.connect(lambda: self._select_game_mode("hw"))
+        self.btn_m_hw.setToolTip("Chơi với sa bàn và mạch ESP32 thật")
 
         mode_row.addWidget(self.btn_m_def, stretch=1)
         mode_row.addWidget(self.btn_m_spy, stretch=1)
@@ -1370,11 +1374,11 @@ class PixelGameWidget(QWidget):
         lay.setSpacing(6)
 
         sub_row = QHBoxLayout()
-        self.btn_h1 = QPushButton("Thách đố Eve thật")
+        self.btn_h1 = QPushButton("Thách Eve")
         self.btn_h1.setCheckable(True)
         self.btn_h1.setChecked(True)
         self.btn_h1.clicked.connect(lambda: self._set_hw_sub("h1"))
-        self.btn_h2 = QPushButton("Xoay kính bắt vùng sáng")
+        self.btn_h2 = QPushButton("Bắt vùng sáng")
         self.btn_h2.setCheckable(True)
         self.btn_h2.clicked.connect(lambda: self._set_hw_sub("h2"))
         self.hw_score_lbl = QLabel("Bảo vệ 0 - 0 Eve")
@@ -1395,9 +1399,10 @@ class PixelGameWidget(QWidget):
         self.h1_lbl = QLabel("1 bạn đứng cạnh sa bàn bí mật chọn: đứng yên, che tay, hoặc kẹp kính phân cực vào tia laser thật!")
         self.h1_lbl.setWordWrap(True)
         self.h1_lbl.setStyleSheet("font-weight: 700; color: #080B33;")
-        b_run_h1 = QPushButton("Chạy 1 hiệp đo thật")
+        b_run_h1 = QPushButton("Đo thật")
         b_run_h1.setObjectName("PrimaryBtn")
         b_run_h1.clicked.connect(self.request_real_esp_round.emit)
+        b_run_h1.setToolTip("Chạy 1 hiệp 24 lượt đo trên mạch thật")
         l1.addWidget(self.h1_lbl, stretch=1)
         l1.addWidget(b_run_h1)
         self.hw_stack.addWidget(p_h1)
@@ -1415,7 +1420,7 @@ class PixelGameWidget(QWidget):
         self.h2_sim_slider.setFixedWidth(130)
         self.h2_sim_slider.setToolTip("Kéo thử khi chưa cắm cảm biến Bob thật")
         self.h2_sim_slider.valueChanged.connect(lambda v: self._update_h2_brightness((math.cos(math.radians(v)) ** 2) * 100.0))
-        self.btn_h2_live = QPushButton("Đọc cảm biến thật")
+        self.btn_h2_live = QPushButton("Đọc cảm biến")
         self.btn_h2_live.setCheckable(True)
         self.btn_h2_live.clicked.connect(self._toggle_h2_live)
         l2.addWidget(self.h2_lbl, stretch=1)
@@ -1858,7 +1863,7 @@ class PixelGameWidget(QWidget):
             w.stop()
         self.btn_h2_live.blockSignals(True)
         self.btn_h2_live.setChecked(False)
-        self.btn_h2_live.setText("Đọc cảm biến thật")
+        self.btn_h2_live.setText("Đọc cảm biến")
         self.btn_h2_live.blockSignals(False)
 
     def _on_h2_adc_sample(self, adc: int):

@@ -143,9 +143,9 @@ class CalibrationWizardDialog(QDialog):
 
         foot = QHBoxLayout()
         foot.setSpacing(8)
-        btn_def = QPushButton("Khôi phục mặc định")
+        btn_def = QPushButton("Mặc định")
         btn_def.clicked.connect(self._reset_defaults)
-        btn_save = QPushButton("Lưu && Áp dụng")
+        btn_save = QPushButton("Lưu")
         btn_save.setObjectName("PrimaryBtn")
         btn_save.clicked.connect(self._save_and_apply)
         btn_close = QPushButton("Đóng")
@@ -217,7 +217,7 @@ class CalibrationWizardDialog(QDialog):
         self.scan_prog.setObjectName("LaserProgress")
         self.scan_prog.setValue(0)
         self.scan_prog.setFormat("Chưa hiệu chuẩn" if not self.ctrl.env_calibrated else "Đã hiệu chuẩn")
-        self.scan_btn = QPushButton("Tự hiệu chuẩn môi trường")
+        self.scan_btn = QPushButton("Tự hiệu chuẩn")
         self.scan_btn.setObjectName("PrimaryBtn")
         self.scan_btn.clicked.connect(self._run_auto_env_calib)
         l3.addWidget(self.scan_prog)
@@ -362,9 +362,9 @@ class CalibrationWizardDialog(QDialog):
 
         nm_row = QHBoxLayout()
         nm_row.setSpacing(6)
-        self.btn_net_auto = QPushButton("Tự động (Chắc)")
-        self.btn_net_far = QPushButton("Mạng xa (+ms)")
-        self.btn_net_off = QPushButton("Tắt (Nhanh khi gần)")
+        self.btn_net_auto = QPushButton("Tự động")
+        self.btn_net_far = QPushButton("Mạng xa")
+        self.btn_net_off = QPushButton("Mạng gần")
         for b, key in ((self.btn_net_auto, "auto"), (self.btn_net_far, "far"), (self.btn_net_off, "off")):
             b.setObjectName("SoftCobaltBtn")
             b.setCheckable(True)
@@ -603,8 +603,8 @@ class CalibrationWizardDialog(QDialog):
 
     def _refresh_analysis(self):
         if not self.ctrl.env_calibrated:
-            self.grade_title.setText("Trạng thái: Chưa hiệu chuẩn môi trường")
-            self.grade_detail.setText("Hãy bấm 'Tự hiệu chuẩn môi trường' để đo nền tối + 4 góc sáng/tối và tính ngưỡng thực tế cho căn phòng này.")
+            self.grade_title.setText("Trạng thái: Chưa đo ánh sáng phòng")
+            self.grade_detail.setText("Hãy bấm 'Tự hiệu chuẩn' để đo nền tối + 4 góc sáng/tối và tính ngưỡng thực tế cho căn phòng này.")
             return
         an = analyze_environment(self.ctrl.i_dark_session, self.ctrl.dark_sd, self.ctrl.calib_2d)
         self._suggested_profile = str(an.get("suggested_profile", "hall"))

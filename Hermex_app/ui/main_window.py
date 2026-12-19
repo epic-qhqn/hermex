@@ -60,6 +60,7 @@ from ..core.wifi_hotspot import HotspotInfo, HotspotWorker
 from .calibration_wizard import CalibrationWizardDialog
 from .chat_panel import ChatPanelWidget
 from .circuit_viewer import CircuitDiagramsDialog
+from .click_guard import click_ok
 from .firmware_dialog import Esp32FlasherDialog
 from .help_coach import ConceptHelpButton, StemMiniLabDialog
 from .optical_bench_2d import OpticalBench2DWidget
@@ -159,6 +160,7 @@ class MainWindow(QMainWindow):
         self._ui_mode = "lab" if initial_mode == "lab" else "learn"
         self._packet_count = 0
         self._pending_solo_action: Optional[str] = None
+        self._tried_scenarios: set = set()
         self._solo_peer: Optional[HermexSessionController] = None
         self._hotspot_worker: Optional[HotspotWorker] = None
         self._hotspot_on: bool = False
@@ -265,6 +267,7 @@ class MainWindow(QMainWindow):
         self.btn_minilab.setObjectName("TopUtilBtn")
         self.btn_minilab.setToolTip("Học nhẹ từ SGK đến QKD, đoán trước rồi thử ngay!")
         self.btn_minilab.clicked.connect(lambda: self._open_minilab_dialog(0))
+        self.btn_minilab.setToolTip("Học nhanh vật lý lượng tử và làm thử thách")
         ul.addWidget(self.btn_minilab)
 
         self.btn_tech_menu = QToolButton()
@@ -284,7 +287,7 @@ class MainWindow(QMainWindow):
         act_calib.triggered.connect(self._open_calibration_wizard)
         tech_menu.addAction(act_calib)
 
-        act_flash = QAction("Nạp mạch && Driver ESP32", self)
+        act_flash = QAction("Nạp mạch ESP32", self)
         act_flash.triggered.connect(self._open_esp32_flasher)
         tech_menu.addAction(act_flash)
 
@@ -293,10 +296,10 @@ class MainWindow(QMainWindow):
         tech_menu.addAction(act_diag)
 
         # Menu con bu tru do tre mang 2 may (C2 + C3)
-        net_menu = tech_menu.addMenu("Mạng 2 máy (chậm / nhanh)")
-        self.act_net_auto = QAction("Tự động - Chậm mà chắc (Khuyên dùng)", self, checkable=True)
-        self.act_net_far = QAction("Mạng xa (+120ms trừ hao)", self, checkable=True)
-        self.act_net_off = QAction("Tắt trừ hao (Nhanh khi gần)", self, checkable=True)
+        net_menu = tech_menu.addMenu("Tốc độ mạng")
+        self.act_net_auto = QAction("Tự động", self, checkable=True)
+        self.act_net_far = QAction("Mạng xa", self, checkable=True)
+        self.act_net_off = QAction("Mạng gần", self, checkable=True)
         self.act_net_auto.setChecked(True)
         self.act_net_auto.triggered.connect(lambda: self._set_net_mode("auto"))
         self.act_net_far.triggered.connect(lambda: self._set_net_mode("far"))
@@ -305,17 +308,17 @@ class MainWindow(QMainWindow):
         net_menu.addAction(self.act_net_far)
         net_menu.addAction(self.act_net_off)
         net_menu.addSeparator()
-        self.act_net_batch = QAction("Gộp lô khi Mô phỏng (nhanh qua Wi-Fi xa)", self, checkable=True)
+        self.act_net_batch = QAction("Gộp lô", self, checkable=True)
         self.act_net_batch.setChecked(True)
         self.act_net_batch.setToolTip("Chỉ áp dụng khi cả 2 máy đều chạy Mô phỏng; mạch ESP32 thật luôn chạy từng lượt.")
         self.act_net_batch.triggered.connect(lambda on: self._set_net_batch(on))
         net_menu.addAction(self.act_net_batch)
 
-        act_tour = QAction("Hướng dẫn nhanh (4 bước)", self)
+        act_tour = QAction("Hướng dẫn", self)
         act_tour.triggered.connect(self.start_tour)
         tech_menu.addAction(act_tour)
 
-        self.act_low_power = QAction("Tiết kiệm cho máy yếu (30 FPS)", self, checkable=True)
+        self.act_low_power = QAction("Máy yếu (30 FPS)", self, checkable=True)
         self.act_low_power.setChecked(True)
         self.act_low_power.triggered.connect(self._toggle_low_power_fps)
         tech_menu.addAction(self.act_low_power)
@@ -406,7 +409,7 @@ class MainWindow(QMainWindow):
 
         hw_act = QHBoxLayout()
         self.btn_detect_com = QPushButton("Quét lại")
-        self.btn_flash_esp = QPushButton("Nạp code && Driver")
+        self.btn_flash_esp = QPushButton("Nạp mạch")
         self.btn_flash_esp.setIcon(get_icon("bolt"))
         self.btn_flash_esp.setObjectName("SoftCobaltBtn")
         self.btn_flash_esp.clicked.connect(self._open_esp32_flasher)
@@ -421,10 +424,11 @@ class MainWindow(QMainWindow):
         sb.addLayout(self._step_header("2", "KẾT NỐI"))
 
         # Nut 1 cham Phat Wi-Fi noi bo tren may Alice
-        self.btn_hotspot = QPushButton("Phát Wi-Fi nội bộ")
+        self.btn_hotspot = QPushButton("Phát Wi-Fi")
         self.btn_hotspot.setIcon(get_icon("bolt"))
         self.btn_hotspot.setObjectName("SoftCobaltBtn")
         self.btn_hotspot.clicked.connect(self._toggle_windows_hotspot)
+        self.btn_hotspot.setToolTip("Alice phát Wi-Fi riêng để máy Bob nối vào")
         sb.addWidget(self.btn_hotspot)
 
         self.hotspot_card = QFrame()
@@ -476,6 +480,8 @@ class MainWindow(QMainWindow):
         self.btn_connect_lan.setObjectName("SoftCobaltBtn")
         self.btn_solo_demo = QPushButton("Thử 1 máy")
         self.btn_solo_demo.clicked.connect(self._toggle_solo_demo)
+        self.btn_solo_demo.setToolTip("Chạy thử một mình, máy tự đóng vai bạn còn lại")
+        self.btn_connect_lan.setToolTip("Nối 2 máy qua mạng LAN")
         lan_btns.addWidget(self.btn_connect_lan, stretch=1)
         lan_btns.addWidget(self.btn_solo_demo)
         sb.addLayout(lan_btns)
@@ -517,7 +523,7 @@ class MainWindow(QMainWindow):
         sql = QVBoxLayout(self.sensor_quick_card)
         sql.setContentsMargins(8, 7, 8, 7)
         sql.setSpacing(5)
-        self.sensor_summary_lbl = QLabel("Chưa hiệu chuẩn môi trường")
+        self.sensor_summary_lbl = QLabel("Chưa đo ánh sáng phòng")
         self.sensor_summary_lbl.setWordWrap(True)
         self.sensor_summary_lbl.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 10.5px; font-weight: 800; color: #B00E37;")
         sens_btns = QHBoxLayout()
@@ -526,6 +532,7 @@ class MainWindow(QMainWindow):
         self.btn_auto_calib.setIcon(get_icon("bolt"))
         self.btn_auto_calib.setObjectName("SoftCobaltBtn")
         self.btn_auto_calib.clicked.connect(self._run_quick_env_calib)
+        self.btn_auto_calib.setToolTip("Đo ánh sáng phòng để đặt ngưỡng an toàn")
         btn_sensor_tune = QPushButton("Chỉnh")
         btn_sensor_tune.setIcon(get_icon("gear"))
         btn_sensor_tune.setToolTip("Mở hộp thoại Cảm biến & Servo chi tiết")
@@ -539,6 +546,7 @@ class MainWindow(QMainWindow):
         # The Kien thuc Vat ly Luong tu lap day khoang trong Sidebar mot cach thu vi & bo ich
         self.fact_card = QuantumFactCard()
         self.fact_card.open_minilab_tab.connect(self._open_minilab_dialog)
+        self.fact_card.try_requested.connect(self._on_fact_try)
         sb.addWidget(self.fact_card)
 
         # Hop tinh chinh KHKT (chi hien khi bat 'Che do KHKT' trong Cai dat)
@@ -639,9 +647,11 @@ class MainWindow(QMainWindow):
         self.btn_start_bb84.setIcon(get_icon("key"))
         self.btn_start_bb84.setObjectName("PrimaryBtn")
         self.btn_start_bb84.clicked.connect(self._start_bb84_clicked)
+        self.btn_start_bb84.setToolTip("Chạy BB84 để tạo khóa chung bằng tia sáng")
         self.btn_stop = QPushButton("Dừng")
         self.btn_stop.setObjectName("DangerBtn")
         self.btn_stop.setEnabled(False)
+        self.btn_stop.setToolTip("Dừng phiên đang chạy")
         act_row.addWidget(self.btn_start_bb84, stretch=1)
         act_row.addWidget(self.btn_stop)
         sb_outer.addLayout(act_row)
@@ -752,10 +762,10 @@ class MainWindow(QMainWindow):
         kpi_row = QHBoxLayout()
         kpi_row.setSpacing(8)
         q_card, self.kpi_qber_val, self.kpi_qber_sub, self.qber_bar = self._make_kpi_card(
-            "TỈ LỆ LỖI", "- %", "Chưa hiệu chuẩn môi trường", True, "#FFD43B", 1
+            "TỈ LỆ LỖI", "- %", "Chưa đo ánh sáng phòng", True, "#FFD43B", 1
         )
         l_card, self.kpi_l_val, self.kpi_l_sub, self.l_bar = self._make_kpi_card(
-            "ĐỘ SÁNG", "- %", "Chưa hiệu chuẩn môi trường", True, "#00E5A8", 2
+            "ĐỘ SÁNG", "- %", "Chưa đo ánh sáng phòng", True, "#00E5A8", 2
         )
         k_card, self.kpi_key_val, self.kpi_key_sub, _ = self._make_kpi_card(
             "KHÓA TẠO ĐƯỢC", "- bit", "Mở khóa tin nhắn", False, "#8F9BFF", 3
@@ -778,6 +788,7 @@ class MainWindow(QMainWindow):
         self.btn_goto_game = QPushButton("Chơi game")
         self.btn_goto_game.setIcon(get_icon("shield"))
         self.btn_goto_game.clicked.connect(lambda: self.tabs.setCurrentIndex(1))
+        self.btn_goto_game.setToolTip("Sang tab Chơi game")
         self.btn_open_3d = QPushButton("Xem 3D")
         self.btn_open_3d.setIcon(get_icon("gear"))
         self.btn_open_3d.setToolTip("Mô hình 3D chạy theo lúc truyền khóa")
@@ -787,6 +798,7 @@ class MainWindow(QMainWindow):
         self.btn_goto_chat.setObjectName("PrimaryBtn")
         self.btn_goto_chat.setVisible(False)
         self.btn_goto_chat.clicked.connect(lambda: self.tabs.setCurrentIndex(2))
+        self.btn_goto_chat.setToolTip("Gửi tin nhắn bằng khóa vừa tạo")
         rl.addWidget(self.result_title, stretch=1)
         rl.addWidget(self.btn_open_3d)
         rl.addWidget(self.btn_goto_game)
@@ -921,14 +933,14 @@ class MainWindow(QMainWindow):
         self.btn_hotspot.setEnabled(True)
         self._hotspot_on = bool(info.active)
         if info.active:
-            self.btn_hotspot.setText("Tắt Wi-Fi nội bộ")
+            self.btn_hotspot.setText("Tắt Wi-Fi")
             self.hotspot_lbl.setText(f"Tên Wi-Fi: {info.ssid}\nMật khẩu: {info.password}")
             self.hotspot_card.setVisible(True)
             # Tu dong mo phong cho Alice luon!
             if self.ctrl.role == "Alice" and self.ctrl.net is None:
                 self._toggle_lan_connection()
         else:
-            self.btn_hotspot.setText("Phát Wi-Fi nội bộ")
+            self.btn_hotspot.setText("Phát Wi-Fi")
             if not info.supported:
                 self.hotspot_lbl.setText("Cho 2 máy nối chung 1 Wi-Fi hoặc điểm phát điện thoại là tự thấy nhau!")
                 self.hotspot_card.setVisible(True)
@@ -1004,7 +1016,7 @@ class MainWindow(QMainWindow):
                 (
                     lambda: self.btn_solo_demo,
                     "Chọn thiết bị & kết nối",
-                    "Bấm 'Thử 1 máy' để tự trải nghiệm ngay, hoặc chọn Alice 'Phát Wi-Fi nội bộ' để nối 2 máy tính thật.",
+                    "Bấm 'Thử 1 máy' để tự trải nghiệm ngay, hoặc bấm 'Phát Wi-Fi' trên Alice để nối 2 máy tính thật.",
                 ),
                 (
                     lambda: self.sensor_quick_card,
@@ -1065,11 +1077,35 @@ class MainWindow(QMainWindow):
         else:
             btn.setStyleSheet("")
 
+    _SCENARIO_ORDER = ("clean", "obstacle", "eve_22.5", "eve_45")
+
+    def _next_untried_scenario(self) -> Optional[str]:
+        for key in self._SCENARIO_ORDER:
+            if key not in self._tried_scenarios:
+                return key
+        return None
+
+    def _tried_hint(self) -> str:
+        """Dong goi y ngan: da thu may tinh huong va nen thu gi tiep (giu hoc sinh kham pha het 4 tinh huong)."""
+        total = len(self._SCENARIO_ORDER)
+        done = len([k for k in self._SCENARIO_ORDER if k in self._tried_scenarios])
+        nxt = self._next_untried_scenario()
+        if nxt is None:
+            return f"Bạn đã thử hết {total} tình huống rồi!"
+        pill = self._scenario_pills.get(nxt)
+        name = pill.text().strip() if pill is not None else nxt
+        return f"Đã thử {done}/{total} tình huống, bạn thử tiếp: {name}."
+
     def _update_next_step_guidance(self):
         if self.ctrl.is_busy():
             self._set_hint_target(None)
             return
-        if not self.ctrl.env_calibrated:
+        virtual = self.ctrl.hw_mode == "virtual"
+        if not self.ctrl.env_calibrated and virtual and self.ctrl.last_channel_status == "IDLE":
+            # Mo phong tu do anh sang va tu noi may thu, nguoi moi chi can bam 1 nut
+            self._set_hint_target(self.btn_start_bb84)
+            self.result_title.setText("Bấm 'Tạo khóa' để bắt đầu. App tự đo ánh sáng và nối máy thử cho bạn.")
+        elif not self.ctrl.env_calibrated:
             self._set_hint_target(self.btn_auto_calib)
             self.result_title.setText("Bước 1/3: Bấm 'Tự hiệu chuẩn' để đo ánh sáng phòng trước khi tạo khóa.")
         elif self.ctrl.last_channel_status == "IDLE":
@@ -1078,7 +1114,8 @@ class MainWindow(QMainWindow):
         elif self.ctrl.last_channel_status == "GREEN" and self.ctrl.session_key_bits:
             self._set_hint_target(self.btn_goto_chat)
         else:
-            self._set_hint_target(None)
+            nxt = self._next_untried_scenario()
+            self._set_hint_target(self._scenario_pills.get(nxt) if nxt else None)
 
     def _save_current_role_settings(self):
         role = self.ctrl.role
@@ -1384,6 +1421,8 @@ class MainWindow(QMainWindow):
         self.ctrl.connect_lan(ip, port, pin)
 
     def _toggle_solo_demo(self):
+        if not click_ok("solo_demo", 900):
+            return
         if self._solo_peer is not None:
             self._stop_solo_peer()
             self.ctrl.disconnect_lan()
@@ -1423,6 +1462,8 @@ class MainWindow(QMainWindow):
         LanDiagnosticsDialog(self.ctrl.role, self.ip_input.text().strip(), port, self).exec()
 
     def _run_quick_env_calib(self):
+        if self.ctrl.is_busy():
+            return
         SFX.play("click")
         self.ctrl.run_auto_env_calibration()
 
@@ -1449,10 +1490,10 @@ class MainWindow(QMainWindow):
             self.result_title.setText(f"{comp} | {rat}" if comp else rat)
             self._update_next_step_guidance()
         else:
-            self.sensor_summary_lbl.setText("Chưa hiệu chuẩn môi trường")
+            self.sensor_summary_lbl.setText("Chưa đo ánh sáng phòng")
             self.sensor_summary_lbl.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 10.5px; font-weight: 800; color: #B00E37;")
-            self.kpi_qber_sub.setText("Chưa hiệu chuẩn môi trường")
-            self.kpi_l_sub.setText("Chưa hiệu chuẩn môi trường")
+            self.kpi_qber_sub.setText("Chưa đo ánh sáng phòng")
+            self.kpi_l_sub.setText("Chưa đo ánh sáng phòng")
             self.qber_bar.set_calibrated(False)
             self.l_bar.set_calibrated(False)
             self._update_next_step_guidance()
@@ -1503,6 +1544,8 @@ class MainWindow(QMainWindow):
 
     def _open_full_3d_dialog(self):
         """Mo 3D khong chan cua so chinh de vua tao khoa vua xem mo hinh chay."""
+        if not click_ok("open_3d", 1200):
+            return
         self._hide_3d_hint()
         dlg = getattr(self, "_dlg_3d", None)
         if dlg is not None:
@@ -1539,6 +1582,8 @@ class MainWindow(QMainWindow):
                 break
 
     def _start_bb84_clicked(self):
+        if self.ctrl.is_busy() or not click_ok("start_bb84", 1000):
+            return
         if not self.ctrl.is_connected():
             if self.ctrl.hw_mode == "real":
                 QMessageBox.information(self, "Chưa nối 2 máy", "Hãy bấm Phát Wi-Fi trên Alice rồi nối máy Bob trước nhé!")
@@ -1550,6 +1595,8 @@ class MainWindow(QMainWindow):
 
     def _start_game_real_round(self):
         """Chay 1 hiep 24 luot nhanh cho Game Thach do Eve tren mach that (hoac thu 1 may)."""
+        if self.ctrl.is_busy() or not click_ok("game_round", 1000):
+            return
         if not self.ctrl.is_connected():
             if self.ctrl.hw_mode == "real":
                 QMessageBox.information(self, "Chưa nối 2 máy", "Hãy nối 2 máy Alice và Bob để chạy hiệp đo ESP32 thật!")
@@ -1601,6 +1648,15 @@ class MainWindow(QMainWindow):
     def _on_try_stem_scenario(self, scenario: str):
         self.tabs.setCurrentIndex(0)
         self._select_scenario(scenario)
+
+    def _on_fact_try(self, target: str):
+        """Nut 'Thu' tren the kien thuc: chon san tinh huong tuong ung (hoac sang tab Nhan tin) de hoc sinh tu xem."""
+        if target == "chat":
+            self.tabs.setCurrentIndex(2)
+            return
+        self._on_try_stem_scenario(target)
+        self.result_title.setText("Đã chọn tình huống. Bấm 'Tạo khóa' để xem kết quả.")
+        self._set_hint_target(self.btn_start_bb84)
 
     def _on_tab_changed(self, idx: int):
         SFX.play("click")
@@ -1806,6 +1862,8 @@ class MainWindow(QMainWindow):
             self.btn_goto_chat.setVisible(False)
             SFX.play("red_alarm")
 
+        if self._current_item in self._SCENARIO_ORDER:
+            self._tried_scenarios.add(self._current_item)
         title_txt = str(info.get("title", ""))
         eve_est = info.get("eve_estimate") or {}
         if status == "RED" and eve_est.get("ok"):
@@ -1819,6 +1877,8 @@ class MainWindow(QMainWindow):
             prompt_key = "YELLOW_OBSTACLE"
         if prompt_key in CHANNEL_CURIOSITY_PROMPTS:
             title_txt = f"{title_txt}\n{CHANNEL_CURIOSITY_PROMPTS[prompt_key]}" if title_txt else CHANNEL_CURIOSITY_PROMPTS[prompt_key]
+        if prompt_key not in CHANNEL_CURIOSITY_PROMPTS and self._current_item in self._SCENARIO_ORDER:
+            title_txt = f"{title_txt}\n{self._tried_hint()}" if title_txt else self._tried_hint()
         self.result_title.setText(title_txt)
         self.btn_save_tn5.setEnabled(True)
         self._update_next_step_guidance()

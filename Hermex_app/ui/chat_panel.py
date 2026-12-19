@@ -19,6 +19,7 @@ from ..core.protocol_session import HermexSessionController
 from ..core.qkd_engine import is_image_file
 from ..core.sound_fx import SFX
 from .aes_visualizer import AesVisualizerWidget
+from .click_guard import click_ok
 from .pixel_sprites import get_icon, get_sprite
 
 
@@ -60,7 +61,7 @@ class ChatPanelWidget(QWidget):
         self.btn_plain.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_plain.clicked.connect(lambda: self._set_mode(False))
 
-        self.btn_secure = QPushButton("Gửi mã hóa AES")
+        self.btn_secure = QPushButton("Gửi mã hóa")
         self.btn_secure.setIcon(get_icon("padlock"))
         self.btn_secure.setCheckable(True)
         self.btn_secure.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -116,7 +117,7 @@ class ChatPanelWidget(QWidget):
 
         comp_row = QHBoxLayout()
         comp_row.setSpacing(6)
-        self.attach_btn = QPushButton("Gửi ảnh / file")
+        self.attach_btn = QPushButton("Gửi file")
         self.attach_btn.setIcon(get_icon("chest_blue"))
         self.attach_btn.setObjectName("SoftCobaltBtn")
         self.attach_btn.setEnabled(False)
@@ -166,9 +167,10 @@ class ChatPanelWidget(QWidget):
         pd = QLabel("Chữ đi nguyên văn trên mạng LAN. Nếu Eve bắt gói tin Wi-Fi, Eve đọc trộm được 100% nội dung ngay lập tức!")
         pd.setWordWrap(True)
         pd.setStyleSheet("font-size: 11.5px; color: #232A52; border: none;")
-        pb = QPushButton("Thử xem gửi thường")
+        pb = QPushButton("Xem gửi thường")
         pb.setIcon(get_icon("scroll"))
         pb.clicked.connect(lambda: self._demo_text_transfer(False))
+        pb.setToolTip("Xem Eve đọc trộm tin gửi thường")
         pl.addWidget(pt)
         pl.addWidget(pd, stretch=1)
         pl.addWidget(pb)
@@ -184,13 +186,15 @@ class ChatPanelWidget(QWidget):
         ad.setWordWrap(True)
         ad.setStyleSheet("font-size: 11.5px; color: #232A52; border: none;")
         ab_row = QHBoxLayout()
-        ab1 = QPushButton("Thử tin mật AES")
+        ab1 = QPushButton("Thử mã hóa")
         ab1.setIcon(get_icon("padlock"))
         ab1.setObjectName("PrimaryBtn")
         ab1.clicked.connect(lambda: self._demo_text_transfer(True))
-        ab2 = QPushButton("Thử ảnh nhiễu")
+        ab1.setToolTip("Gửi thử tin mã hóa AES-256")
+        ab2 = QPushButton("Thử ảnh")
         ab2.setIcon(get_icon("gem_gold"))
         ab2.clicked.connect(self._demo_sample_image_aes)
+        ab2.setToolTip("Gửi thử ảnh mã hóa, Eve chỉ thấy nhiễu")
         ab_row.addWidget(ab1, stretch=1)
         ab_row.addWidget(ab2)
         al.addWidget(at)
@@ -213,6 +217,8 @@ class ChatPanelWidget(QWidget):
     def _demo_text_transfer(self, secure: bool, custom_text: str = ""):
         from ..core.qkd_engine import encrypt_text_aes_gcm
 
+        if not click_ok("chat_demo_text", 500):
+            return
         sample_txt = custom_text or ("Mật khẩu phòng Lab: HERMEX-2026" if secure else "Hẹn gặp nhau lúc 14h tại phòng STEM!")
         if self.ctrl.is_connected() and ((not secure) or self._has_key):
             self.ctrl.send_chat(sample_txt, secure=secure)
@@ -230,7 +236,7 @@ class ChatPanelWidget(QWidget):
 
     def _set_mode(self, secure: bool):
         if secure and not self._has_key:
-            self._add_system_note("Chưa có khóa ánh sáng - hãy bấm Tạo khóa trước khi bật Gửi mã hóa AES.")
+            self._add_system_note("Chưa có khóa ánh sáng - hãy bấm Tạo khóa trước khi bật Gửi mã hóa.")
             self._secure_mode = False
         else:
             self._secure_mode = secure
@@ -405,6 +411,8 @@ class ChatPanelWidget(QWidget):
         import tempfile
         from ..core.qkd_engine import encrypt_bytes_aes_gcm
 
+        if not click_ok("chat_demo_image", 800):
+            return
         pm = get_sprite("chest_red", scale=6)
         sample_path = os.path.join(tempfile.gettempdir(), "hermex_sample_aes.png")
         pm.save(sample_path, "PNG")

@@ -437,7 +437,7 @@ class HermexSessionController(QObject):
                     f"Chốt ngưỡng: Lỗi <= {adaptive['t_q']:.0f}% · Sáng >= {adaptive['t_l'] * 100:.0f}%",
                     1.0,
                 )
-                QTimer.singleShot(1400, lambda: self.calib_step_detail.emit("", -1.0) if self._active_task == "idle" else None)
+                QTimer.singleShot(1400, self._clear_calib_step_detail)
                 self.progress_changed.emit(len(steps), len(steps), "Hiệu chuẩn xong!")
                 self.pipeline_step_changed.emit(1, False)
                 cb = self._auto_calib_cb
@@ -650,6 +650,11 @@ class HermexSessionController(QObject):
         if self.is_connected():
             self._send_tcp({"type": "TASK_ABORT"})
         self._finish_task("Đã dừng phiên theo yêu cầu.")
+
+    def _clear_calib_step_detail(self):
+        """Xoa dong chi tiet hieu chuan sau 1.4s (ham thanh vien nen tu huy an toan neu controller da bi xoa)."""
+        if self._active_task == "idle":
+            self.calib_step_detail.emit("", -1.0)
 
     def _finish_task(self, note: str = ""):
         self._clear_retry()
@@ -1219,7 +1224,7 @@ class HermexSessionController(QObject):
             self.calib_step_detail.emit(
                 f"Chốt ngưỡng: Lỗi <= {self.t_q:.0f}% · Sáng >= {self.t_l * 100:.0f}%", 1.0
             )
-            QTimer.singleShot(1400, lambda: self.calib_step_detail.emit("", -1.0) if self._active_task == "idle" else None)
+            QTimer.singleShot(1400, self._clear_calib_step_detail)
         cb = self._auto_calib_cb
         self._auto_calib_cb = None
         self._finish_task("[Alice] Hoàn tất hiệu chuẩn đồng bộ 2 trạm!")
@@ -1388,7 +1393,7 @@ class HermexSessionController(QObject):
                 self.calib_step_detail.emit(
                     f"Chốt ngưỡng: Lỗi <= {adaptive['t_q']:.0f}% · Sáng >= {adaptive['t_l'] * 100:.0f}%", 1.0
                 )
-                QTimer.singleShot(1400, lambda: self.calib_step_detail.emit("", -1.0) if self._active_task == "idle" else None)
+                QTimer.singleShot(1400, self._clear_calib_step_detail)
                 self.pipeline_step_changed.emit(5, False)
                 cb = self._auto_calib_cb
                 self._auto_calib_cb = None

@@ -18,8 +18,41 @@ HONEST_SCIENCE_NOTE = (
     "cơ chế cốt lõi của BB84 và định luật Malus; chưa phải nguồn phát photon đơn lẻ."
 )
 
-# 8 khai niem cot loi theo mo hinh 3 tang (giu tuong thich 'short' & 'detail' cho code cu)
+# 10 khai niem cot loi theo mo hinh 3 tang (2 the dau la nen tang: bit, khoa, kinh phan cuc) (giu tuong thich 'short' & 'detail' cho code cu)
 QUANTUM_CONCEPTS: List[Dict[str, object]] = [
+    {
+        "id": "basics",
+        "title": "Bắt đầu: bit, khóa và 3 nhân vật",
+        "tag": "LÀM QUEN",
+        "tab_idx": 0,
+        "hook": "Alice, Bob và Eve là ai, và vì sao họ cần chung một dãy số 0 và 1 bí mật?",
+        "plain": (
+            "Máy tính ghi mọi thứ bằng số 0 và 1, mỗi số gọi là một bit. Alice và Bob muốn có chung một dãy bit bí mật "
+            "để làm chìa khóa, còn Eve là kẻ đứng giữa đường truyền, rình lấy dãy bit đó."
+        ),
+        "science": (
+            "- Bit là đơn vị nhỏ nhất của thông tin, chỉ nhận giá trị 0 hoặc 1.\n"
+            "- Khóa là một dãy bit bí mật dùng để mã hóa và giải mã tin nhắn, giống chìa khóa chung của hai người.\n"
+            "- Alice là người gửi, Bob là người nhận, Eve là kẻ nghe lén. Trên sa bàn HERMEX, Alice gửi bit bằng tia laser, "
+            "còn Bob nhận bằng cảm biến ánh sáng."
+        ),
+    },
+    {
+        "id": "polarizer",
+        "title": "Kính phân cực và tia laser",
+        "tag": "ÁNH SÁNG PHÂN CỰC",
+        "tab_idx": 0,
+        "hook": "Nếu kính của Bob vuông góc với hướng của tia thì Bob thấy gì?",
+        "plain": (
+            "Kính phân cực giống khe cửa chớp: chỉ cho ánh sáng đi qua khi nó cùng hướng với khe. "
+            "Alice xoay kính để chọn hướng cho tia laser, Bob xoay kính của mình rồi xem tia còn sáng hay tối để đọc bit."
+        ),
+        "science": (
+            "- Ánh sáng dao động theo một hướng nào đó, gọi là phân cực. Kính phân cực chỉ cho qua phần ánh sáng dao động cùng hướng với nó.\n"
+            "- Kính cùng hướng với tia thì gần như sáng 100%, lệch 90° thì gần như tối, lệch 45° thì còn khoảng một nửa.\n"
+            "- Quy luật này gọi là định luật Malus: I = I₀·cos²(góc lệch). HERMEX dựa vào nó để gửi và đọc bit bằng độ sáng."
+        ),
+    },
     {
         "id": "why_qkd",
         "title": "Vì sao cần QKD?",
@@ -43,8 +76,8 @@ QUANTUM_CONCEPTS: List[Dict[str, object]] = [
         "tab_idx": 0,
         "hook": "Hai người chỉ nói chuyện công khai qua Wi-Fi, sao vẫn chốt được mật khẩu bí mật chung?",
         "plain": (
-            "Họ dùng 2 kiểu kính lọc: Thẳng (+) và Chéo (×). Khi nói chuyện qua Wi-Fi, họ chỉ hỏi nhau 'lượt này dùng kính nào?' "
-            "chứ tuyệt đối không đọc giá trị bit 0 hay 1!"
+            "Alice và Bob dùng 2 kiểu đặt kính: thẳng (+) hoặc chéo (×). Khi nói chuyện qua Wi-Fi, hai bên chỉ hỏi nhau "
+            "'lượt này bạn đặt kính kiểu nào?' chứ tuyệt đối không đọc giá trị bit 0 hay 1. Lượt nào trùng kiểu thì giữ làm khóa."
         ),
         "science": (
             "4 bước cốt lõi của BB84 (Bennett & Brassard, 1984):\n"
@@ -156,6 +189,20 @@ QUANTUM_CONCEPTS: List[Dict[str, object]] = [
         ),
     },
 ]
+
+# Tinh huong sa ban nen thu cho tung the (nut "Thu" tren the Sidebar)
+TRY_TARGETS: Dict[str, str] = {
+    "basics": "clean",
+    "polarizer": "clean",
+    "why_qkd": "eve_45",
+    "bb84": "clean",
+    "superposition": "eve_45",
+    "no_cloning": "eve_45",
+    "malus_225": "eve_22.5",
+    "laser_vs_photon": "clean",
+    "control_plastic": "plastic",
+    "bb84_aes": "chat",
+}
 
 # Giu tuong thich nguoc voi cac noi doc truong 'short' / 'detail'
 for _c in QUANTUM_CONCEPTS:
@@ -277,6 +324,7 @@ class QuantumFactCard(QFrame):
     """The goi to mo 2 nhip dat trong Sidebar: Cau hoi 'Do ban...' -> bam Xem dap an -> Mo sau Mini-Lab."""
 
     open_minilab_tab = pyqtSignal(int)
+    try_requested = pyqtSignal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -296,7 +344,7 @@ class QuantumFactCard(QFrame):
             "background: #FFD43B; color: #080B33; padding: 1px 5px; "
             "font-size: 9px; font-weight: 800; border: 1px solid #080B33;"
         )
-        self.count_lbl = QLabel("1/8")
+        self.count_lbl = QLabel(f"1/{len(QUANTUM_CONCEPTS)}")
         self.count_lbl.setStyleSheet("color: #9AA6E0; font-family: 'JetBrains Mono', monospace; font-size: 10px; font-weight: 700;")
         top.addWidget(self.tag_lbl)
         top.addStretch(1)
@@ -326,9 +374,14 @@ class QuantumFactCard(QFrame):
         self.btn_flip = QPushButton("Xem đáp án")
         self.btn_flip.setObjectName("FactMoreBtn")
         self.btn_flip.clicked.connect(self._on_primary_click)
+        self.btn_flip.setToolTip("Xem lời giải thích, bấm lần nữa để học sâu hơn")
+        self.btn_try = QPushButton("Thử")
+        self.btn_try.setToolTip("Chọn sẵn tình huống tương ứng trên sa bàn")
+        self.btn_try.clicked.connect(self._emit_try)
         foot.addWidget(btn_prev)
         foot.addWidget(btn_next)
         foot.addWidget(self.btn_flip, stretch=1)
+        foot.addWidget(self.btn_try)
         lay.addLayout(foot)
 
         self._render()
@@ -366,6 +419,12 @@ class QuantumFactCard(QFrame):
             self.body_lbl.setStyleSheet("color: #DCE2FF; font-size: 10.5px; font-weight: 500; line-height: 1.25;")
             self.btn_flip.setIcon(get_icon("key"))
             self.btn_flip.setText("Tìm hiểu sâu")
+
+    def _emit_try(self):
+        SFX.play("click")
+        target = TRY_TARGETS.get(str(QUANTUM_CONCEPTS[self._idx]["id"]), "")
+        if target:
+            self.try_requested.emit(target)
 
     def explored_count(self) -> int:
         return len(self._seen_ids)
