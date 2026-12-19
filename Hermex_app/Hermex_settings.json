@@ -3,15 +3,27 @@
     "ip": "0.0.0.0",
     "port": "5050",
     "com": "COM1",
+    "hw_mode": "virtual",
     "n_bits": 120,
-    "file": ""
+    "wait_ms": 300,
+    "n_samples": 5,
+    "laser_pwm": 255,
+    "t_q": 15,
+    "t_l": 78,
+    "env_profile": "hall"
   },
   "last_role": "Alice",
   "Bob": {
     "ip": "127.0.0.1",
     "port": "5050",
     "com": "COM1",
+    "hw_mode": "virtual",
     "n_bits": 120,
-    "file": ""
+    "wait_ms": 300,
+    "n_samples": 5,
+    "laser_pwm": 255,
+    "t_q": 15,
+    "t_l": 78,
+    "env_profile": "hall"
   }
 }
