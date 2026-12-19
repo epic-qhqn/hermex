@@ -99,7 +99,8 @@ def _install_crash_guard() -> None:
     sys.excepthook = _hook
 
 
-def main():    parser = argparse.ArgumentParser(description="Hermex Studio v3 - He thong QKD BB84 (2 tram LAN)")
+def main():
+    parser = argparse.ArgumentParser(description="Hermex Studio v3 - He thong QKD BB84 (2 tram LAN)")
     parser.add_argument("--role", choices=["alice", "bob"], default=None, help="Mo thang vai Alice hoac Bob")
     parser.add_argument("--mode", choices=["learn", "lab"], default="learn", help="Che do giao dien: learn (Hoc tap) hoac lab (Thi nghiem KHKT)")
     parser.add_argument("--settings", default=SETTINGS_PATH, help="Duong dan tep luu cau hinh JSON")
