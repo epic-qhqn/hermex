@@ -76,14 +76,37 @@ def _apply_light_palette(app: QApplication) -> None:
     app.setPalette(pal)
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Hermex Studio v3 - He thong QKD BB84 (2 tram LAN)")
+def _install_crash_guard() -> None:
+    """Loi bat ngo trong slot Qt khong lam app thoat: ghi nhat ky va bao ngan gon."""
+    import traceback
+    from datetime import datetime
+
+    def _hook(exc_type, exc, tb):
+        try:
+            log_dir = os.path.join(_ROOT_DIR, "data")
+            os.makedirs(log_dir, exist_ok=True)
+            with open(os.path.join(log_dir, "crash.log"), "a", encoding="utf-8") as f:
+                f.write(f"\n[{datetime.now():%Y-%m-%d %H:%M:%S}]\n")
+                f.write("".join(traceback.format_exception(exc_type, exc, tb)))
+            from PyQt6.QtWidgets import QMessageBox
+
+            QMessageBox.warning(
+                None, "HERMEX", "Có lỗi nhỏ vừa xảy ra, app vẫn chạy tiếp.\nChi tiết nằm trong data/crash.log."
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
+    sys.excepthook = _hook
+
+
+def main():    parser = argparse.ArgumentParser(description="Hermex Studio v3 - He thong QKD BB84 (2 tram LAN)")
     parser.add_argument("--role", choices=["alice", "bob"], default=None, help="Mo thang vai Alice hoac Bob")
     parser.add_argument("--mode", choices=["learn", "lab"], default="learn", help="Che do giao dien: learn (Hoc tap) hoac lab (Thi nghiem KHKT)")
     parser.add_argument("--settings", default=SETTINGS_PATH, help="Duong dan tep luu cau hinh JSON")
     args, qt_args = parser.parse_known_args()
 
     app = QApplication([sys.argv[0]] + qt_args)
+    _install_crash_guard()
     app.setStyle("Fusion")
     _apply_light_palette(app)
     app.setFont(QFont("Be Vietnam Pro", 10))

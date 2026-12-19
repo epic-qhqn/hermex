@@ -179,6 +179,9 @@ class TestHermexV3(unittest.TestCase):
         bob.chat_message.connect(bob_chats.append)
         alice.chat_message.connect(alice_chats.append)
         bob.file_event.connect(bob_files.append)
+        tx_seen = []
+        alice.packet_emitted.connect(lambda d, m, n: tx_seen.append(m) if d.endswith("TX") else None)
+        bob.packet_emitted.connect(lambda d, m, n: tx_seen.append(m) if d.endswith("TX") else None)
 
         try:
             alice.connect_lan("127.0.0.1", port)
@@ -252,6 +255,13 @@ class TestHermexV3(unittest.TestCase):
             self.assertEqual(alice.session_key_bits, [])
             self.assertEqual(bob.session_key_bits, [])
             self.assertFalse(alice.send_chat("Khong duoc phep gui khi co Eve", secure=True))
+
+            # 7. Khong goi nao di qua mang duoc chua bit/goc bi mat cua Alice
+            self.assertTrue(tx_seen)
+            for m in tx_seen:
+                self.assertNotIn("alice_bits", m)
+                self.assertNotIn("alice_angles", m)
+                self.assertNotIn("TN5_AUDIT", str(m.get("type", "")))
         finally:
             alice.disconnect_lan()
             bob.disconnect_lan()
@@ -652,6 +662,23 @@ class TestHermexV3(unittest.TestCase):
         finally:
             if os.path.isfile(settings_tmp):
                 os.remove(settings_tmp)
+
+    def test_10_malformed_packets_never_crash(self):
+        for role in ("Alice", "Bob"):
+            ctrl = HermexSessionController()
+            ctrl.set_role(role)
+            ctrl.set_hw_mode("virtual")
+            bad = [
+                {}, {"type": 5}, {"type": "PARITY_NEXT"}, {"type": "PARITY_DONE"},
+                {"type": "BASES"}, {"type": "SAMPLE_BITS", "bits": "x"}, {"type": "CALIB_SYNC", "calib_2d": 7},
+                {"type": "ROUND_READY"}, {"type": "FILE_DATA"}, {"type": "CHAT"}, {"type": "HELLO", "role": None},
+                {"type": "TN5_AUDIT_REQ"}, {"type": "TN5_AUDIT_DATA"}, {"type": "???"}, [], "text", None,
+            ]
+            for msg in bad:
+                ctrl._on_message_received(msg, 10)
+        import pathlib
+        src = pathlib.Path(ROOT_DIR, "Hermex_app", "core", "protocol_session.py").read_text(encoding="utf-8")
+        self.assertNotIn("TN5_AUDIT", src)
 
 
 if __name__ == "__main__":

@@ -596,7 +596,7 @@ class MainWindow(QMainWindow):
             self.case_combo.addItem(txt, key)
         lp.addWidget(self.case_combo)
 
-        self.btn_save_tn5 = QPushButton("Xuất CSV")
+        self.btn_save_tn5 = QPushButton("Xuất nhật ký")
         self.btn_save_tn5.setEnabled(False)
         lp.addWidget(self.btn_save_tn5)
         self.lab_params_box.setVisible(self._ui_mode == "lab")
@@ -659,7 +659,7 @@ class MainWindow(QMainWindow):
         self.btn_connect_lan.clicked.connect(self._toggle_lan_connection)
         self.env_combo.currentIndexChanged.connect(self._on_env_profile_changed)
         self.btn_stop.clicked.connect(self.ctrl.cancel_active_task)
-        self.btn_save_tn5.clicked.connect(self.ctrl.request_tn5_export)
+        self.btn_save_tn5.clicked.connect(self.ctrl.export_local_log)
         self._refresh_com_ports()
 
     def _build_tab_bench(self) -> QWidget:
@@ -1771,7 +1771,7 @@ class MainWindow(QMainWindow):
         if prompt_key in CHANNEL_CURIOSITY_PROMPTS:
             title_txt = f"{title_txt}\n{CHANNEL_CURIOSITY_PROMPTS[prompt_key]}" if title_txt else CHANNEL_CURIOSITY_PROMPTS[prompt_key]
         self.result_title.setText(title_txt)
-        self.btn_save_tn5.setEnabled(self.ctrl.role == "Bob")
+        self.btn_save_tn5.setEnabled(True)
         self._update_next_step_guidance()
 
     def _on_key_state_changed(self, active: bool, n_bits: int, fp: str, reason: str):

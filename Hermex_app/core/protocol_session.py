@@ -896,6 +896,17 @@ class HermexSessionController(QObject):
     # ------------------------------------------------------------------
 
     def _on_message_received(self, msg: dict, nbytes: int):
+        """Vo an toan: goi la hoac thieu truong chi bi bo qua, khong bao gio lam sap app."""
+        try:
+            if not isinstance(msg, dict) or not isinstance(msg.get("type"), str):
+                self.log_emitted.emit("[Mạng] Bỏ qua gói tin lạ.")
+                return
+            self._dispatch_message(msg, nbytes)
+        except Exception as exc:  # noqa: BLE001 - chan moi loi tu goi mang
+            kind = msg.get("type", "?") if isinstance(msg, dict) else "?"
+            self.log_emitted.emit(f"[Mạng] Bỏ qua gói {kind} bị lỗi: {type(exc).__name__}")
+
+    def _dispatch_message(self, msg: dict, nbytes: int):
         self.packet_emitted.emit("<- RX", msg, nbytes)
         mtype = msg.get("type")
 
@@ -1110,17 +1121,6 @@ class HermexSessionController(QObject):
             return
         if self.role == "Alice" and mtype == "PARITY_DONE":
             self._alice_on_parity_done(msg)
-            return
-        if self.role == "Alice" and mtype == "TN5_AUDIT_REQ":
-            self._send_tcp({
-                "type": "TN5_AUDIT_DATA",
-                "alice_bases": self.alice_bases,
-                "alice_bits": self.alice_bits,
-                "alice_angles": self.alice_angles,
-            })
-            return
-        if self.role == "Bob" and mtype == "TN5_AUDIT_DATA":
-            self._bob_write_tn5_csv(msg)
             return
 
     # ------------------------------------------------------------------
@@ -1794,37 +1794,32 @@ class HermexSessionController(QObject):
             f"[{self.role}] Đã giải mã tệp '{safe_name}' ({len(dec_bytes)} B) · SHA-256 {'KHỚP 100%' if sha_ok else 'LỆCH'} -> received_files/{safe_name}"
         )
 
-    def request_tn5_export(self):
-        if self.role != "Bob" or not self.last_session_summary:
-            self.error_emitted.emit("Chỉ trạm Bob sau khi hoàn thành phiên BB84 mới xuất được bảng TN5 12 cột.")
+    def export_local_log(self):
+        """Moi tram tu xuat nhat ky cua minh ra may. Khong gui bit hay goc qua mang."""
+        if not self.last_session_summary:
+            self.error_emitted.emit("Chạy xong một phiên BB84 rồi mới xuất được nhật ký.")
             return
-        if not self.is_connected():
-            self.error_emitted.emit("Cần còn kết nối LAN với Alice để lấy dữ liệu đối chiếu 12 cột.")
-            return
-        self._send_tcp({"type": "TN5_AUDIT_REQ"})
-
-    def _bob_write_tn5_csv(self, msg: dict):
-        alice_bases = msg["alice_bases"]
-        alice_bits = msg["alice_bits"]
-        alice_angles = msg["alice_angles"]
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        out_dir = os.path.join(ROOT_DIR, "data", f"{ts}_tn5_{self.condition_tag}")
+        role = self.role.lower()
+        out_dir = os.path.join(ROOT_DIR, "data", f"{ts}_log_{role}_{self.condition_tag}")
         os.makedirs(out_dir, exist_ok=True)
-        raw_path = os.path.join(out_dir, "raw.csv")
-        sample_set = {self.matched_indices[i] for i in self.sample_indices if i < len(self.matched_indices)}
-        with open(raw_path, "w", newline="", encoding="utf-8") as f:
+        path = os.path.join(out_dir, f"{role}_log.csv")
+        with open(path, "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
-            w.writerow([
-                "round", "alice_basis", "alice_bit", "alice_angle",
-                "bob_basis", "bob_angle", "adc_median", "bob_bit",
-                "norm_L", "is_blocked", "basis_match", "is_sample",
-            ])
-            for i in range(len(self.bob_bits)):
+            if self.role == "Alice":
+                w.writerow(["round", "alice_basis", "alice_bit", "alice_angle"])
+                for i in range(len(self.alice_bits)):
+                    w.writerow([i + 1, self.alice_bases[i], self.alice_bits[i], self.alice_angles[i]])
+            else:
+                sample_set = {self.matched_indices[i] for i in self.sample_indices if i < len(self.matched_indices)}
                 w.writerow([
-                    i + 1, alice_bases[i], alice_bits[i], alice_angles[i],
-                    self.bob_bases[i], self.bob_angles[i], self.bob_adcs[i], self.bob_bits[i],
-                    self.bob_norm_l[i], self.bob_blocked[i],
-                    int(alice_bases[i] == self.bob_bases[i]), int(i in sample_set),
+                    "round", "bob_basis", "bob_angle", "adc_median", "bob_bit",
+                    "norm_L", "is_blocked", "is_sample",
                 ])
-        self.log_emitted.emit(f"[TN5] Đã xuất bảng 12 cột tại: {raw_path}")
-        self.tn5_saved.emit(raw_path)
+                for i in range(len(self.bob_bits)):
+                    w.writerow([
+                        i + 1, self.bob_bases[i], self.bob_angles[i], self.bob_adcs[i], self.bob_bits[i],
+                        self.bob_norm_l[i], self.bob_blocked[i], int(i in sample_set),
+                    ])
+        self.log_emitted.emit(f"[Nhật ký] Đã xuất: {path}")
+        self.tn5_saved.emit(path)
