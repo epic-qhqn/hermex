@@ -121,6 +121,7 @@ GAME_QUANTUM_SECRETS: Dict[str, str] = {
     "obstacle": "Vật cản đục chặn tia làm độ sáng L tụt sâu -> Đèn VÀNG (báo che tia, không báo nhầm Eve).",
     "eve_22.5": "Eve đặt kính 22,5°: QBER có thể vẫn thấp nhưng qua 2 lần lọc Malus khiến L ≈ cos⁴(22,5°) ≈ 73% -> Bị bắt!",
     "eve_45": "Eve đặt kính lệch 45° phá vỡ phân cực ban đầu -> QBER tăng vọt và ánh sáng yếu đi -> Hủy khóa ngay!",
+    "eve_10": "Eve đặt kính chỉ lệch 10°: QBER chỉ khoảng 3% nên dễ qua mặt, nhưng độ sáng L tụt còn khoảng 70% -> vẫn bị bắt vì ánh sáng yếu!",
 }
 
 
