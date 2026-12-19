@@ -4,6 +4,9 @@ import ctypes
 import json
 import math
 import os
+import random
+import time
+from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
@@ -18,11 +21,13 @@ from PyQt6.QtOpenGL import (
 )
 from PyQt6.QtOpenGLWidgets import QOpenGLWidget
 from PyQt6.QtWidgets import (
+    QComboBox,
     QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSizePolicy,
     QSlider,
     QSplitter,
     QTreeWidget,
@@ -38,6 +43,15 @@ WEB_3D_HTML_PATH = os.path.join(ROOT_DIR, "web", "mo-hinh-3d.html")
 
 Z_TIA = 74.0
 Z_SERVO = 33.75  # z_tia - 40.25
+
+# Toa do doc theo truc X (mm) cua quang trinh, dung de chay xung anh sang
+BEAM_X0 = 24.0        # mieng Laser
+BEAM_X1 = 327.0       # mat cam bien LDR
+X_FILM_ALICE = 81.5
+X_SLOT = 165.0        # tram giua (khe Eve / vat can)
+X_FILM_BOB = 256.5
+SERVO_MAX_DPS = 320.0  # MG996R quay nhanh nhat khoang 0,17 s / 60 do
+PHOTON_MAX = 12
 
 # Cac chi tiet se duoc an hoac mo trong che do Lat cat 3D de nhin thang vao tia laser + LDR
 CUTAWAY_HIDE_PARTS = {
@@ -169,6 +183,42 @@ def _rot_around_yz_pivot(deg: float, py: float, pz: float) -> np.ndarray:
     return _mat4_translate(0.0, py, pz) @ _mat4_rot_x(deg) @ _mat4_translate(0.0, -py, -pz)
 
 
+def _basis_of(deg: float) -> str:
+    """'+' cho 0/90 do, 'x' cho 45/135 do, '?' cho goc le (hieu chuan)."""
+    m = float(deg) % 90.0
+    if m < 12.0 or m > 78.0:
+        return "+"
+    if abs(m - 45.0) < 12.0:
+        return "x"
+    return "?"
+
+
+def _malus(a_deg: float, b_deg: float) -> float:
+    """Dinh luat Malus: ti le anh sang qua kinh phan cuc."""
+    return math.cos(math.radians(a_deg - b_deg)) ** 2
+
+
+@dataclass
+class _Photon3D:
+    """1 xung anh sang bay doc tia Laser (hien thi bang thanh phan cuc xoay theo goc that)."""
+    x: float = BEAM_X0
+    speed: float = 340.0       # mm/s
+    stage: int = 0             # 0 truoc Alice, 1 sau Alice, 2 sau tram giua, 3 sau Bob
+    pol: float = 0.0           # goc phan cuc hien tai (do)
+    alice_deg: float = 0.0
+    basis_a: str = "?"
+    bright: float = 1.0        # 0..1 sau cac lan qua kinh
+    eve: bool = False
+    blocked: bool = False
+    alpha: float = 1.0
+    matched: Optional[bool] = None
+    p0: float = 1.0
+    bob_deg: float = 0.0
+    bob_basis: str = "?"
+    a_cmd: Optional[float] = None   # goc Alice theo lenh luc ban (servo ve co the tre hon)
+    b_cmd: Optional[float] = None   # goc Bob theo lenh cua luot nay
+
+
 class _PartEntry:
     def __init__(self, idx: int, meta: dict):
         self.idx = idx
@@ -201,6 +251,7 @@ class OpenGLBenchWidget(QOpenGLWidget):
     """Widget 3D GPU Z-buffer muot 60 FPS: lat cat 3D xoay theo goc Alice/Bob & PWM Laser."""
 
     part_clicked = pyqtSignal(object)  # _PartEntry | None
+    photon_measured = pyqtSignal(dict)  # ket qua 1 xung khi toi cam bien LDR
 
     def __init__(
         self,
@@ -234,6 +285,17 @@ class OpenGLBenchWidget(QOpenGLWidget):
         self._mean_l: Optional[float] = None
         self._active_role: str = "Alice"
 
+        # Trang thai chay xung anh sang (minh hoa qua trinh truyen khoa)
+        self._photons: List[_Photon3D] = []
+        self._pulse_mode: bool = False      # True: tia nen mo di, chi xung sang
+        self._bob_known: bool = False       # da nhan goc Bob (may Alice co the khong biet)
+        self._laser_flash: float = 0.0
+        self._ldr_flash: float = 0.0
+        self._ldr_col: Tuple[float, float, float] = (0.0, 0.90, 0.66)
+        self._slot_flash: float = 0.0
+        self._slot_col: Tuple[float, float, float] = (1.0, 0.83, 0.23)
+        self._last_t: float = time.perf_counter()
+
         preset_key = "live" if cutaway_default else "iso"
         _, y, p, z, pan = CAMERA_PRESETS[preset_key]
         self.yaw, self.pitch, self.zoom, self.pan = y, p, z, list(pan)
@@ -253,6 +315,16 @@ class OpenGLBenchWidget(QOpenGLWidget):
         self._anim_timer.timeout.connect(self._step_animation)
         self._anim_timer.start()
 
+    def showEvent(self, ev):
+        super().showEvent(ev)
+        self._last_t = time.perf_counter()
+        if not self._anim_timer.isActive():
+            self._anim_timer.start()
+
+    def hideEvent(self, ev):
+        self._anim_timer.stop()
+        super().hideEvent(ev)
+
     # --- API DIEU KHIEN DONG BO PHAN CUNG ---
     def set_active_role(self, role: str):
         self._active_role = role
@@ -265,6 +337,7 @@ class OpenGLBenchWidget(QOpenGLWidget):
             self._target_alice_deg = float(angle)
         else:
             self._target_bob_deg = float(angle)
+            self._bob_known = True
         self.update()
 
     def set_laser_pwm(self, pwm: int):
@@ -299,16 +372,171 @@ class OpenGLBenchWidget(QOpenGLWidget):
         self.selected_part = None
         self.apply_preset("live" if self.cutaway_mode else "iso")
 
+    # --- API CHAY XUNG ANH SANG ---
+    def set_pulse_mode(self, on: bool):
+        """Bat khi dang truyen khoa: tia nen mo di de thay ro tung xung chay qua."""
+        self._pulse_mode = bool(on)
+        self.update()
+
+    def servo_settled(self) -> bool:
+        return (abs(self._cur_alice_deg - self._target_alice_deg) < 0.4
+                and abs(self._cur_bob_deg - self._target_bob_deg) < 0.4)
+
+    def fire_photon(self, speed: float = 340.0, alice_deg: Optional[float] = None, bob_deg: Optional[float] = None) -> bool:
+        """Ban 1 xung tu Laser: bay qua kinh Alice, tram giua, kinh Bob roi toi LDR.
+
+        alice_deg/bob_deg: goc theo lenh cua luot nay. Khi phien chay nhanh hon toc do quay cua servo ve,
+        xung van mang dung goc cua luot do (None = lay goc vong xoay luc xung bay qua)."""
+        if len(self._photons) >= PHOTON_MAX or self._laser_pwm <= 0:
+            return False
+        self._photons.append(_Photon3D(speed=max(80.0, float(speed)), a_cmd=alice_deg, b_cmd=bob_deg))
+        self._laser_flash = 1.0
+        self.update()
+        return True
+
+    def assign_bob_angle(self, deg: float) -> bool:
+        """Gan goc Bob cho xung moi nhat con thieu goc (goc Bob co the toi sau lenh bat Laser)."""
+        for ph in reversed(self._photons):
+            if ph.b_cmd is None and ph.stage < 3 and not ph.blocked:
+                ph.b_cmd = float(deg)
+                return True
+        return False
+
+    def clear_photons(self):
+        self._photons.clear()
+        self._ldr_flash = 0.0
+        self._slot_flash = 0.0
+        self._laser_flash = 0.0
+        self.update()
+
+    def reset_live_state(self):
+        self.clear_photons()
+        self._bob_known = False
+
+    def _eve_angle(self) -> Optional[float]:
+        if self._channel_item.startswith("eve_"):
+            try:
+                return float(self._channel_item.split("_", 1)[1])
+            except ValueError:
+                return 22.5
+        if self._channel_state == "RED":
+            return 22.5
+        return None
+
+    def _is_blocked_slot(self) -> bool:
+        return self._channel_item == "obstacle" or self._channel_state == "YELLOW"
+
+    def _photon_at_slot(self, ph: _Photon3D):
+        ph.stage = 2
+        if self._is_blocked_slot():
+            ph.blocked = True
+            ph.speed = 0.0
+            ph.x = X_SLOT - 7.0
+            self._slot_flash = 1.0
+            self._slot_col = (1.0, 0.83, 0.23)
+            return
+        eve = self._eve_angle()
+        if eve is not None:
+            ph.bright *= _malus(ph.pol, eve)
+            ph.pol = eve
+            ph.eve = True
+            self._slot_flash = 1.0
+            self._slot_col = (1.0, 0.18, 0.32)
+        elif self._channel_item == "plastic":
+            ph.bright *= 0.8
+
+    def _photon_at_bob(self, ph: _Photon3D):
+        ph.stage = 3
+        beta = ph.b_cmd if ph.b_cmd is not None else self._cur_bob_deg
+        ph.bob_deg = beta
+        ph.bob_basis = _basis_of(beta)
+        ph.p0 = _malus(ph.pol, beta)
+        if self._bob_known:
+            ph.bright *= ph.p0
+            ph.matched = bool(ph.basis_a != "?" and ph.basis_a == ph.bob_basis)
+        else:
+            # May nay chua biet goc Bob (Bob o may kia): ve xung do mo 50%
+            ph.bright *= 0.5
+            ph.matched = None
+        ph.pol = beta
+
+    def _photon_done(self, ph: _Photon3D):
+        info = {
+            "alice_deg": ph.alice_deg,
+            "bob_deg": ph.bob_deg,
+            "basis_a": ph.basis_a,
+            "basis_b": ph.bob_basis,
+            "matched": ph.matched,
+            "lum": ph.bright,
+            "p0": ph.p0,
+            "eve": ph.eve,
+            "blocked": ph.blocked,
+        }
+        if not ph.blocked:
+            self._ldr_flash = 1.0
+            if ph.eve:
+                self._ldr_col = (1.0, 0.32, 0.40)
+            elif ph.matched is False:
+                self._ldr_col = (0.45, 0.55, 1.0)
+            else:
+                self._ldr_col = (0.0, 0.90, 0.66)
+        self.photon_measured.emit(info)
+
+    def _advance_photons(self, dt: float):
+        done: List[_Photon3D] = []
+        for ph in self._photons:
+            if ph.blocked:
+                ph.alpha -= 2.6 * dt
+                if ph.alpha <= 0.0:
+                    done.append(ph)
+                continue
+            ph.x += ph.speed * dt
+            if ph.stage == 0 and ph.x >= X_FILM_ALICE:
+                ph.stage = 1
+                ph.pol = ph.a_cmd if ph.a_cmd is not None else self._cur_alice_deg
+                ph.alice_deg = ph.pol
+                ph.basis_a = _basis_of(ph.pol)
+            if ph.stage == 1 and ph.x >= X_SLOT:
+                self._photon_at_slot(ph)
+                if ph.blocked:
+                    self._photon_done(ph)
+                    continue
+            if ph.stage == 2 and ph.x >= X_FILM_BOB:
+                self._photon_at_bob(ph)
+            if ph.x >= BEAM_X1:
+                self._photon_done(ph)
+                done.append(ph)
+        for ph in done:
+            if ph in self._photons:
+                self._photons.remove(ph)
+
     def _step_animation(self):
+        now = time.perf_counter()
+        dt = min(0.05, max(0.001, now - self._last_t))
+        self._last_t = now
         changed = False
+
+        # Servo quay deu toc do thuc (cham dan khi gan dich), khong nhay coc
         for attr_cur, attr_tgt in (("_cur_alice_deg", "_target_alice_deg"), ("_cur_bob_deg", "_target_bob_deg")):
             cur = getattr(self, attr_cur)
             tgt = getattr(self, attr_tgt)
-            if abs(tgt - cur) > 0.2:
-                setattr(self, attr_cur, cur + (tgt - cur) * 0.28)
+            d = tgt - cur
+            if abs(d) > 0.05:
+                v = min(SERVO_MAX_DPS, 70.0 + abs(d) * 9.0)
+                step = min(abs(d), v * dt)
+                setattr(self, attr_cur, cur + math.copysign(step, d))
                 changed = True
             elif cur != tgt:
                 setattr(self, attr_cur, tgt)
+                changed = True
+
+        if self._photons:
+            self._advance_photons(dt)
+            changed = True
+        for name, rate in (("_laser_flash", 4.0), ("_ldr_flash", 2.2), ("_slot_flash", 2.6)):
+            v = getattr(self, name)
+            if v > 0.0:
+                setattr(self, name, max(0.0, v - rate * dt))
                 changed = True
         if changed:
             self.update()
@@ -383,6 +611,12 @@ class OpenGLBenchWidget(QOpenGLWidget):
             "bar_bob":    _build_box_vbo(255.6, 257.4, -9.2, 9.2, Z_TIA - 1.1, Z_TIA + 1.1),
             "slot_card":  _build_box_vbo(163.2, 166.8, -17.0, 17.0, Z_TIA - 18.0, Z_TIA + 18.0),
             "eve_bar":    _build_box_vbo(162.8, 167.2, -13.0, 13.0, Z_TIA - 1.3, Z_TIA + 1.3),
+            # Xung anh sang: cham tron (chua phan cuc), thanh phan cuc, quang, vet sang
+            "pho_dot":    _build_box_vbo(-3.2, 3.2, -3.2, 3.2, Z_TIA - 3.2, Z_TIA + 3.2),
+            "pho_blade":  _build_box_vbo(-2.4, 2.4, -14.0, 14.0, Z_TIA - 1.7, Z_TIA + 1.7),
+            "pho_halo":   _build_box_vbo(-5.0, 5.0, -7.5, 7.5, Z_TIA - 6.5, Z_TIA + 6.5),
+            "pho_trail":  _build_box_vbo(-42.0, -2.0, -2.8, 2.8, Z_TIA - 2.8, Z_TIA + 2.8),
+            "ldr_glow":   _build_box_vbo(-1.6, 0.0, -8.0, 8.0, Z_TIA - 8.0, Z_TIA + 8.0),
         }
         for name, (arr, cnt) in aux_specs.items():
             b = QOpenGLBuffer(QOpenGLBuffer.Type.VertexBuffer)
@@ -515,7 +749,7 @@ class OpenGLBenchWidget(QOpenGLWidget):
                 glow = 1.0
                 pwm_fac = max(0.25, self._laser_pwm / 255.0)
                 col = [1.0, 0.16 * pwm_fac, 0.22 * pwm_fac]
-                alpha = 0.92 * pwm_fac
+                alpha = 0.92 * pwm_fac * (0.40 if self._pulse_mode else 1.0)
             elif self.cutaway_mode and pt.ten in ("tram_alice", "tram_bob"):
                 alpha = 0.85
             gl.glDepthMask(alpha >= 0.95)
@@ -548,8 +782,64 @@ class OpenGLBenchWidget(QOpenGLWidget):
                 self._draw_vbo(*self._aux_vbos["slot_card"], mvp, np.eye(4, dtype=np.float32), [0.45, 0.80, 1.0], 0.35)
                 gl.glDepthMask(True)
 
+            self._draw_live_effects(mvp)
+
         gl.glDepthMask(True)
         self._prog.release()
+
+    def _draw_live_effects(self, mvp: np.ndarray):
+        """Xung anh sang bay doc tia + chop sang o mieng Laser, tram giua va cam bien LDR."""
+        gl = self._gl
+        if gl is None or not self.show_laser:
+            return
+        gl.glDepthMask(False)
+
+        if self._laser_flash > 0.01:
+            m = _mat4_translate(BEAM_X0 + 2.0, 0.0, 0.0)
+            self._draw_vbo(*self._aux_vbos["pho_halo"], mvp, m, [1.0, 0.35, 0.40], 0.75 * self._laser_flash, glow=1.0)
+
+        if self._slot_flash > 0.01:
+            m = _mat4_translate(X_SLOT, 0.0, 0.0)
+            self._draw_vbo(*self._aux_vbos["pho_halo"], mvp, m, list(self._slot_col), 0.85 * self._slot_flash, glow=1.0)
+
+        if self._ldr_flash > 0.01:
+            m = _mat4_translate(BEAM_X1 + 0.6, 0.0, 0.0)
+            self._draw_vbo(*self._aux_vbos["ldr_glow"], mvp, m, list(self._ldr_col), min(1.0, 0.95 * self._ldr_flash), glow=1.0)
+            m2 = _mat4_translate(BEAM_X1 - 2.0, 0.0, 0.0)
+            self._draw_vbo(*self._aux_vbos["pho_halo"], mvp, m2, list(self._ldr_col), 0.55 * self._ldr_flash, glow=1.0)
+
+        # Vet sang + quang (trong suot)
+        for ph in self._photons:
+            vis = max(0.0, min(1.0, ph.alpha)) * (0.20 + 0.80 * max(0.0, min(1.0, ph.bright)))
+            mt = _mat4_translate(ph.x, 0.0, 0.0)
+            if ph.blocked:
+                halo_col = [1.0, 0.83, 0.23]
+            elif ph.eve:
+                halo_col = [1.0, 0.20, 0.34]
+            else:
+                halo_col = [1.0, 0.30, 0.36]
+            if not ph.blocked:
+                self._draw_vbo(*self._aux_vbos["pho_trail"], mvp, mt, [1.0, 0.30, 0.34], 0.75 * vis, glow=1.0)
+            self._draw_vbo(*self._aux_vbos["pho_halo"], mvp, mt, halo_col, 0.28 * vis + 0.06, glow=1.0)
+
+        # Loi xung (dac): cham truoc kinh Alice, thanh phan cuc sau kinh Alice
+        gl.glDepthMask(True)
+        for ph in self._photons:
+            vis = max(0.0, min(1.0, ph.alpha))
+            lum = 0.30 + 0.70 * max(0.0, min(1.0, ph.bright))
+            mt = _mat4_translate(ph.x, 0.0, 0.0)
+            if ph.stage == 0:
+                self._draw_vbo(*self._aux_vbos["pho_dot"], mvp, mt, [1.0, 0.55, 0.60], vis, glow=1.0)
+                continue
+            if ph.eve:
+                col = [1.0, 0.24, 0.38]
+            elif ph.basis_a == "x":
+                col = [1.0, 0.83, 0.23]
+            else:
+                col = [0.0, 0.90, 0.66]
+            col = [c * lum for c in col]
+            rot = _rot_around_yz_pivot(ph.pol, 0.0, Z_TIA)
+            self._draw_vbo(*self._aux_vbos["pho_blade"], mvp, mt @ rot, col, vis, glow=1.0)
 
     def _pick_part_gl(self, w: int, h: int, dpr: float, px_f: float, py_f: float, mvp: np.ndarray) -> Optional[_PartEntry]:
         gl = self._gl
@@ -587,14 +877,40 @@ class OpenGLBenchWidget(QOpenGLWidget):
         p.setPen(QPen(QColor("#2E3BA8"), 1.5))
         p.drawRect(QRectF(1, 1, w - 2, h - 2))
         cy = h * 0.5
-        p.setPen(QPen(QColor("#FF3B5C") if self._laser_pwm > 0 else QColor("#4F5AA6"), 3))
-        p.drawLine(QPointF(40, cy), QPointF(w - 40, cy))
+        x_l, x_r = 40.0, w - 40.0
+
+        def sx(x_mm: float) -> float:
+            return x_l + (x_r - x_l) * (x_mm - BEAM_X0) / (BEAM_X1 - BEAM_X0)
+
+        beam_on = self._laser_pwm > 0
+        p.setPen(QPen(QColor("#FF3B5C") if beam_on else QColor("#4F5AA6"), 3 if not self._pulse_mode else 1))
+        p.drawLine(QPointF(x_l, cy), QPointF(x_r, cy))
+        for x_mm, deg in ((X_FILM_ALICE, self._cur_alice_deg), (X_FILM_BOB, self._cur_bob_deg)):
+            rad = math.radians(deg)
+            p.setPen(QPen(QColor("#FFD43B"), 3))
+            p.drawLine(QPointF(sx(x_mm) - math.sin(rad) * 22, cy + math.cos(rad) * 22),
+                       QPointF(sx(x_mm) + math.sin(rad) * 22, cy - math.cos(rad) * 22))
+        for ph in self._photons:
+            rad = math.radians(ph.pol if ph.stage > 0 else 0.0)
+            col = QColor("#FF9AA6") if ph.stage == 0 else QColor("#FF3E61" if ph.eve else ("#FFD43B" if ph.basis_a == "x" else "#00E5A8"))
+            col.setAlphaF(max(0.15, min(1.0, ph.bright)) * max(0.0, ph.alpha))
+            p.setPen(QPen(col, 4))
+            px = sx(ph.x)
+            if ph.stage == 0:
+                p.drawPoint(QPointF(px, cy))
+            else:
+                p.drawLine(QPointF(px - math.sin(rad) * 14, cy + math.cos(rad) * 14),
+                           QPointF(px + math.sin(rad) * 14, cy - math.cos(rad) * 14))
+        if self._ldr_flash > 0.01:
+            c = QColor.fromRgbF(*self._ldr_col)
+            c.setAlphaF(min(1.0, self._ldr_flash))
+            p.fillRect(QRectF(x_r - 6, cy - 12, 12, 24), c)
         p.setFont(QFont("JetBrains Mono", 10, QFont.Weight.Bold))
         p.setPen(QColor("#FFD43B"))
         p.drawText(
-            QRectF(10, 10, w - 20, h - 20),
+            QRectF(10, 10, w - 20, 30),
             Qt.AlignmentFlag.AlignCenter,
-            f"3D Lát cắt (Offscreen Preview) | Alice={int(round(self._cur_alice_deg))}° · Bob={int(round(self._cur_bob_deg))}° · PWM={self._laser_pwm}",
+            f"3D (xem trước) | Alice={int(round(self._cur_alice_deg))}° · Bob={int(round(self._cur_bob_deg))}° · PWM={self._laser_pwm}",
         )
         p.end()
 
@@ -636,19 +952,98 @@ class OpenGLBenchWidget(QOpenGLWidget):
         self.update()
 
 
-class Model3DInspectorDialog(QDialog):
-    """Hop thoai xem full 32 bo phan 3D bang GPU OpenGL (tat/bat, tach lap rap, xem thong so)."""
+_STRIP_COLORS = {
+    "keep": "#00E5A8",   # trung co so, giu bit
+    "drop": "#9AA6E0",   # lech co so, bo
+    "err": "#FF2E55",    # bit sai (co Eve)
+    "block": "#FFD43B",  # bi che
+}
+_DEMO_SCENES = (
+    ("clean", "Kênh sạch"),
+    ("obstacle", "Tay che tia"),
+    ("eve_22.5", "Nghe lén 22,5°"),
+    ("eve_45", "Kính lệch 45°"),
+)
+_DEMO_SPEEDS = (("Chậm", 200.0), ("Vừa", 340.0), ("Nhanh", 620.0))
+_DEMO_ROUNDS = 16
+
+
+class _RoundStrip(QWidget):
+    """Dai o vuong: moi o la 1 luot truyen (xanh giu, xam bo, do sai, vang bi che)."""
+
+    CAP = 32
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.states: List[str] = []
+        self.setFixedHeight(26)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def push(self, state: str):
+        self.states.append(state)
+        if len(self.states) > self.CAP:
+            self.states = self.states[-self.CAP:]
+        self.update()
+
+    def clear(self):
+        self.states.clear()
+        self.update()
+
+    def paintEvent(self, _ev):
+        p = QPainter(self)
+        w, h = float(self.width()), float(self.height())
+        p.fillRect(QRectF(0, 0, w, h), QColor("#080B33"))
+        cell = max(6.0, min(h - 6.0, (w - 8.0) / self.CAP))
+        gap = 2.0
+        x = 4.0
+        y = (h - cell) * 0.5
+        for i in range(self.CAP):
+            col = QColor(_STRIP_COLORS.get(self.states[i], "#151F5E")) if i < len(self.states) else QColor("#151F5E")
+            p.fillRect(QRectF(x, y, cell - gap, cell), col)
+            x += cell
+        p.end()
+
+
+class Model3DInspectorDialog(QDialog):
+    """Hop thoai xem full 32 bo phan 3D bang GPU OpenGL (tat/bat, tach lap rap, xem thong so).
+
+    Khong chan cua so chinh: mo hinh 3D chay theo phien truyen khoa that (servo xoay, xung sang bay)
+    hoac chay thu 16 luot bang nut 'Chạy thử'."""
+
+    def __init__(self, parent=None, ctrl=None):
+        super().__init__(parent)
         self.setWindowTitle("HERMEX 3D · 32 Chi tiết Cơ khí (OpenGL GPU 60 FPS)")
-        self.resize(1120, 680)
+        self.resize(1120, 720)
         groups, parts = load_hermex_3d_parts()
         self.groups = groups
         self.parts = parts
         self.part_by_name = {p.ten: p for p in parts}
         self._selected: Optional[_PartEntry] = None
+        self.ctrl = ctrl
+        self._live_session: bool = False
+        self._armed: bool = False            # da nhan goc Alice moi, cho Laser bat de ban xung
+        self._last_fire_t: float = 0.0
+        self._live_view_done: bool = False
+        self._photon_speed: float = 340.0
+        self._rounds_seen: int = 0
+        self._peer = None
+        self._pending_bob: Optional[Tuple[float, float]] = None
+        self._fire_gap: float = 0.0
+
+        # Che do chay thu (tu mo phong 16 luot BB84)
+        self._rng = random.Random()
+        self._demo_on: bool = False
+        self._demo_state: str = "idle"       # idle | settle | flight | pause
+        self._demo_round: int = 0
+        self._demo_cur: Optional[Tuple[str, int, str]] = None
+        self._demo_t0: float = 0.0
+        self._demo_res: List[dict] = []
+        self._demo_timer = QTimer(self)
+        self._demo_timer.setInterval(40)
+        self._demo_timer.timeout.connect(self._demo_tick)
+
         self._build_ui()
+        self._connect_ctrl()
 
     def _build_ui(self):
         root = QVBoxLayout(self)
@@ -690,7 +1085,14 @@ class Model3DInspectorDialog(QDialog):
         sp = QSplitter(Qt.Orientation.Horizontal)
         self.gl_view = OpenGLBenchWidget(self.groups, self.parts, cutaway_default=False)
         self.gl_view.part_clicked.connect(self._on_part_selected)
-        sp.addWidget(self.gl_view)
+        self.gl_view.photon_measured.connect(self._on_photon_measured)
+        left = QWidget()
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(0, 0, 0, 0)
+        ll.setSpacing(6)
+        ll.addWidget(self.gl_view, stretch=1)
+        ll.addWidget(self._build_live_bar())
+        sp.addWidget(left)
 
         side = QFrame()
         side.setObjectName("LightCard")
@@ -725,6 +1127,382 @@ class Model3DInspectorDialog(QDialog):
         sp.setStretchFactor(0, 3)
         sp.setStretchFactor(1, 1)
         root.addWidget(sp, stretch=1)
+
+    # ------------------------------------------------------------------
+    # THANH THEO DOI TRUYEN KHOA (chay thu hoac theo phien that)
+    # ------------------------------------------------------------------
+    def _build_live_bar(self) -> QFrame:
+        box = QFrame()
+        box.setObjectName("SoftBox")
+        v = QVBoxLayout(box)
+        v.setContentsMargins(8, 6, 8, 6)
+        v.setSpacing(5)
+
+        top = QHBoxLayout()
+        top.setSpacing(6)
+        self.btn_demo = QPushButton("Chạy thử")
+        self.btn_demo.setObjectName("PrimaryBtn")
+        self.btn_demo.clicked.connect(self._toggle_demo)
+        self.scene_combo = QComboBox()
+        for key, txt in _DEMO_SCENES:
+            self.scene_combo.addItem(txt, key)
+        self.scene_combo.currentIndexChanged.connect(self._on_scene_changed)
+        self.speed_combo = QComboBox()
+        for txt, spd in _DEMO_SPEEDS:
+            self.speed_combo.addItem(txt, spd)
+        self.speed_combo.setCurrentIndex(1)
+        self.speed_combo.currentIndexChanged.connect(self._on_speed_changed)
+        self.live_title = QLabel("Bấm Chạy thử, hoặc bấm Tạo khóa ở cửa sổ chính")
+        self.live_title.setStyleSheet("font-weight: 800; color: #080B33;")
+        top.addWidget(self.btn_demo)
+        top.addWidget(self.scene_combo)
+        top.addWidget(self.speed_combo)
+        top.addWidget(self.live_title, stretch=1)
+        v.addLayout(top)
+
+        self.round_strip = _RoundStrip()
+        v.addWidget(self.round_strip)
+
+        self.live_detail = QLabel("Xanh: giữ bit · Xám: lệch cơ sở, bỏ · Đỏ: bit sai · Vàng: bị che")
+        self.live_detail.setWordWrap(True)
+        self.live_detail.setStyleSheet("font-size: 11.5px; font-weight: 700; color: #232A52;")
+        v.addWidget(self.live_detail)
+        return box
+
+    def sync_from_bench(self, bench2d) -> None:
+        """Lay goc servo + che do kenh hien tai tu sa ban 2D khi mo giua chung."""
+        for role, attr in (("Alice", "_target_alice_deg"), ("Bob", "_target_bob_deg")):
+            ang = getattr(bench2d, attr, None)
+            if ang is not None:
+                self.gl_view.set_angle(role, int(round(ang)))
+                setattr(self.gl_view, "_cur_alice_deg" if role == "Alice" else "_cur_bob_deg", float(ang))
+        item = str(getattr(bench2d, "_channel_item", "clean") or "clean")
+        self.gl_view.set_channel_item(item)
+        self._select_scene(item)
+        if self.ctrl is not None:
+            self.gl_view.set_laser_pwm(int(getattr(self.ctrl, "laser_pwm", 255)))
+
+    def set_scene(self, item: str) -> None:
+        """Cua so chinh doi tinh huong (kenh sach, tay che, Eve...): mo hinh 3D doi theo."""
+        item = item or "clean"
+        self._select_scene(item)
+        self.gl_view.set_channel_item(item)
+        self.gl_view.set_channel_state("IDLE", None)
+
+    def _select_scene(self, item: str):
+        for i in range(self.scene_combo.count()):
+            if self.scene_combo.itemData(i) == item:
+                self.scene_combo.blockSignals(True)
+                self.scene_combo.setCurrentIndex(i)
+                self.scene_combo.blockSignals(False)
+                return
+
+    def _enter_live_view(self):
+        """Lan dau chay: bat lat cat + goc camera nhin thang vao tia."""
+        if self._live_view_done:
+            return
+        self._live_view_done = True
+        self.cut_btn.setChecked(True)
+        self.gl_view.set_cutaway(True)
+        self.gl_view.apply_preset("live")
+
+    # --- Ket noi voi phien that cua controller ---
+    def _connect_ctrl(self):
+        c = self.ctrl
+        if c is None:
+            return
+        c.angle_updated.connect(self._on_ctrl_angle)
+        c.laser_pwm_changed.connect(self._on_ctrl_pwm)
+        c.progress_changed.connect(self._on_ctrl_progress)
+        c.channel_result.connect(self._on_ctrl_channel)
+        c.busy_changed.connect(self._on_ctrl_busy)
+
+    def _disconnect_ctrl(self):
+        c = self.ctrl
+        if c is None:
+            return
+        for sig, slot in (
+            (c.angle_updated, self._on_ctrl_angle),
+            (c.laser_pwm_changed, self._on_ctrl_pwm),
+            (c.progress_changed, self._on_ctrl_progress),
+            (c.channel_result, self._on_ctrl_channel),
+            (c.busy_changed, self._on_ctrl_busy),
+        ):
+            try:
+                sig.disconnect(slot)
+            except (TypeError, RuntimeError):
+                pass
+        self.ctrl = None
+
+    def done(self, result: int):
+        self._demo_stop(finished=False)
+        self._disconnect_ctrl()
+        self._detach_peer()
+        super().done(result)
+
+    def closeEvent(self, ev):
+        self._demo_stop(finished=False)
+        self._disconnect_ctrl()
+        self._detach_peer()
+        super().closeEvent(ev)
+
+    def hideEvent(self, ev):
+        self._demo_timer.stop()
+        super().hideEvent(ev)
+
+    def showEvent(self, ev):
+        super().showEvent(ev)
+        if self._demo_on and not self._demo_timer.isActive():
+            self._demo_timer.start()
+
+    def _on_ctrl_busy(self, busy: bool, task: str):
+        if busy:
+            self._demo_stop(finished=False)
+            self._live_session = True
+            self._rounds_seen = 0
+            self._fire_gap = 0.0
+            self._pending_bob = None
+            self._last_fire_t = 0.0
+            self.gl_view.reset_live_state()
+            self.gl_view.set_pulse_mode(True)
+            self.gl_view.set_channel_state("IDLE", None)
+            self.round_strip.clear()
+            self.btn_demo.setEnabled(False)
+            self.live_title.setText(f"Theo dõi phiên thật: {task}")
+            if self._can_fire():
+                self.live_detail.setText("Servo xoay theo lệnh thật, mỗi lượt bắn 1 xung sáng.")
+            else:
+                self.live_detail.setText("Máy Bob chỉ thấy servo Bob xoay. Xung sáng chạy ở máy Alice.")
+            self._enter_live_view()
+        else:
+            self._live_session = False
+            self._armed = False
+            self.btn_demo.setEnabled(True)
+            self.gl_view.set_pulse_mode(False)
+            self.live_title.setText("Phiên đã xong. Bấm Chạy thử để xem lại")
+
+    def join_running_session(self) -> None:
+        """Mo giua luc phien dang chay (that hoac mo phong): nhap cuoc ngay, khong doi phien sau."""
+        c = self.ctrl
+        if c is None:
+            return
+        try:
+            if c.is_busy() and getattr(c, "_active_task", "idle") not in ("idle", "calib"):
+                self._on_ctrl_busy(True, "đang truyền khóa")
+        except (AttributeError, RuntimeError):
+            pass
+
+    def _can_fire(self) -> bool:
+        """Chi may Alice (hoac che do 1 may) moi biet luc nao Laser bat de ban xung."""
+        if self.ctrl is None:
+            return False
+        return str(getattr(self.ctrl, "role", "Alice")) == "Alice" or self._peer is not None
+
+    def attach_peer(self, peer) -> None:
+        """Che do Thu 1 may: nhan them goc servo Bob tu tram ao thu hai."""
+        self._detach_peer()
+        self._peer = peer
+        peer.angle_updated.connect(self._on_ctrl_angle)
+        peer.laser_pwm_changed.connect(self._on_ctrl_pwm)
+
+    def detach_peer(self) -> None:
+        self._detach_peer()
+
+    def _detach_peer(self):
+        peer = getattr(self, "_peer", None)
+        if peer is not None:
+            for sig, slot in ((peer.angle_updated, self._on_ctrl_angle), (peer.laser_pwm_changed, self._on_ctrl_pwm)):
+                try:
+                    sig.disconnect(slot)
+                except (TypeError, RuntimeError):
+                    pass
+        self._peer = None
+
+    def _on_ctrl_angle(self, role: str, ang: int):
+        self.gl_view.set_angle(role, int(ang))
+        if not self._live_session:
+            return
+        if role == "Alice":
+            if self._can_fire():
+                self._armed = True
+        else:
+            # Goc Bob co the toi truoc hoac sau lenh bat Laser cua cung luot
+            if not self.gl_view.assign_bob_angle(float(ang)):
+                self._pending_bob = (float(ang), time.perf_counter())
+
+    def _on_ctrl_pwm(self, pwm: int):
+        self.gl_view.set_laser_pwm(int(pwm))
+        if not self._live_session or pwm <= 0 or not self._armed:
+            return
+        now = time.perf_counter()
+        gap = now - self._last_fire_t
+        if gap < 0.12:
+            return
+        # Luot nhanh: tang toc do bay de cac xung khong chong len nhau
+        if gap < 5.0:
+            self._fire_gap = 0.6 * self._fire_gap + 0.4 * gap if self._fire_gap > 0 else gap
+        spd = max(340.0, min(1800.0, 303.0 / max(0.2, 3.0 * self._fire_gap))) if self._fire_gap > 0 else 340.0
+        self._last_fire_t = now
+        self._armed = False
+        bob = None
+        if self._pending_bob is not None and now - self._pending_bob[1] < 0.8:
+            bob = self._pending_bob[0]
+        self._pending_bob = None
+        gl = self.gl_view
+        self.gl_view.fire_photon(spd, alice_deg=gl._target_alice_deg, bob_deg=bob)
+
+    def _on_ctrl_progress(self, val: int, mx: int, label: str):
+        if self._live_session:
+            self.live_title.setText(label)
+
+    def _on_ctrl_channel(self, info: dict):
+        status = str(info.get("status", "IDLE"))
+        mean_l = info.get("mean_l")
+        self.gl_view.set_channel_state(status, float(mean_l) if mean_l is not None else None)
+        q = float(info.get("qber", 0.0))
+        l_pct = round(float(mean_l or 0.0) * 100.0)
+        verdict = {"GREEN": "AN TOÀN", "YELLOW": "BỊ CHE TIA", "RED": "CÓ NGHE LÉN"}.get(status, status)
+        self.live_detail.setText(f"Kết quả: {verdict} · Lỗi {q:.1f}% · Sáng {l_pct}%")
+
+    # --- Ket qua tung xung toi cam bien ---
+    def _on_photon_measured(self, d: dict):
+        a, b = int(round(d["alice_deg"])), int(round(d["bob_deg"]))
+        ba, bb = d["basis_a"], d["basis_b"]
+        lum_pct = round(float(d["lum"]) * 100.0)
+        lbl_a = "+" if ba == "+" else ("×" if ba == "x" else "?")
+        lbl_b = "+" if bb == "+" else ("×" if bb == "x" else "?")
+        if d["blocked"]:
+            state, text = "block", "Xung bị che tại trạm giữa, cảm biến không nhận được gì"
+        elif d["matched"] is None:
+            state, text = "drop", f"Alice {a}° ({lbl_a}) đã bắn · LDR sáng {lum_pct}%"
+        elif d["matched"]:
+            bit = 0 if d["lum"] >= 0.5 else 1
+            wrong = False
+            if self._demo_on and self._demo_cur is not None:
+                wrong = (bit != self._demo_cur[1])
+            state = "err" if wrong else "keep"
+            text = f"Alice {a}° ({lbl_a}) → Bob {b}° ({lbl_b}): trùng cơ sở · LDR sáng {lum_pct}% · bit {bit}"
+            if wrong:
+                text += " · SAI (có Eve)"
+        else:
+            state, text = "drop", f"Alice {a}° ({lbl_a}) → Bob {b}° ({lbl_b}): lệch cơ sở, LDR chỉ sáng {lum_pct}%, bỏ lượt này"
+        self.round_strip.push(state)
+        self._rounds_seen += 1
+        self.live_detail.setText(f"Lượt {self._rounds_seen}: {text}")
+        if self._demo_on:
+            self._demo_res.append({"state": state, "alice_bit": self._demo_cur[1] if self._demo_cur else 0,
+                                   "lum": float(d["lum"]), "matched": d["matched"], "blocked": d["blocked"]})
+            self._demo_state = "pause"
+            self._demo_t0 = time.perf_counter()
+
+    # --- Che do chay thu ---
+    def _on_scene_changed(self, _i: int):
+        self.gl_view.set_channel_item(str(self.scene_combo.currentData() or "clean"))
+        self.gl_view.set_channel_state("IDLE", None)
+
+    def _on_speed_changed(self, _i: int):
+        self._photon_speed = float(self.speed_combo.currentData() or 340.0)
+
+    def _toggle_demo(self):
+        if self._demo_on:
+            self._demo_stop(finished=False)
+        else:
+            self._demo_start()
+
+    def _demo_start(self):
+        if self._live_session:
+            return
+        self._enter_live_view()
+        self._on_speed_changed(0)
+        self._on_scene_changed(0)
+        self.gl_view.reset_live_state()
+        self.gl_view.set_laser_pwm(255)
+        self.gl_view.set_pulse_mode(True)
+        self.gl_view._bob_known = True
+        self.round_strip.clear()
+        self._rounds_seen = 0
+        self._demo_res = []
+        self._demo_round = 0
+        self._demo_on = True
+        self.btn_demo.setText("Dừng")
+        self.btn_demo.setObjectName("DangerBtn")
+        self.btn_demo.style().unpolish(self.btn_demo)
+        self.btn_demo.style().polish(self.btn_demo)
+        self.live_title.setText(f"Chạy thử lượt 1/{_DEMO_ROUNDS}")
+        self._demo_begin_round()
+        self._demo_timer.start()
+
+    def _demo_stop(self, finished: bool):
+        was_on = self._demo_on
+        self._demo_on = False
+        self._demo_timer.stop()
+        self._demo_state = "idle"
+        if hasattr(self, "btn_demo"):
+            self.btn_demo.setText("Chạy lại" if finished else "Chạy thử")
+            self.btn_demo.setObjectName("PrimaryBtn")
+            self.btn_demo.style().unpolish(self.btn_demo)
+            self.btn_demo.style().polish(self.btn_demo)
+        if was_on and not finished:
+            self.gl_view.clear_photons()
+            self.gl_view.set_pulse_mode(False)
+            self.live_title.setText("Đã dừng chạy thử")
+
+    def _demo_begin_round(self):
+        a_basis = self._rng.choice(("+", "x"))
+        bit = self._rng.randint(0, 1)
+        b_basis = self._rng.choice(("+", "x"))
+        a_deg = {("+", 0): 0, ("+", 1): 90, ("x", 0): 45, ("x", 1): 135}[(a_basis, bit)]
+        b_deg = 0 if b_basis == "+" else 45
+        self._demo_cur = (a_basis, bit, b_basis)
+        self.gl_view.set_angle("Alice", a_deg)
+        self.gl_view.set_angle("Bob", b_deg)
+        self._demo_state = "settle"
+        self._demo_t0 = time.perf_counter()
+        self.live_title.setText(f"Chạy thử lượt {self._demo_round + 1}/{_DEMO_ROUNDS}")
+
+    def _demo_tick(self):
+        if not self._demo_on:
+            return
+        now = time.perf_counter()
+        if self._demo_state == "settle":
+            if self.gl_view.servo_settled() and now - self._demo_t0 > 0.18:
+                self.gl_view.fire_photon(self._photon_speed)
+                self._demo_state = "flight"
+                self._demo_t0 = now
+            elif now - self._demo_t0 > 2.0:
+                self._demo_t0 = now - 1.0
+        elif self._demo_state == "flight":
+            if now - self._demo_t0 > 8.0:   # du phong: xung bi mat
+                self._demo_state = "pause"
+                self._demo_t0 = now
+        elif self._demo_state == "pause":
+            if now - self._demo_t0 > 0.35:
+                self._demo_round += 1
+                if self._demo_round >= _DEMO_ROUNDS:
+                    self._demo_finish()
+                else:
+                    self._demo_begin_round()
+
+    def _demo_finish(self):
+        res = self._demo_res
+        kept = [r for r in res if r["state"] in ("keep", "err")]
+        errs = [r for r in kept if r["state"] == "err"]
+        blocked = [r for r in res if r["state"] == "block"]
+        q = 100.0 * len(errs) / len(kept) if kept else 0.0
+        bright = [r["lum"] for r in kept if r["alice_bit"] == 0]
+        l_pct = 100.0 * (sum(bright) / len(bright)) if bright else 0.0
+        if len(blocked) * 2 >= max(1, len(res)):
+            status, msg = "YELLOW", "BỊ CHE TIA: không đủ ánh sáng, nhưng chưa thấy dấu hiệu Eve"
+        elif q > 15.0 or (bright and l_pct < 78.0):
+            status, msg = "RED", "CÓ NGHE LÉN: hủy khóa này"
+        else:
+            status, msg = "GREEN", "AN TOÀN: giữ được khóa"
+        self.gl_view.set_channel_state(status, l_pct / 100.0 if bright else None)
+        extra = f"Giữ {len(kept)} bit · Lỗi {q:.0f}%" + (f" · Sáng {l_pct:.0f}%" if bright else "")
+        self.live_title.setText(msg)
+        self.live_detail.setText(f"Xong {len(res)} lượt. {extra}")
+        self._demo_stop(finished=True)
+        self.gl_view.set_pulse_mode(False)
 
     def _populate_tree(self):
         self.tree.blockSignals(True)

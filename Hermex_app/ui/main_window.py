@@ -716,12 +716,17 @@ class MainWindow(QMainWindow):
         self.btn_goto_game = QPushButton("Chơi game")
         self.btn_goto_game.setIcon(get_icon("shield"))
         self.btn_goto_game.clicked.connect(lambda: self.tabs.setCurrentIndex(1))
+        self.btn_open_3d = QPushButton("Xem 3D")
+        self.btn_open_3d.setIcon(get_icon("gear"))
+        self.btn_open_3d.setToolTip("Mô hình 3D chạy theo lúc truyền khóa")
+        self.btn_open_3d.clicked.connect(self._open_full_3d_dialog)
         self.btn_goto_chat = QPushButton("Nhắn tin")
         self.btn_goto_chat.setIcon(get_icon("scroll"))
         self.btn_goto_chat.setObjectName("PrimaryBtn")
         self.btn_goto_chat.setVisible(False)
         self.btn_goto_chat.clicked.connect(lambda: self.tabs.setCurrentIndex(2))
         rl.addWidget(self.result_title, stretch=1)
+        rl.addWidget(self.btn_open_3d)
         rl.addWidget(self.btn_goto_game)
         rl.addWidget(self.btn_goto_chat)
         lay.addWidget(res_strip)
@@ -971,6 +976,9 @@ class MainWindow(QMainWindow):
         if self._solo_peer is not None:
             sp = self._solo_peer
             self._solo_peer = None
+            dlg3d = getattr(self, "_dlg_3d", None)
+            if dlg3d is not None:
+                dlg3d.detach_peer()
             sp.disconnect_lan()
 
     def _start_discovery_for_role(self, role: str):
@@ -1087,8 +1095,13 @@ class MainWindow(QMainWindow):
             if self._solo_peer is not None:
                 self._solo_peer.sync_virtual_settings(amb, self._current_item, laser_pwm=self.pwm_slider.value(), broadcast=False)
             self.bench_2d.set_channel_item(self._current_item)
+            scene_item = self._current_item
         else:
             self.bench_2d.set_channel_item("clean")
+            scene_item = "clean"
+        dlg3d = getattr(self, "_dlg_3d", None)
+        if dlg3d is not None:
+            dlg3d.set_scene(scene_item)
 
     def _on_pwm_slider_changed(self, val: int):
         self.pwm_val_lbl.setText(str(val))
@@ -1208,6 +1221,9 @@ class MainWindow(QMainWindow):
         amb = str(self.virtual_amb_combo.currentData() or "classroom")
         peer.sync_virtual_settings(amb, self._current_item, laser_pwm=self.pwm_slider.value(), broadcast=False)
         self._solo_peer = peer
+        dlg3d = getattr(self, "_dlg_3d", None)
+        if dlg3d is not None:
+            dlg3d.attach_peer(peer)
 
         if self.ctrl.role == "Alice":
             self.ctrl.connect_lan("127.0.0.1", port)
@@ -1299,7 +1315,23 @@ class MainWindow(QMainWindow):
         dlg.exec()
 
     def _open_full_3d_dialog(self):
-        Model3DInspectorDialog(self).exec()
+        """Mo 3D khong chan cua so chinh de vua tao khoa vua xem mo hinh chay."""
+        self._hide_3d_hint()
+        dlg = getattr(self, "_dlg_3d", None)
+        if dlg is not None:
+            dlg.show()
+            dlg.raise_()
+            dlg.activateWindow()
+            return
+        dlg = Model3DInspectorDialog(self, ctrl=self.ctrl)
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        dlg.destroyed.connect(lambda *_: setattr(self, "_dlg_3d", None))
+        self._dlg_3d = dlg
+        dlg.sync_from_bench(self.bench_2d)
+        if self._solo_peer is not None:
+            dlg.attach_peer(self._solo_peer)
+        dlg.show()
+        dlg.join_running_session()
 
     def _apply_profile_key(self, key: str):
         for idx in range(self.env_combo.count()):
@@ -1463,11 +1495,77 @@ class MainWindow(QMainWindow):
         self.progress_bar.setValue(val)
         self.progress_bar.setFormat(f"{label} %p%")
 
-    def _on_busy_changed(self, busy: bool, _task_name: str):
+    def _on_busy_changed(self, busy: bool, task_name: str):
         self.btn_start_bb84.setEnabled(not busy)
         self.btn_stop.setEnabled(busy)
         idle_txt = "Tạo khóa →" if self.ctrl.role == "Alice" else "← Tạo khóa"
         self.btn_start_bb84.setText("Đang đo..." if busy else idle_txt)
+        if busy and "BB84" in str(task_name):
+            self._offer_3d_hint()
+        elif not busy:
+            self._hide_3d_hint()
+
+    # --- Goi y mo 3D (khong tu bat, nguoi dung chon) ---
+    def _build_3d_hint(self):
+        hint = QFrame(self.backdrop)
+        hint.setObjectName("Hint3D")
+        hint.setStyleSheet(
+            "QFrame#Hint3D { background: #080B33; border: 2px solid #FFD43B; }"
+            "QFrame#Hint3D QLabel { color: #FFFFFF; font-weight: 700; background: transparent; border: none; }"
+        )
+        lay = QHBoxLayout(hint)
+        lay.setContentsMargins(10, 6, 6, 6)
+        lay.setSpacing(8)
+        lay.addWidget(QLabel("Xem 3D lúc truyền khóa?"))
+        b_yes = QPushButton("Xem 3D")
+        b_yes.setObjectName("PrimaryBtn")
+        b_yes.clicked.connect(self._accept_3d_hint)
+        b_no = QPushButton("Bỏ qua")
+        b_no.setObjectName("SoftCobaltBtn")
+        b_no.clicked.connect(self._decline_3d_hint)
+        lay.addWidget(b_yes)
+        lay.addWidget(b_no)
+        hint.adjustSize()
+        hint.hide()
+        self._hint_3d = hint
+        self._hint_3d_timer = QTimer(self)
+        self._hint_3d_timer.setSingleShot(True)
+        self._hint_3d_timer.setInterval(14000)
+        self._hint_3d_timer.timeout.connect(self._hide_3d_hint)
+
+    def _place_3d_hint(self):
+        hint = getattr(self, "_hint_3d", None)
+        if hint is None:
+            return
+        hint.adjustSize()
+        hint.move(max(8, self.backdrop.width() - hint.width() - 16), 66)
+
+    def _offer_3d_hint(self):
+        if getattr(self, "_hint_3d_declined", False):
+            return
+        dlg = getattr(self, "_dlg_3d", None)
+        if dlg is not None and dlg.isVisible():
+            return
+        if getattr(self, "_hint_3d", None) is None:
+            self._build_3d_hint()
+        self._place_3d_hint()
+        self._hint_3d.show()
+        self._hint_3d.raise_()
+        self._hint_3d_timer.start()
+
+    def _hide_3d_hint(self):
+        hint = getattr(self, "_hint_3d", None)
+        if hint is not None:
+            hint.hide()
+            self._hint_3d_timer.stop()
+
+    def _accept_3d_hint(self):
+        self._hide_3d_hint()
+        self._open_full_3d_dialog()
+
+    def _decline_3d_hint(self):
+        self._hint_3d_declined = True
+        self._hide_3d_hint()
 
     def _on_channel_result(self, info: dict):
         status = str(info["status"])
@@ -1547,6 +1645,7 @@ class MainWindow(QMainWindow):
         if self.sidebar_card.width() != sb_w:
             self.sidebar_card.setFixedWidth(sb_w)
         self.btn_minilab.setText("Học" if w < 1080 else "Khám phá")
+        self._place_3d_hint()
         if hasattr(self, "btn_sfx"):
             if w < 1080:
                 self.btn_sfx.setText("Âm" if self.btn_sfx.isChecked() else "Tắt")
@@ -1558,6 +1657,9 @@ class MainWindow(QMainWindow):
         self.pixel_game.set_tab_active(False)
         self._save_current_role_settings()
         self._stop_discovery_threads()
+        dlg3d = getattr(self, "_dlg_3d", None)
+        if dlg3d is not None:
+            dlg3d.close()
         self._stop_solo_peer()
         self.ctrl.disconnect_lan()
         super().closeEvent(event)
