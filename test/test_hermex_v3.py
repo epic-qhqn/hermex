@@ -680,6 +680,54 @@ class TestHermexV3(unittest.TestCase):
         src = pathlib.Path(ROOT_DIR, "Hermex_app", "core", "protocol_session.py").read_text(encoding="utf-8")
         self.assertNotIn("TN5_AUDIT", src)
 
+    def test_11_pin_hmac_channel(self):
+        from Hermex_app.core.lan_transport import generate_pin
+
+        pin = generate_pin()
+        self.assertEqual(len(pin), 6)
+        self.assertTrue(pin.isdigit())
+
+        # PIN dung: 2 may ghep doi va tin nhan di qua binh thuong
+        port = 5083
+        alice, bob = HermexSessionController(), HermexSessionController()
+        alice.set_role("Alice")
+        bob.set_role("Bob")
+        alice.set_hw_mode("virtual")
+        bob.set_hw_mode("virtual")
+        got = []
+        bob.chat_message.connect(got.append)
+        try:
+            alice.connect_lan("127.0.0.1", port, pin)
+            self.assertTrue(_pump_until(lambda: alice.net is not None, timeout_s=2.0))
+            bob.connect_lan("127.0.0.1", port, pin)
+            self.assertTrue(_pump_until(lambda: alice.is_connected() and bob.is_connected() and bool(alice.peer_info), timeout_s=6.0))
+            self.assertTrue(alice.send_chat("PIN dung", secure=False))
+            self.assertTrue(_pump_until(lambda: any(m.get("text") == "PIN dung" for m in got), timeout_s=3.0))
+        finally:
+            alice.disconnect_lan()
+            bob.disconnect_lan()
+
+        # PIN sai: khong lo thong tin, bao loi ro rang
+        port = 5084
+        alice, bob = HermexSessionController(), HermexSessionController()
+        alice.set_role("Alice")
+        bob.set_role("Bob")
+        alice.set_hw_mode("virtual")
+        bob.set_hw_mode("virtual")
+        errs, got = [], []
+        bob.error_emitted.connect(errs.append)
+        alice.error_emitted.connect(errs.append)
+        bob.chat_message.connect(got.append)
+        try:
+            alice.connect_lan("127.0.0.1", port, "123456")
+            self.assertTrue(_pump_until(lambda: alice.net is not None, timeout_s=2.0))
+            bob.connect_lan("127.0.0.1", port, "654321")
+            self.assertTrue(_pump_until(lambda: any("PIN" in e for e in errs), timeout_s=12.0), "Expected wrong PIN error")
+            self.assertEqual(got, [])
+            self.assertEqual(alice.peer_info, {})
+        finally:
+            alice.disconnect_lan()
+            bob.disconnect_lan()
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

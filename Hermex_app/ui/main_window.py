@@ -42,6 +42,7 @@ from ..core.hardware import (
 from ..core.lan_transport import (
     LanDiscoveryBroadcaster,
     LanDiscoveryListener,
+    generate_pin,
     get_local_lan_ips,
     run_lan_diagnostics,
 )
@@ -451,6 +452,23 @@ class MainWindow(QMainWindow):
         dl.addWidget(self.peer_combo)
         self.discovery_box.setVisible(False)
         sb.addWidget(self.discovery_box)
+
+        # PIN ghep doi: Alice thay ma 6 so, Bob nhap vao (chi ngan may la trong lop)
+        self.pin_show = QLabel("")
+        self.pin_show.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.pin_show.setToolTip("Đọc 6 số này cho bạn ngồi máy Bob")
+        self.pin_show.setStyleSheet(
+            "background: #080B33; color: #FFD43B; border: 2px solid #080B33; padding: 5px; "
+            "font-family: 'JetBrains Mono', monospace; font-size: 17px; font-weight: 800;"
+        )
+        self.pin_show.setVisible(False)
+        sb.addWidget(self.pin_show)
+        self.pin_input = QLineEdit()
+        self.pin_input.setMaxLength(6)
+        self.pin_input.setPlaceholderText("PIN 6 số từ máy Alice")
+        self.pin_input.setToolTip("Hỏi bạn ngồi máy Alice")
+        self.pin_input.setVisible(False)
+        sb.addWidget(self.pin_input)
 
         lan_btns = QHBoxLayout()
         lan_btns.setSpacing(5)
@@ -1152,6 +1170,8 @@ class MainWindow(QMainWindow):
         if not is_alice:
             self.hotspot_card.setVisible(False)
         self.discovery_box.setVisible(not is_alice)
+        self.pin_input.setVisible(not is_alice)
+        self.pin_show.setVisible(False)
 
         ips = get_local_lan_ips()
         if is_alice:
@@ -1321,6 +1341,7 @@ class MainWindow(QMainWindow):
                 self._broadcaster = None
                 b.stop()
             self.ctrl.disconnect_lan()
+            self.pin_show.setVisible(False)
             return
         try:
             port = int(self.port_input.text().strip())
@@ -1332,13 +1353,23 @@ class MainWindow(QMainWindow):
         if self.ctrl.role == "Bob" and ip in ("", "0.0.0.0"):
             QMessageBox.information(self, "Chưa thấy Alice", "Hãy bật Phát Wi-Fi hoặc Mở phòng trên máy Alice trước!")
             return
+        pin = ""
+        if self.ctrl.role == "Bob":
+            pin = self.pin_input.text().strip()
+            if not (len(pin) == 6 and pin.isdigit()):
+                QMessageBox.information(self, "Cần PIN", "Nhập PIN 6 số đang hiện trên máy Alice.")
+                return
+        else:
+            pin = generate_pin()
+            self.pin_show.setText(f"PIN  {pin[:3]} {pin[3:]}")
+            self.pin_show.setVisible(True)
         self._save_current_role_settings()
         if self.ctrl.role == "Alice":
             if self._broadcaster is not None:
                 self._broadcaster.stop()
             self._broadcaster = LanDiscoveryBroadcaster(port, hw_mode=self.ctrl.hw_mode, parent=self)
             self._broadcaster.start()
-        self.ctrl.connect_lan(ip, port)
+        self.ctrl.connect_lan(ip, port, pin)
 
     def _toggle_solo_demo(self):
         if self._solo_peer is not None:
@@ -1352,6 +1383,7 @@ class MainWindow(QMainWindow):
             self._set_hw_mode("virtual")
         self._stop_solo_peer()
         self.ctrl.disconnect_lan()
+        self.pin_show.setVisible(False)
 
         port = _find_free_localhost_port()
         peer = HermexSessionController(self)
@@ -1606,6 +1638,7 @@ class MainWindow(QMainWindow):
             self.lan_chip.setObjectName("LanChipOff")
             self.btn_connect_lan.setText("Mở phòng" if self.ctrl.role == "Alice" else "Nối với Alice")
             self.btn_solo_demo.setText("Thử 1 máy")
+            self.pin_show.setVisible(False)
             self.progress_bar.setFormat("Sẵn sàng")
         self.lan_chip.style().unpolish(self.lan_chip)
         self.lan_chip.style().polish(self.lan_chip)

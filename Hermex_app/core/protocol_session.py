@@ -506,7 +506,7 @@ class HermexSessionController(QObject):
     # KET NOI LAN DUY TRI LIEN TUC
     # ------------------------------------------------------------------
 
-    def connect_lan(self, ip: str, port: int):
+    def connect_lan(self, ip: str, port: int, pin: str = ""):
         self.disconnect_lan()
         self.lan_state_changed.emit(
             "listening" if self.role == "Alice" else "connecting",
@@ -516,7 +516,7 @@ class HermexSessionController(QObject):
             f"[{self.role}] {'Mở trạm chờ kết nối LAN' if self.role == 'Alice' else 'Đang kết nối tới Alice'} tại {ip}:{port}..."
         )
         conn_to = 35.0 if self.net_mode == "far" else 25.0
-        self.net = PersistentTcpWorker(self.role, ip, port, self, connect_timeout_s=conn_to)
+        self.net = PersistentTcpWorker(self.role, ip, port, self, connect_timeout_s=conn_to, pin=pin)
         self.net.listening.connect(lambda ep: self.lan_state_changed.emit("listening", ep))
         self.net.connected.connect(self._on_tcp_connected)
         self.net.status_note.connect(self.log_emitted.emit)
@@ -704,6 +704,9 @@ class HermexSessionController(QObject):
             return False
         if not os.path.isfile(file_path):
             self.error_emitted.emit("Không tìm thấy tệp cần gửi.")
+            return False
+        if os.path.getsize(file_path) > 3 * 1024 * 1024:
+            self.error_emitted.emit("Tệp tối đa 3 MB.")
             return False
 
         try:

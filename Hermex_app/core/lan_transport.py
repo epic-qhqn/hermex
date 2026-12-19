@@ -1,7 +1,10 @@
 """Ket noi mang LAN 2 may tinh: TCP duy tri lien tuc + UDP Auto-Discovery + Chan doan tuong lua."""
+import hashlib
+import hmac
 import ipaddress
 import json
 import platform
+import secrets
 import socket
 import struct
 import subprocess
@@ -13,6 +16,16 @@ from PyQt6.QtCore import QThread, pyqtSignal
 
 DISCOVERY_UDP_PORT = 5051
 DISCOVERY_MAGIC = "HERMEX_LAN_V3"
+MAX_FRAME_BYTES = 8 * 1024 * 1024
+
+
+def generate_pin() -> str:
+    """PIN 6 so de ghep doi trong lop (chi ngan may la, khong phai bao mat thuc te)."""
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
+def derive_lan_key(pin: str) -> bytes:
+    return hashlib.pbkdf2_hmac("sha256", str(pin).encode("utf-8"), b"hermex-lan-v1", 200_000)
 
 
 def _is_virtual_like_ip(ip: str) -> bool:
@@ -237,9 +250,15 @@ class PersistentTcpWorker(QThread):
         port: int,
         parent=None,
         connect_timeout_s: float = 25.0,
+        pin: str = "",
     ):
         super().__init__(parent)
         self.role = role
+        self._pin = str(pin or "")
+        self._mac_key: Optional[bytes] = None
+        self._tx_seq = 0
+        self._rx_seq = 0
+        self._bad_streak = 0
         self.ip = bind_or_target_ip
         self.port = int(port)
         self.connect_timeout_s = max(5.0, float(connect_timeout_s))
@@ -262,11 +281,19 @@ class PersistentTcpWorker(QThread):
         except OSError:
             pass
 
+    def _mac_of(self, sender_role: str, payload: dict) -> str:
+        body = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        return hmac.new(self._mac_key, f"{sender_role}:{body}".encode("utf-8"), hashlib.sha256).hexdigest()
+
     def _send_raw(self, payload: dict) -> int:
         if self._sock is None:
             return 0
         with self._send_lock:
             try:
+                if self._mac_key is not None:
+                    self._tx_seq += 1
+                    payload = dict(payload, seq=self._tx_seq)
+                    payload["mac"] = self._mac_of(self.role, payload)
                 data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                 frame = struct.pack(">I", len(data)) + data
                 self._sock.sendall(frame)
@@ -297,6 +324,8 @@ class PersistentTcpWorker(QThread):
     def run(self):
         self._running = True
         self._stop_event.clear()
+        if self._pin:
+            self._mac_key = derive_lan_key(self._pin)
         try:
             if self.role == "Alice":
                 self._server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -372,15 +401,28 @@ class PersistentTcpWorker(QThread):
                 try:
                     raw_header = _recv_exact(self._sock, 4)
                     length = struct.unpack(">I", raw_header)[0]
-                    if length == 0 or length > 64 * 1024 * 1024:
+                    if length == 0 or length > MAX_FRAME_BYTES:
                         raise ConnectionError("Gói tin TCP sai độ dài")
                     raw_body = _recv_exact(self._sock, length)
                     msg = json.loads(raw_body.decode("utf-8"))
-                except (ConnectionError, OSError, json.JSONDecodeError):
+                except (ConnectionError, OSError, json.JSONDecodeError, UnicodeDecodeError):
                     if self._running:
                         self._sock = None
                         self.disconnected.emit()
                     break
+
+                if self._mac_key is not None:
+                    if not self._verify_incoming(msg):
+                        self._bad_streak += 1
+                        if self._bad_streak >= 3:
+                            self.error_occurred.emit("Sai PIN hoặc có máy lạ. Kiểm tra PIN 6 số rồi nối lại.")
+                            self._sock = None
+                            break
+                        self.status_note.emit("[Mạng] Gói lạ, đã bỏ qua.")
+                        continue
+                    self._bad_streak = 0
+                if not isinstance(msg, dict):
+                    continue
 
                 mtype = msg.get("type")
                 if mtype == "__PING__":
@@ -412,6 +454,19 @@ class PersistentTcpWorker(QThread):
                 except OSError:
                     pass
                 self._sock = None
+
+    def _verify_incoming(self, msg) -> bool:
+        if not isinstance(msg, dict):
+            return False
+        mac = msg.pop("mac", None)
+        seq = msg.pop("seq", None)
+        if not isinstance(mac, str) or not isinstance(seq, int) or seq <= self._rx_seq:
+            return False
+        peer = "Bob" if self.role == "Alice" else "Alice"
+        if not hmac.compare_digest(mac, self._mac_of(peer, dict(msg, seq=seq))):
+            return False
+        self._rx_seq = seq
+        return True
 
     def stop(self):
         self._running = False
