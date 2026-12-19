@@ -1807,6 +1807,9 @@ class MainWindow(QMainWindow):
             SFX.play("red_alarm")
 
         title_txt = str(info.get("title", ""))
+        eve_est = info.get("eve_estimate") or {}
+        if status == "RED" and eve_est.get("ok"):
+            title_txt = f"{title_txt}  |  {eve_est.get('label', '')}"
         prompt_key = ""
         if info.get("code") == "RED_EVE_22_5":
             prompt_key = "RED_EVE_22_5"

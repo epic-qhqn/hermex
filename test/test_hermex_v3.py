@@ -781,5 +781,26 @@ class TestHermexV3(unittest.TestCase):
             alice.disconnect_lan()
             bob.disconnect_lan()
 
+    def test_13_eve_angle_estimation(self):
+        import math
+        from Hermex_app.core.qkd_engine import estimate_eve_angle
+
+        # Kiem tra o 0, 22.5, 45 deg voi nhieu nho
+        rng = random.Random(42)
+        errors = []
+        for true_deg in (0.0, 22.5, 45.0):
+            lp_true = math.cos(math.radians(true_deg)) ** 4
+            lx_true = math.cos(math.radians(45.0 - true_deg)) ** 4
+            lp = [max(0.0, lp_true + rng.uniform(-0.02, 0.02)) for _ in range(12)]
+            lx = [max(0.0, lx_true + rng.uniform(-0.02, 0.02)) for _ in range(12)]
+            res = estimate_eve_angle(lp, lx)
+            self.assertTrue(res["ok"], f"Expected ok for {true_deg} deg, got {res}")
+            errors.append(abs(float(res["angle_deg"]) - true_deg))
+        self.assertLessEqual(max(errors), 6.0, f"Angle estimation errors too large: {errors}")
+
+        # Mau qua it -> bao chua du du lieu
+        self.assertFalse(estimate_eve_angle([0.7], [0.7])["ok"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

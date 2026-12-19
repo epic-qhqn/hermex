@@ -43,6 +43,7 @@ from .qkd_engine import (
     decrypt_text_aes_gcm,
     encrypt_file_aes_gcm,
     encrypt_text_aes_gcm,
+    estimate_eve_angle,
     identify_channel_case,
     key_confirm_tag,
     key_fingerprint,
@@ -1590,6 +1591,19 @@ class HermexSessionController(QObject):
         case = identify_channel_case(status, qber, mean_l, blocked_ratio, self.t_q, self.t_l, self.i_dark_session, self.calib_2d)
         self.last_channel_status = status
 
+        # Uoc luong goc kinh Eve tu mau bit 0 theo co so + va x (chi dung mau cong khai)
+        lp_s = [
+            float(bob_norm_sifted[i_s])
+            for i_s, a_b in zip(self.sample_indices, alice_sample_bits)
+            if int(a_b) == 0 and self.bob_bases[self.matched_indices[i_s]] == "+"
+        ]
+        lx_s = [
+            float(bob_norm_sifted[i_s])
+            for i_s, a_b in zip(self.sample_indices, alice_sample_bits)
+            if int(a_b) == 0 and self.bob_bases[self.matched_indices[i_s]] == "x"
+        ]
+        eve_est = estimate_eve_angle(lp_s, lx_s) if status == "RED" else {"ok": False, "angle_deg": None, "margin_deg": None, "label": ""}
+
         summary = {
             "status": status,
             "status_vi": status_vi,
@@ -1603,6 +1617,7 @@ class HermexSessionController(QObject):
             "t_q": self.t_q,
             "t_l": self.t_l,
             "condition": self.condition_tag,
+            "eve_estimate": eve_est,
             **case,
         }
         self.last_session_summary = summary
@@ -1617,6 +1632,7 @@ class HermexSessionController(QObject):
             "blocked_ratio": blocked_ratio,
             "n_sifted": len(bob_sifted),
             "n_remaining": len(self.bob_remaining),
+            "eve_estimate": eve_est,
             "case": case,
         })
 
@@ -1657,6 +1673,7 @@ class HermexSessionController(QObject):
             "t_q": self.t_q,
             "t_l": self.t_l,
             "condition": self.condition_tag,
+            "eve_estimate": msg.get("eve_estimate") or {"ok": False, "angle_deg": None, "margin_deg": None, "label": ""},
             **case,
         }
         self.last_session_summary = summary

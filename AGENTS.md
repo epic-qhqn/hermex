@@ -33,7 +33,7 @@
 6. **Responsive đa tỷ lệ màn hình**: Mọi màn hình phải hiển thị sạch, không cắt chữ hay tràn khung từ `1024×768` (4:3), `1280×720` (HD), `1366×768` đến `1920×1080` (Full HD).
 
 ## 4. Những bất biến KHÔNG ĐƯỢC PHÁ HỎNG khi nâng cấp
-1. **Bảo mật BB84**: Tuyệt đối không gửi `alice_bits`, `alice_angles` hay bit khóa bí mật qua TCP ở chế độ Mạch thật; LAN chỉ trao đổi tên cơ sở (`+/×`), chỉ số mẫu, parity và bản mã AES-256-GCM.
+1. **Bảo mật BB84**: Tuyệt đối không gửi `alice_bits`, `alice_angles` hay bit khóa bí mật qua TCP ở chế độ Mạch thật (đã xóa `TN5_AUDIT_REQ/DATA`, mỗi trạm tự xuất CSV cục bộ và ghép ngoại tuyến bằng `experiments/merge_tn5.py`); mọi gói LAN hỗ trợ xác thực PIN 6 số + `HMAC-SHA256` kèm `seq`; LAN chỉ trao đổi tên cơ sở (`+/×`), chỉ số mẫu, parity, hạt giống Toeplitz và bản mã AES-256-GCM.
 2. **Đường ống hiệu chuẩn thật**: Giữ nguyên cơ chế ẩn ngưỡng cứng lúc mới mở và đo thật qua `compute_quick_calib_2d` + `compute_adaptive_thresholds` trước khi mở khóa ngưỡng số.
 3. **1 nguồn sự thật**: Không copy code `.ino` vào Python (`esp32_flasher.py` luôn đọc trực tiếp `firmware/` và kiểm tra SHA-256); không nhân bản nội dung lượng tử ra ngoài `quantum_cards.py`.
 4. **Giao thức Serial ESP32-C3 & Phụ thuộc**: Giữ nguyên lệnh `<angle>\n` -> `OK:<angle>`, `L:<pwm>` / `LON` / `LOFF` -> `LASER:<pwm>` (Alice) và `<angle>,<wait_ms>\n` / `R\n` -> `LDR:<val>` (Bob). Chỉ dùng thư viện trong `requirements.txt` (`py -3.14`), không thêm dependency nặng như `PyQt6-WebEngine`.
