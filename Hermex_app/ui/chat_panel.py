@@ -92,11 +92,27 @@ class ChatPanelWidget(QWidget):
         self.feed_lay = QVBoxLayout(self.feed_host)
         self.feed_lay.setContentsMargins(2, 2, 6, 2)
         self.feed_lay.setSpacing(6)
+
+        # The khoi dau nhanh lap khoang trong khung Chat (tu an khi co tin nhan that)
+        self.welcome_card = self._build_welcome_empty_state()
+        self.feed_lay.addWidget(self.welcome_card)
         self.feed_lay.addStretch(1)
         self.scroll.setWidget(self.feed_host)
         cc_lay.addWidget(self.scroll, stretch=1)
 
-        self._add_system_note("Thử gửi 1 tin thường rồi gửi 1 tin mã hóa AES và nhìn ô biến hình ở trên!")
+        # Hang mau cau gui nhanh 1 cham
+        quick_row = QHBoxLayout()
+        quick_row.setSpacing(5)
+        ql = QLabel("Gửi nhanh:")
+        ql.setStyleSheet("font-size: 11px; font-weight: 800; color: #4D5682;")
+        quick_row.addWidget(ql)
+        for phrase in ("Xin chào từ trạm lượng tử!", "Mật khẩu Lab: 2026", "BB84 chống nghe lén!"):
+            qb = QPushButton(phrase)
+            qb.setStyleSheet("padding: 3px 8px; font-size: 11px; font-weight: 700;")
+            qb.clicked.connect(lambda _=False, p=phrase: self._quick_send_phrase(p))
+            quick_row.addWidget(qb)
+        quick_row.addStretch(1)
+        cc_lay.addLayout(quick_row)
 
         comp_row = QHBoxLayout()
         comp_row.setSpacing(6)
@@ -126,9 +142,95 @@ class ChatPanelWidget(QWidget):
         outer.addWidget(chat_card, stretch=1)
         self._refresh_mode_styles()
 
+    def _build_welcome_empty_state(self) -> QFrame:
+        box = QFrame()
+        box.setObjectName("SoftBox")
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(8)
+
+        hdr = QLabel("SO SÁNH TRỰC QUAN: TIN THƯỜNG VS MÃ HÓA BẰNG KHÓA ÁNH SÁNG BB84")
+        hdr.setObjectName("SidebarHeading")
+        lay.addWidget(hdr)
+
+        cols = QHBoxLayout()
+        cols.setSpacing(8)
+
+        c_plain = QFrame()
+        c_plain.setStyleSheet("QFrame { background: #FFF5F7; border: 2px solid #B00E37; border-radius: 0px; }")
+        pl = QVBoxLayout(c_plain)
+        pl.setContentsMargins(8, 7, 8, 7)
+        pl.setSpacing(4)
+        pt = QLabel("1. Gửi thường qua Wi-Fi")
+        pt.setStyleSheet("font-weight: 800; color: #B00E37; border: none;")
+        pd = QLabel("Chữ đi nguyên văn trên mạng LAN. Nếu Eve bắt gói tin Wi-Fi, Eve đọc trộm được 100% nội dung ngay lập tức!")
+        pd.setWordWrap(True)
+        pd.setStyleSheet("font-size: 11.5px; color: #232A52; border: none;")
+        pb = QPushButton("Thử xem gửi thường")
+        pb.setIcon(get_icon("scroll"))
+        pb.clicked.connect(lambda: self._demo_text_transfer(False))
+        pl.addWidget(pt)
+        pl.addWidget(pd, stretch=1)
+        pl.addWidget(pb)
+
+        c_aes = QFrame()
+        c_aes.setStyleSheet("QFrame { background: #ECFFF8; border: 2px solid #047857; border-radius: 0px; }")
+        al = QVBoxLayout(c_aes)
+        al.setContentsMargins(8, 7, 8, 7)
+        al.setSpacing(4)
+        at = QLabel("2. Gửi mật AES-256-GCM (khóa BB84)")
+        at.setStyleSheet("font-weight: 800; color: #047857; border: none;")
+        ad = QLabel("Khóa sinh từ tia sáng phân cực (không đi qua Wi-Fi). Dữ liệu bị trộn thành mã Hex và ảnh nhiễu tuyết - Eve hoàn toàn bó tay!")
+        ad.setWordWrap(True)
+        ad.setStyleSheet("font-size: 11.5px; color: #232A52; border: none;")
+        ab_row = QHBoxLayout()
+        ab1 = QPushButton("Thử tin mật AES")
+        ab1.setIcon(get_icon("padlock"))
+        ab1.setObjectName("PrimaryBtn")
+        ab1.clicked.connect(lambda: self._demo_text_transfer(True))
+        ab2 = QPushButton("Thử ảnh nhiễu")
+        ab2.setIcon(get_icon("gem_gold"))
+        ab2.clicked.connect(self._demo_sample_image_aes)
+        ab_row.addWidget(ab1, stretch=1)
+        ab_row.addWidget(ab2)
+        al.addWidget(at)
+        al.addWidget(ad, stretch=1)
+        al.addLayout(ab_row)
+
+        cols.addWidget(c_plain, stretch=1)
+        cols.addWidget(c_aes, stretch=1)
+        lay.addLayout(cols)
+        return box
+
+    def _quick_send_phrase(self, phrase: str):
+        SFX.play("click")
+        if self.ctrl.is_connected():
+            use_sec = self._secure_mode and self._has_key
+            self.ctrl.send_chat(phrase, secure=use_sec)
+        else:
+            self._demo_text_transfer(self._has_key, custom_text=phrase)
+
+    def _demo_text_transfer(self, secure: bool, custom_text: str = ""):
+        from ..core.qkd_engine import encrypt_text_aes_gcm
+
+        sample_txt = custom_text or ("Mật khẩu phòng Lab: HERMEX-2026" if secure else "Hẹn gặp nhau lúc 14h tại phòng STEM!")
+        if self.ctrl.is_connected() and ((not secure) or self._has_key):
+            self.ctrl.send_chat(sample_txt, secure=secure)
+            return
+        if secure:
+            bits = self.ctrl.session_key_bits if self.ctrl.session_key_bits else [1, 0, 1, 1, 0, 1, 0, 0, 1, 1, 0, 1, 0, 1, 1, 0]
+            enc = encrypt_text_aes_gcm(sample_txt, bits)
+            fp = self.ctrl.session_key_fp or "DEMO"
+            wire = (enc["nonce_hex"] + enc["ciphertext_hex"]).upper()
+            self.aes_viz.canvas.show_text_transfer(sample_txt, True, wire, fp)
+            SFX.play("aes_lock")
+        else:
+            self.aes_viz.canvas.show_text_transfer(sample_txt, False, sample_txt, "")
+            SFX.play("click")
+
     def _set_mode(self, secure: bool):
         if secure and not self._has_key:
-            self._add_system_note("Chưa có khóa ánh sáng — hãy bấm Tạo khóa trước khi bật Gửi mã hóa AES.")
+            self._add_system_note("Chưa có khóa ánh sáng - hãy bấm Tạo khóa trước khi bật Gửi mã hóa AES.")
             self._secure_mode = False
         else:
             self._secure_mode = secure
@@ -169,7 +271,7 @@ class ChatPanelWidget(QWidget):
                 "border-radius: 0px; padding: 4px 10px; font-size: 11.5px; font-weight: 800;"
             )
             self._secure_mode = True
-            self._add_system_note("Đã mở khóa ánh sáng — sẵn sàng gửi tin và ảnh mã hóa AES!")
+            self._add_system_note("Đã mở khóa ánh sáng - sẵn sàng gửi tin và ảnh mã hóa AES!")
         else:
             self._secure_mode = False
             self.key_pill.setText("Chưa có khóa ánh sáng")
@@ -198,6 +300,8 @@ class ChatPanelWidget(QWidget):
         self._insert_widget(lbl)
 
     def _on_chat_message(self, info: dict):
+        if self.welcome_card.isVisible():
+            self.welcome_card.setVisible(False)
         is_out = info.get("direction") == "out"
         is_sec = info.get("mode") == "secure"
         ok = bool(info.get("ok", True))
@@ -238,6 +342,8 @@ class ChatPanelWidget(QWidget):
         self._insert_widget(row)
 
     def _on_file_event(self, info: dict):
+        if self.welcome_card.isVisible():
+            self.welcome_card.setVisible(False)
         kind = info.get("kind")
         if kind == "error":
             self._add_system_note(f"Lỗi gửi file: {info.get('error', '')}")

@@ -125,6 +125,8 @@ class CalibrationWizardDialog(QDialog):
         self._refresh_analysis()
 
         self.ctrl.calib_updated.connect(self._on_calib_updated)
+        self.ctrl.env_calibration_state_changed.connect(self._on_env_calib_changed)
+        self.ctrl.live_adc_sample.connect(self._on_live_sample)
         self.ctrl.progress_changed.connect(self._on_ctrl_progress)
         self.ctrl.busy_changed.connect(self._on_ctrl_busy)
 
@@ -169,7 +171,7 @@ class CalibrationWizardDialog(QDialog):
         r1 = QHBoxLayout()
         t1 = QLabel("Sóng ánh sáng cảm biến LM393")
         t1.setObjectName("SidebarHeading")
-        self.adc_big = QLabel("ADC: —")
+        self.adc_big = QLabel("ADC: -")
         self.adc_big.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 13px; font-weight: 800; color: #1F2FBF;")
         self.live_btn = QPushButton("Xem cảm biến")
         self.live_btn.setObjectName("SoftCobaltBtn")
@@ -210,20 +212,20 @@ class CalibrationWizardDialog(QDialog):
         l3 = QVBoxLayout(c3)
         l3.setContentsMargins(10, 8, 10, 8)
         l3.setSpacing(5)
-        l3.addWidget(QLabel("Quét sáng/tối 2 trạm tự động"))
+        l3.addWidget(QLabel("Tự hiệu chuẩn môi trường (2D thật)"))
         self.scan_prog = QProgressBar()
         self.scan_prog.setObjectName("LaserProgress")
         self.scan_prog.setValue(0)
-        self.scan_prog.setFormat("Chờ 2 máy nối")
-        self.scan_btn = QPushButton("Quét 2 trạm")
+        self.scan_prog.setFormat("Chưa hiệu chuẩn" if not self.ctrl.env_calibrated else "Đã hiệu chuẩn")
+        self.scan_btn = QPushButton("Tự hiệu chuẩn môi trường")
         self.scan_btn.setObjectName("PrimaryBtn")
-        self.scan_btn.clicked.connect(self._run_two_station_scan)
+        self.scan_btn.clicked.connect(self._run_auto_env_calib)
         l3.addWidget(self.scan_prog)
         l3.addWidget(self.scan_btn)
         mid.addWidget(c3, stretch=1)
         lay.addLayout(mid)
 
-        # 3. 3 Thanh truot chinh nguong + 3 nut moi truong nhanh
+        # 3. 3 Thanh truot chinh nguong + 3 nut chon phong & do that
         c4 = QFrame()
         c4.setObjectName("LightCard")
         l4 = QVBoxLayout(c4)
@@ -231,14 +233,14 @@ class CalibrationWizardDialog(QDialog):
         l4.setSpacing(6)
 
         pre_row = QHBoxLayout()
-        pre_row.addWidget(QLabel("Chọn nhanh phòng:"))
-        for lbl, key, tq, tl, tb in (
-            ("Phòng tối", "standard", 11, 82, 22),
-            ("Lớp học", "hall", 15, 78, 24),
-            ("Hội trường sáng", "harsh", 18, 72, 26),
+        pre_row.addWidget(QLabel("Đo theo môi trường:"))
+        for lbl, amb_key in (
+            ("Phòng tối", "dark"),
+            ("Lớp học", "classroom"),
+            ("Hội trường sáng", "hall"),
         ):
             b = QPushButton(lbl)
-            b.clicked.connect(lambda _=False, k=key, q=tq, l=tl, bl=tb: self._apply_quick_room(k, q, l, bl))
+            b.clicked.connect(lambda _=False, ak=amb_key: self._measure_room_preset(ak))
             pre_row.addWidget(b)
         l4.addLayout(pre_row)
 
@@ -363,20 +365,45 @@ class CalibrationWizardDialog(QDialog):
     def _load_current_values(self):
         cal = self.ctrl.calib_2d or {}
         self.sparkline.set_dark_ref(self.ctrl.i_dark_session)
-        self.sl_tq.setValue(int(round(float(cal.get("t_q", DEFAULT_T_Q)))))
-        self.sl_tl.setValue(int(round(float(cal.get("t_l", DEFAULT_T_L)) * 100)))
-        self.sl_tb.setValue(int(round(float(cal.get("t_block", DEFAULT_T_BLOCK)) * 100)))
+        if self.ctrl.env_calibrated:
+            self.sl_tq.setValue(int(round(float(self.ctrl.t_q))))
+            self.sl_tl.setValue(int(round(float(self.ctrl.t_l) * 100)))
+            self.sl_tb.setValue(int(round(float(self.ctrl.t_block_l) * 100)))
+        else:
+            self.sl_tq.setValue(int(round(float(cal.get("t_q", DEFAULT_T_Q)))))
+            self.sl_tl.setValue(int(round(float(cal.get("t_l", DEFAULT_T_L)) * 100)))
+            self.sl_tb.setValue(int(round(float(cal.get("t_block", DEFAULT_T_BLOCK)) * 100)))
+            self.lbl_tq.setText("--")
+            self.lbl_tl.setText("--")
+            self.lbl_tb.setText("--")
         self.sl_trim_a.setValue(get_servo_trim(cal, "Alice"))
         self.sl_trim_b.setValue(get_servo_trim(cal, "Bob"))
         self.pwm_slider.setValue(int(cal.get("laser_pwm", self.ctrl.laser_pwm)))
-        self.wait_spin.setValue(int(cal.get("optimal_wait_ms", DEFAULT_WAIT_MS)))
+        self.wait_spin.setValue(int(cal.get("optimal_wait_ms", self.ctrl.wait_ms)))
 
-    def _apply_quick_room(self, key: str, tq: int, tl: int, tb: int):
+    def _measure_room_preset(self, ambient_key: str):
         SFX.play("click")
-        self._suggested_profile = key
-        self.sl_tq.setValue(tq)
-        self.sl_tl.setValue(tl)
-        self.sl_tb.setValue(tb)
+        self._stop_live()
+        self.ctrl.sync_virtual_settings(ambient_key, self.ctrl.virtual_cfg.channel_item, broadcast=True)
+        self.ctrl.run_auto_env_calibration()
+
+    def _run_auto_env_calib(self):
+        SFX.play("click")
+        self._stop_live()
+        self.ctrl.run_auto_env_calibration()
+
+    def _on_env_calib_changed(self, calibrated: bool, info: dict):
+        if calibrated and info:
+            self.sl_tq.setValue(int(round(float(info.get("t_q", self.ctrl.t_q)))))
+            self.sl_tl.setValue(int(round(float(info.get("t_l", self.ctrl.t_l)) * 100)))
+            self.sl_tb.setValue(int(round(float(info.get("t_block", self.ctrl.t_block_l)) * 100)))
+            self.wait_spin.setValue(int(info.get("optimal_wait_ms", self.ctrl.wait_ms)))
+            self.sparkline.set_dark_ref(self.ctrl.i_dark_session)
+            self.dark_status_lbl.setText(f"Nền tối thực tế: {self.ctrl.i_dark_session:.0f} ADC (SD {self.ctrl.dark_sd:.1f})")
+            self.scan_prog.setValue(self.scan_prog.maximum())
+            self.scan_prog.setFormat("Đã hiệu chuẩn xong")
+            SFX.play("green_ok")
+        self._refresh_analysis()
 
     def _reset_defaults(self):
         SFX.play("click")
@@ -402,10 +429,22 @@ class CalibrationWizardDialog(QDialog):
         )
         self.ctrl.calib_2d = updated
         self.ctrl.laser_pwm = self.pwm_slider.value()
-        try:
-            save_calib_2d(updated)
-        except Exception:
-            pass
+        self.ctrl.apply_calibrated_thresholds(
+            {
+                "t_q": float(self.sl_tq.value()),
+                "t_l": self.sl_tl.value() / 100.0,
+                "t_block": self.sl_tb.value() / 100.0,
+                "optimal_wait_ms": self.wait_spin.value(),
+                "env_label": str(updated.get("env_label", "Tùy chỉnh tay")),
+                "rationale": f"Đã áp dụng ngưỡng tùy chỉnh: QBER <= {self.sl_tq.value()}%, Sáng >= {self.sl_tl.value()}%.",
+            },
+            mark_calibrated=True,
+        )
+        if self.ctrl.hw_mode == "real":
+            try:
+                save_calib_2d(updated)
+            except Exception:
+                pass
         self.tuning_applied.emit({
             "t_q": self.sl_tq.value(),
             "t_l": self.sl_tl.value(),
@@ -450,8 +489,10 @@ class CalibrationWizardDialog(QDialog):
         self._stop_live()
         self.sparkline.clear_data()
         self.live_btn.setText("Dừng xem")
-        self._live_worker = LiveLdrMonitorWorker(self.ctrl.hw_mode, self.ctrl.com_port, self.ctrl.virtual_cfg, self)
-        self._live_worker.sample_ready.connect(self._on_live_sample)
+        vcfg = self.ctrl.virtual_cfg if self.ctrl.hw_mode == "virtual" else None
+        trim = get_servo_trim(self.ctrl.calib_2d, "Bob")
+        self._live_worker = LiveLdrMonitorWorker(self.ctrl.com_port, virtual_cfg=vcfg, servo_trim=trim, parent=self)
+        self._live_worker.adc_sample.connect(self._on_live_sample)
         self._live_worker.error_occurred.connect(lambda e: (self.adc_big.setText("Lỗi"), self.grade_detail.setText(e), self._stop_live()))
         self._live_worker.start()
 
@@ -475,8 +516,10 @@ class CalibrationWizardDialog(QDialog):
         self.dark_btn.setEnabled(False)
         self.dark_prog.setValue(0)
         self.dark_prog.setFormat("Đang đo %p%")
-        self._dark_worker = DarkMeasureWorker(self.ctrl.hw_mode, self.ctrl.com_port, self.ctrl.virtual_cfg, n_samples=15, parent=self)
-        self._dark_worker.progress.connect(lambda c, t: (self.dark_prog.setMaximum(t), self.dark_prog.setValue(c)))
+        vcfg = self.ctrl.virtual_cfg if self.ctrl.hw_mode == "virtual" else None
+        trim = get_servo_trim(self.ctrl.calib_2d, "Bob")
+        self._dark_worker = DarkMeasureWorker(self.ctrl.com_port, samples=15, virtual_cfg=vcfg, servo_trim=trim, parent=self)
+        self._dark_worker.progress_sample.connect(lambda c, t, v: (self.dark_prog.setMaximum(t), self.dark_prog.setValue(c), self._on_live_sample(v)))
         self._dark_worker.finished_dark.connect(self._on_dark_done)
         self._dark_worker.error_occurred.connect(lambda e: (self.dark_btn.setEnabled(True), self.dark_prog.setFormat("Lỗi"), self.grade_detail.setText(e)))
         self._dark_worker.start()
@@ -491,14 +534,6 @@ class CalibrationWizardDialog(QDialog):
         SFX.play("green_ok")
         self._refresh_analysis()
 
-    def _run_two_station_scan(self):
-        SFX.play("click")
-        self._stop_live()
-        if not self.ctrl.is_connected():
-            self.scan_prog.setFormat("Cần nối 2 máy trước")
-            return
-        self.ctrl.start_quick_calibration()
-
     def _on_ctrl_progress(self, val: int, mx: int, label: str):
         self.scan_prog.setMaximum(max(1, mx))
         self.scan_prog.setValue(val)
@@ -512,10 +547,15 @@ class CalibrationWizardDialog(QDialog):
         self._refresh_analysis()
 
     def _refresh_analysis(self):
+        if not self.ctrl.env_calibrated:
+            self.grade_title.setText("Trạng thái: Chưa hiệu chuẩn môi trường")
+            self.grade_detail.setText("Hãy bấm 'Tự hiệu chuẩn môi trường' để đo nền tối + 4 góc sáng/tối và tính ngưỡng thực tế cho căn phòng này.")
+            return
         an = analyze_environment(self.ctrl.i_dark_session, self.ctrl.dark_sd, self.ctrl.calib_2d)
         self._suggested_profile = str(an.get("suggested_profile", "hall"))
-        self.grade_title.setText(f"Đánh giá ánh sáng: {an.get('title', 'Đang sẵn sàng')}")
-        self.grade_detail.setText(str(an.get("summary", "")))
+        rationale = str(self.ctrl.env_calib_info.get("rationale") or an.get("summary", ""))
+        self.grade_title.setText(f"Đã hiệu chuẩn: {self.ctrl.env_calib_info.get('env_label', an.get('title', ''))}")
+        self.grade_detail.setText(rationale)
 
     def closeEvent(self, event):
         self._stop_live()

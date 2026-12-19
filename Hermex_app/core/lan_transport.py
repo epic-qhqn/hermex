@@ -411,7 +411,7 @@ class PersistentTcpWorker(QThread):
 def _check_windows_firewall_profile() -> Tuple[str, str]:
     """Doc trang thai tuong lua Windows (chi doc) de goi y nguoi dung neu dang o mang Public."""
     if platform.system().lower() != "windows":
-        return "info", "Không phải Windows — bỏ qua kiểm tra Windows Defender Firewall."
+        return "info", "Không phải Windows - bỏ qua kiểm tra Windows Defender Firewall."
     try:
         out = subprocess.check_output(
             ["netsh", "advfirewall", "show", "currentprofile"],
@@ -426,13 +426,13 @@ def _check_windows_firewall_profile() -> Tuple[str, str]:
             return (
                 "warn",
                 "Mạng Wi-Fi hiện đang đặt ở chế độ PUBLIC (công cộng) và Tường lửa đang BẬT. "
-                "Windows thường chặn kết nối LAN giữa 2 máy khi ở Public — hãy đổi Wi-Fi sang Private hoặc mở cổng 5050/5051.",
+                "Windows thường chặn kết nối LAN giữa 2 máy khi ở Public - hãy đổi Wi-Fi sang Private hoặc mở cổng 5050/5051.",
             )
         if "private profile" in low:
             return "ok", "Mạng đang ở chế độ PRIVATE (nội bộ), phù hợp để kết nối 2 máy LAN."
         return "info", "Đã đọc trạng thái Windows Firewall (nếu Bob không kết nối được, hãy mở cổng 5050 TCP & 5051 UDP)."
     except Exception:
-        return "info", "Không đọc được trạng thái Firewall tự động — nhớ chọn Allow khi Windows hỏi quyền mạng."
+        return "info", "Không đọc được trạng thái Firewall tự động - nhớ chọn Allow khi Windows hỏi quyền mạng."
 
 
 def run_lan_diagnostics(role: str, ip_text: str, port: int) -> Dict[str, object]:

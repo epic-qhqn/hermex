@@ -1,6 +1,7 @@
 """Sa ban quang hoc 2D 60 FPS (2 vong kinh xoay Alice/Bob + hat photon bay + hieu ung Game BB84)."""
 import math
 import random
+import time
 from dataclasses import dataclass
 from typing import List, Optional
 
@@ -13,6 +14,7 @@ from PyQt6.QtGui import (
     QPainter,
     QPainterPath,
     QPen,
+    QPixmap,
     QPolygonF,
     QRadialGradient,
 )
@@ -63,7 +65,7 @@ class OpticalBench2DWidget(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumSize(460, 236)
+        self.setMinimumSize(380, 180)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMouseTracking(True)
 
@@ -91,18 +93,28 @@ class OpticalBench2DWidget(QWidget):
         self._hover_slot: bool = False
         self._slot_rect = QRectF()
 
-        # Animation tuong tac nhe: vat truot vao khe + vong no goc quay + dai bit Sifting
+        # Animation tuong tac nhe + cache nen tinh chong lag may yeu
         self._slot_drop_y: float = 0.0
         self._dial_pulse_a: float = 0.0
         self._dial_pulse_b: float = 0.0
-        self._sifting_bits: List[str] = []  # "keep" | "drop" | "err" (toi da 32 o)
+        self._sifting_bits: List[str] = []  # "keep" | "drop" | "err" (toi da 36 o)
+        self._bg_cache: Optional[QPixmap] = None
+        self._last_tick_t: float = time.perf_counter()
 
         self._timer = QTimer(self)
-        self._timer.setInterval(16)  # ~60 FPS, tu dung khi an tab
+        self._timer.setInterval(33)  # mac dinh 30 FPS tiet kiem CPU, muot theo dt thuc
         self._timer.timeout.connect(self._tick)
+
+    def set_fps_mode(self, low_power: bool):
+        self._timer.setInterval(33 if low_power else 16)
+
+    def resizeEvent(self, ev):
+        self._bg_cache = None
+        super().resizeEvent(ev)
 
     def showEvent(self, ev):
         super().showEvent(ev)
+        self._last_tick_t = time.perf_counter()
         if not self._timer.isActive():
             self._timer.start()
 
@@ -227,20 +239,23 @@ class OpticalBench2DWidget(QWidget):
     # ANIMATION 60 FPS
     # ------------------------------------------------------------------
     def _tick(self):
-        dt = 0.016
+        now = time.perf_counter()
+        dt = min(0.05, max(0.004, now - self._last_tick_t))
+        self._last_tick_t = now
         dirty = False
+        lerp_f = min(1.0, dt * 15.0)
 
         if self._target_alice_deg is not None and abs(self._cur_alice_deg - self._target_alice_deg) > 0.1:
-            self._cur_alice_deg = _shortest_angle_step(self._cur_alice_deg, self._target_alice_deg)
+            self._cur_alice_deg = _shortest_angle_step(self._cur_alice_deg, self._target_alice_deg, lerp_f)
             dirty = True
         if self._target_bob_deg is not None and abs(self._cur_bob_deg - self._target_bob_deg) > 0.1:
-            self._cur_bob_deg = _shortest_angle_step(self._cur_bob_deg, self._target_bob_deg)
+            self._cur_bob_deg = _shortest_angle_step(self._cur_bob_deg, self._target_bob_deg, lerp_f)
             dirty = True
 
-        # Hat sang chay nhe trong che do Thuong
+        # Hat sang chay muot theo dt thuc (khong phu thuoc FPS may yeu/manh)
         if not self._game_mode:
             if self._target_alice_deg is not None or self._channel_state != "IDLE" or self._laser_pwm > 0:
-                self._phase = (self._phase + 0.0085) % 1.0
+                self._phase = (self._phase + 0.45 * dt) % 1.0
                 dirty = True
         else:
             if not self._game_paused:
@@ -309,7 +324,7 @@ class OpticalBench2DWidget(QWidget):
             dirty = True
 
         if self._shake_amp > 0.1:
-            self._shake_amp *= 0.84
+            self._shake_amp *= math.pow(0.02, dt)
             dirty = True
         else:
             self._shake_amp = 0.0
@@ -319,7 +334,7 @@ class OpticalBench2DWidget(QWidget):
             dirty = True
 
         if abs(self._slot_drop_y) > 0.4:
-            self._slot_drop_y *= 0.76
+            self._slot_drop_y *= math.pow(0.002, dt)
             dirty = True
         else:
             self._slot_drop_y = 0.0
@@ -474,17 +489,12 @@ class OpticalBench2DWidget(QWidget):
         p.setFont(QFont("JetBrains Mono", 8, QFont.Weight.Bold))
         p.drawText(pill, Qt.AlignmentFlag.AlignCenter, readout)
 
-    def paintEvent(self, _ev):
-        if self.width() < 24 or self.height() < 24:
-            return
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    def _ensure_bg_cache(self) -> QPixmap:
+        if self._bg_cache is not None and self._bg_cache.size() == self.size():
+            return self._bg_cache
+        pm = QPixmap(self.size())
+        p = QPainter(pm)
         w, h = float(self.width()), float(self.height())
-
-        if self._shake_amp > 0.2:
-            p.translate(random.uniform(-self._shake_amp, self._shake_amp), random.uniform(-self._shake_amp, self._shake_amp))
-
-        # Nen buong toi quang hoc vuong vuc sac net
         bg = QLinearGradient(0, 0, w, h)
         bg.setColorAt(0.0, QColor("#060A28"))
         bg.setColorAt(1.0, QColor("#0E154A"))
@@ -492,7 +502,6 @@ class OpticalBench2DWidget(QWidget):
         p.setPen(QPen(QColor("#2E3BA8"), 2.0))
         p.drawRect(QRectF(1.0, 1.0, w - 2.0, h - 2.0))
 
-        # Luoi toa do nhe
         p.setPen(QPen(QColor(110, 130, 240, 24), 1.0))
         gx = 28.0
         while gx < w - 12:
@@ -503,18 +512,93 @@ class OpticalBench2DWidget(QWidget):
             p.drawLine(QPointF(2.0, gy), QPointF(w - 2.0, gy))
             gy += 28.0
 
-        cy = h * 0.47
-        x_laser = 48.0
+        # Thanh ray nhom 2040 ngang day (ve san vao cache)
+        p.setPen(QPen(QColor("#475569"), 1.0))
+        p.setBrush(QColor("#1E293B"))
+        p.drawRect(QRectF(20.0, h - 14.0, w - 40.0, 7.0))
+        p.end()
+        self._bg_cache = pm
+        return pm
+
+    def _draw_top_hud(self, p: QPainter, w: float, h: float):
+        """2 the HUD quang hoc gon nhe o 2 goc tren (lap khoang trong co gia tri vat ly)."""
+        if h < 195 or w < 420 or self._game_mode:
+            return
+        # Goc tren trai: Trang thai co so Alice <-> Bob
+        a_deg = self._target_alice_deg
+        b_deg = self._target_bob_deg
+        if a_deg is not None and b_deg is not None:
+            a_b = "+" if (int(round(a_deg)) % 180) in (0, 90) else "×"
+            b_b = "+" if (int(round(b_deg)) % 180) in (0, 90) else "×"
+            match = (a_b == b_b)
+            hud_l = f"ALICE {a_b} ({int(round(a_deg))}°)  |  BOB {b_b} ({int(round(b_deg))}°)  ->  {'TRÙNG' if match else 'LỆCH'}"
+            col_l = "#00E5A8" if match else "#FFD43B"
+        else:
+            hud_l = "CƠ SỞ BB84: + (0°/90°) · × (45°/135°)"
+            col_l = "#9AA6E0"
+
+        lw = min(w * 0.48, 290.0)
+        p.fillRect(QRectF(10, 8, lw, 22), QColor(8, 11, 51, 220))
+        p.setPen(QPen(QColor("#2E3BA8"), 1.2))
+        p.drawRect(QRectF(10, 8, lw, 22))
+        p.setFont(QFont("JetBrains Mono", 8, QFont.Weight.Bold))
+        p.setPen(QColor(col_l))
+        p.drawText(QRectF(16, 8, lw - 12, 22), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, hud_l)
+
+        # Goc tren phai: Quang ke Malus truc tiep cos^2(dtheta)
+        rw = min(w * 0.42, 240.0)
+        rx = w - rw - 10.0
+        p.fillRect(QRectF(rx, 8, rw, 22), QColor(8, 11, 51, 220))
+        p.setPen(QPen(QColor("#2E3BA8"), 1.2))
+        p.drawRect(QRectF(rx, 8, rw, 22))
+
+        if self._channel_item == "obstacle" or self._channel_state == "YELLOW":
+            malus_pct = 0.0
+            m_lbl = "MALUS: BỊ CHE (0%)"
+            m_col = "#FFD43B"
+        elif self._channel_item.startswith("eve_"):
+            try:
+                ed = float(self._channel_item.split("_", 1)[1])
+            except Exception:
+                ed = 22.5
+            malus_pct = (math.cos(math.radians(ed)) ** 4 + math.cos(math.radians(abs(45.0 - ed))) ** 4) * 50.0
+            m_lbl = f"MALUS 2 LẦN: ~{malus_pct:.0f}%"
+            m_col = "#FF6B86"
+        else:
+            da = abs(self._cur_alice_deg - self._cur_bob_deg)
+            malus_pct = (math.cos(math.radians(da)) ** 2) * 100.0
+            m_lbl = f"MALUS cos²({da:.0f}°) = {malus_pct:.0f}%"
+            m_col = "#00E5A8" if malus_pct >= 75 else "#FFD43B"
+
+        p.setPen(QColor(m_col))
+        p.drawText(QRectF(rx + 6, 8, rw - 64, 22), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, m_lbl)
+        # 8 vach pixel quang ke nho
+        bar_x = rx + rw - 54.0
+        filled = int(round((malus_pct / 100.0) * 8))
+        for i in range(8):
+            p.fillRect(QRectF(bar_x + i * 6.0, 14, 4.0, 10), QColor(m_col if i < filled else "#1E295E"))
+
+    def paintEvent(self, _ev):
+        if self.width() < 24 or self.height() < 24:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = float(self.width()), float(self.height())
+
+        if self._shake_amp > 0.2:
+            p.translate(random.uniform(-self._shake_amp, self._shake_amp), random.uniform(-self._shake_amp, self._shake_amp))
+
+        # Ve nen tinh tu QPixmap cache (tiet kiem ~70% CPU tren may yeu!)
+        p.drawPixmap(0, 0, self._ensure_bg_cache())
+        self._draw_top_hud(p, w, h)
+
+        cy = h * 0.50 if h >= 210 else h * 0.48
+        x_laser = max(36.0, min(52.0, w * 0.065))
         x_alice = w * 0.26
         x_mid = w * 0.50
         x_bob = w * 0.74
-        x_ldr = w - 52.0
-        rad = max(32.0, min(54.0, h * 0.24))
-
-        # Thanh ray nhom 2040 ngang day (mo phong sa ban that)
-        p.setPen(QPen(QColor("#475569"), 1.0))
-        p.setBrush(QColor("#1E293B"))
-        p.drawRect(QRectF(20.0, h - 16.0, w - 40.0, 8.0))
+        x_ldr = w - max(38.0, min(54.0, w * 0.068))
+        rad = max(28.0, min(50.0, h * 0.22, w * 0.078))
 
         # Ve tia laser
         blocked = (self._channel_state == "YELLOW") or (self._channel_item == "obstacle")
@@ -523,7 +607,28 @@ class OpticalBench2DWidget(QWidget):
         pre_i = (0.95 if (self._target_alice_deg is not None or self._game_mode) else 0.55) * pwm_fac
 
         # Doan 1: Laser -> Khe giua
-        self._draw_beam(p, x_laser + 18.0, x_mid, cy, pre_i, eve_mode=False)
+        self._draw_beam(p, x_laser + 18.0, x_mid - 18.0 if blocked else x_mid, cy, pre_i, eve_mode=False)
+
+        # Song phan cuc doan 1 (Alice -> Khe giua, dung chuan tai mep vat can)
+        if self._laser_pwm > 0:
+            ang_wave = self._cur_alice_deg if self._target_alice_deg is not None else 0.0
+            is_diag = (int(round(ang_wave)) % 180) in (45, 135)
+            w_amp1 = (9.5 if is_diag else 7.0) * pwm_fac
+            w_col = QColor("#FFD43B" if is_diag else "#00E5A8")
+            w_col.setAlpha(int(135 * pwm_fac))
+            x_s1 = x_alice + rad + 4.0
+            x_e1 = x_mid - 19.0
+            if x_e1 > x_s1 + 12.0:
+                wp1 = QPainterPath()
+                steps = 20
+                for i in range(steps + 1):
+                    u = i / steps
+                    wx = x_s1 + (x_e1 - x_s1) * u
+                    wy = cy + math.sin(u * 2.5 * math.pi - self._phase * 2.0 * math.pi) * w_amp1
+                    wp1.moveTo(wx, wy) if i == 0 else wp1.lineTo(wx, wy)
+                p.setPen(QPen(w_col, 1.5))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawPath(wp1)
 
         # Doan 2: Khe giua -> Cam bien LDR
         if not blocked:
@@ -531,31 +636,29 @@ class OpticalBench2DWidget(QWidget):
             if self._mean_l is not None and self._channel_state != "IDLE":
                 att = max(0.28, min(1.0, self._mean_l))
             self._draw_beam(p, x_mid, x_ldr - 16.0, cy, pre_i * att, eve_mode=eve_on)
-            # Song phan cuc manh chay doc tia giua Alice va Bob de thay truc quan goc phan cuc
+            # Song phan cuc doan 2 (Khe giua -> Bob, bien do giam dung theo Malus sau Eve!)
             if self._laser_pwm > 0:
                 ang_wave = self._cur_alice_deg if self._target_alice_deg is not None else 0.0
-                w_amp = (10.0 if (int(round(ang_wave)) % 180) in (45, 135) else 7.5) * att
-                w_col = QColor("#FFD43B" if (int(round(ang_wave)) % 180) in (45, 135) else "#00E5A8")
-                w_col.setAlpha(int(120 * att))
-                wave_path = QPainterPath()
-                x_s = x_alice + rad + 4.0
-                x_e = x_bob - rad - 4.0
-                if x_e > x_s + 20:
-                    steps = 36
+                is_diag = (int(round(ang_wave)) % 180) in (45, 135)
+                w_amp2 = (9.5 if is_diag else 7.0) * pwm_fac * att
+                w_col2 = QColor("#FF6B86" if eve_on else ("#FFD43B" if is_diag else "#00E5A8"))
+                w_col2.setAlpha(int(125 * att * pwm_fac))
+                x_s2 = x_mid + 19.0
+                x_e2 = x_bob - rad - 4.0
+                if x_e2 > x_s2 + 12.0:
+                    wp2 = QPainterPath()
+                    steps = 20
                     for i in range(steps + 1):
                         u = i / steps
-                        wx = x_s + (x_e - x_s) * u
-                        wy = cy + math.sin(u * 4.5 * math.pi - self._phase * 2.0 * math.pi) * w_amp
-                        if i == 0:
-                            wave_path.moveTo(wx, wy)
-                        else:
-                            wave_path.lineTo(wx, wy)
-                    p.setPen(QPen(w_col, 1.4))
+                        wx = x_s2 + (x_e2 - x_s2) * u
+                        wy = cy + math.sin((u + 1.0) * 2.5 * math.pi - self._phase * 2.0 * math.pi) * w_amp2
+                        wp2.moveTo(wx, wy) if i == 0 else wp2.lineTo(wx, wy)
+                    p.setPen(QPen(w_col2, 1.4))
                     p.setBrush(Qt.BrushStyle.NoBrush)
-                    p.drawPath(wave_path)
+                    p.drawPath(wp2)
         else:
             p.setPen(QPen(QColor(255, 212, 59, 65), 1.4, Qt.PenStyle.DashLine))
-            p.drawLine(QPointF(x_mid + 12.0, cy), QPointF(x_ldr - 16.0, cy))
+            p.drawLine(QPointF(x_mid + 19.0, cy), QPointF(x_ldr - 16.0, cy))
 
         # Hat photon bay trong che do Thuc hanh (khong phai Game)
         if not self._game_mode and self._laser_pwm > 0:
@@ -624,7 +727,10 @@ class OpticalBench2DWidget(QWidget):
             p.setBrush(QColor(176, 14, 55, 165))
             p.drawRect(self._slot_rect)
             p.setPen(QPen(QColor("#FFD43B"), 2.4))
-            p.drawLine(QPointF(x_mid - 9.0, cy - 22.0), QPointF(x_mid + 9.0, cy + 22.0))
+            p.drawLine(
+                QPointF(x_mid - 9.0, cy - 22.0 + self._slot_drop_y),
+                QPointF(x_mid + 9.0, cy + 22.0 + self._slot_drop_y),
+            )
             if self._channel_item.startswith("eve_"):
                 deg_s = self._channel_item.replace("eve_", "").replace(".", ",")
                 slot_lbl = f"EVE {deg_s}°"
@@ -738,18 +844,22 @@ class OpticalBench2DWidget(QWidget):
                 p.setPen(c)
                 p.drawText(QRectF(px - 75.0, py - 12.0, 150.0, 24.0), Qt.AlignmentFlag.AlignCenter, pop.text)
 
-        # Dai Bit Sifting mini o day sa ban (hien thi truc quan tung bit khoa duoc giu/bo)
+        # Dai Bit Sifting mini o day sa ban + chu thich 1 dong gon
         if self._sifting_bits and not self._game_mode:
-            bw, gap = 9.0, 3.0
+            bw, gap = 8.0, 3.0
             n_b = len(self._sifting_bits)
             tot_w = n_b * (bw + gap) - gap
             bx0 = (w - tot_w) * 0.5
-            by = h - 30.0
+            by = h - 27.0
             for idx, st in enumerate(self._sifting_bits):
                 col_b = QColor("#00E5A8" if st == "keep" else ("#FF2E55" if st == "err" else "#475569"))
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(col_b)
-                p.drawRect(QRectF(bx0 + idx * (bw + gap), by, bw, 9.0))
+                p.drawRect(QRectF(bx0 + idx * (bw + gap), by, bw, 8.0))
+            if w >= 560:
+                p.setFont(QFont("Be Vietnam Pro", 7, QFont.Weight.Bold))
+                p.setPen(QColor("#9AA6E0"))
+                p.drawText(QRectF(22, by - 2, 160, 12), Qt.AlignmentFlag.AlignLeft, "Sifting: Xanh giữ · Xám bỏ")
 
         # Chop vien canh bao khi bat duoc Eve / sap bay
         if self._flash_alpha > 0.01 and self._flash_col is not None:

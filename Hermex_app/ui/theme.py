@@ -1,7 +1,9 @@
 """He thong mau sac 2 tong Alice/Bob & giao dien vuong vuc sac net ban goc cua Hermex."""
+import time
+
 from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
-from PyQt6.QtWidgets import QGraphicsDropShadowEffect, QPushButton, QWidget
+from PyQt6.QtWidgets import QWidget
 
 ROLE_BG = {"Alice": "#B00E37", "Bob": "#1F2FBF"}
 
@@ -633,15 +635,44 @@ QScrollBar::handle:vertical:hover {
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
     height: 0px;
 }
+
+/* The Kien thuc Luong tu gon dep trong Sidebar */
+QFrame#QuantumFactCard {
+    background-color: #080B33;
+    border: 2px solid #080B33;
+    border-left: 4px solid #FFD43B;
+    border-radius: 0px;
+}
+QFrame#QuantumFactCard QPushButton {
+    background-color: #141C73;
+    color: #FFFFFF;
+    border: 1.5px solid #4A59B5;
+    border-radius: 0px;
+    padding: 3px 6px;
+    font-size: 11px;
+    font-weight: 800;
+    min-height: 18px;
+}
+QFrame#QuantumFactCard QPushButton:hover {
+    background-color: #FFD43B;
+    color: #080B33;
+    border-color: #FFD43B;
+}
+QFrame#QuantumFactCard QPushButton#FactMoreBtn {
+    background-color: #FFD43B;
+    color: #080B33;
+    border: 1.5px solid #FFD43B;
+}
+QFrame#QuantumFactCard QPushButton#FactMoreBtn:hover {
+    background-color: #00E5A8;
+    border-color: #00E5A8;
+}
 """
 
 
 def add_hard_shadow(widget: QWidget, dy: int = 5) -> None:
-    fx = QGraphicsDropShadowEffect(widget)
-    fx.setBlurRadius(0)
-    fx.setOffset(0, dy)
-    fx.setColor(QColor(8, 11, 51, 255))
-    widget.setGraphicsEffect(fx)
+    """Bo bong mem QGraphicsDropShadowEffect (gay giat tren may yeu), dung vien cung QSS 0% CPU."""
+    _ = (widget, dy)
 
 
 def banner_css(bg: str, fg: str, border: str) -> str:
@@ -704,7 +735,7 @@ class HermexLogoWidget(QWidget):
 
 
 class ThresholdBar(QWidget):
-    """Thanh muc QBER / L vuong vuc truot em (tu dung timer khi xong de 0% CPU)."""
+    """Thanh muc QBER / L vuong vuc truot em theo dt thuc (tu dung timer khi xong, an moc khi chua hieu chuan)."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -713,15 +744,24 @@ class ThresholdBar(QWidget):
         self._cur_ratio = 0.0
         self._thresh = 0.78
         self._state = "IDLE"
+        self._calibrated = False
+        self._last_t = time.perf_counter()
         self._anim = QTimer(self)
-        self._anim.setInterval(16)
+        self._anim.setInterval(24)
         self._anim.timeout.connect(self._step)
+
+    def set_calibrated(self, calibrated: bool, threshold: float = 0.78):
+        self._calibrated = bool(calibrated)
+        self._thresh = max(0.0, min(1.0, float(threshold)))
+        self.update()
 
     def set_value(self, ratio: float, threshold: float, state: str = "IDLE"):
         self._ratio = max(0.0, min(1.0, float(ratio)))
         self._thresh = max(0.0, min(1.0, float(threshold)))
         self._state = state
+        self._calibrated = True
         if self.isVisible():
+            self._last_t = time.perf_counter()
             if not self._anim.isActive():
                 self._anim.start()
         else:
@@ -729,12 +769,15 @@ class ThresholdBar(QWidget):
         self.update()
 
     def _step(self):
+        now = time.perf_counter()
+        dt = min(0.05, max(0.004, now - self._last_t))
+        self._last_t = now
         diff = self._ratio - self._cur_ratio
-        if abs(diff) < 0.005:
+        if abs(diff) < 0.004:
             self._cur_ratio = self._ratio
             self._anim.stop()
         else:
-            self._cur_ratio += diff * 0.22
+            self._cur_ratio += diff * min(1.0, dt * 11.0)
         self.update()
 
     def hideEvent(self, ev):
@@ -757,7 +800,8 @@ class ThresholdBar(QWidget):
         }
         p.setBrush(cols.get(self._state, QColor("#8F9BFF")))
         p.drawRect(QRectF(0, 1, w * self._cur_ratio, h - 2))
-        tx = max(1.0, min(w - 2.0, w * self._thresh))
-        p.setBrush(QColor("#FFD43B"))
-        p.drawRect(QRectF(tx - 1.0, 0.0, 2.5, h))
+        if self._calibrated:
+            tx = max(1.0, min(w - 2.0, w * self._thresh))
+            p.setBrush(QColor("#FFD43B"))
+            p.drawRect(QRectF(tx - 1.0, 0.0, 2.5, h))
         p.end()

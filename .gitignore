@@ -225,3 +225,4 @@ received_files/
 app/hermex_settings.json
 calib_2d.json
 logs/*.log
+.hermex_tools/

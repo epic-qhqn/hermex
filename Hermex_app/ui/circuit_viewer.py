@@ -40,7 +40,7 @@ BOM_HTML = """
 </style>
 <div class="warn">
   <b>3 QUY TẮC BẮT BUỘC AN TOÀN & ĐO CHUẨN:</b><br>
-  1. <b>Chân 5V trên cả 2 ESP32-C3 (và 3V3 trên Alice) ĐỂ TRỐNG TUYỆT ĐỐI</b> — nguồn công suất Servo/Laser lấy từ Jack DC qua mass hình sao tại cực (-) tụ 1000µF.<br>
+  1. <b>Chân 5V trên cả 2 ESP32-C3 (và 3V3 trên Alice) ĐỂ TRỐNG TUYỆT ĐỐI</b> - nguồn công suất Servo/Laser lấy từ Jack DC qua mass hình sao tại cực (-) tụ 1000µF.<br>
   2. <b>Nhận đúng chân 2SC1815 (mặt chữ vào mắt, chân xuống):</b> Trái = <b>E</b> (GND) · Giữa = <b>C</b> (dây đen Laser) · Phải = <b>B</b> (qua R3 1kΩ tới GPIO 3).<br>
   3. <b>Trình tự đo sạch nhiễu:</b> Xoay mềm từng bước 5° → chờ 300ms đứng yên → Tắt Laser đọc <code>ADC_dark</code> → Bật Laser (PWM 2,5kHz) đọc <code>ADC_light</code> → Lấy hiệu trừ nền.
 </div>

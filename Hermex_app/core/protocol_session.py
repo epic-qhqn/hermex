@@ -8,18 +8,19 @@ import socket
 import statistics
 from typing import Dict, List, Optional, Tuple
 
-from PyQt6.QtCore import QObject, pyqtSignal
+from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
 from .calibration import (
     ROOT_DIR,
     analyze_environment,
+    compute_adaptive_thresholds,
     compute_quick_calib_2d,
     decode_bob_2d,
     get_servo_trim,
     load_calib_2d,
     save_calib_2d,
 )
-from .hardware import HardwareSessionWorker, VirtualBenchConfig
+from .hardware import DarkMeasureWorker, HardwareSessionWorker, VirtualBenchConfig
 from .lan_transport import PersistentTcpWorker
 from .qkd_engine import (
     ALICE_ANGLE_MAP,
@@ -65,6 +66,8 @@ class HermexSessionController(QObject):
     key_state_changed = pyqtSignal(bool, int, str, str)  # active, n_bits, fingerprint, reason
 
     calib_updated = pyqtSignal(dict, dict)         # calib_2d, analysis
+    env_calibration_state_changed = pyqtSignal(bool, dict)  # calibrated, adaptive_info
+    live_adc_sample = pyqtSignal(int)              # ADC sample cho bieu do song LM393
     chat_message = pyqtSignal(dict)                # sender, mode(plain|secure), text, wire_preview, ts, ok
     file_event = pyqtSignal(dict)                  # kind(sent|received|error), filename, size, path, cipher_preview, sha_ok
     busy_changed = pyqtSignal(bool, str)           # busy, task_name
@@ -87,6 +90,11 @@ class HermexSessionController(QObject):
         self.i_dark_session: float = float(self.calib_2d.get("i_dark_cal", 2960.0)) if self.calib_2d else 2960.0
         self.dark_sd: float = 0.0
         self.dark_measured: bool = False
+        self.env_calibrated: bool = False
+        self.env_calib_info: Dict[str, object] = {}
+        self._auto_calib_timer: Optional[QTimer] = None
+        self._auto_calib_cb = None
+        self._auto_calib_dark_worker: Optional[DarkMeasureWorker] = None
 
         # Tham so phien
         self.n_rounds: int = 80
@@ -167,10 +175,156 @@ class HermexSessionController(QObject):
             self._revoke_key("Đã đổi vai trò trạm.")
 
     def set_hw_mode(self, mode: str, com_port: str = ""):
-        self.hw_mode = "real" if mode == "real" else "virtual"
+        new_mode = "real" if mode == "real" else "virtual"
+        mode_changed = (new_mode != self.hw_mode)
+        self.hw_mode = new_mode
         self.com_port = com_port
+        if mode_changed:
+            self.invalidate_env_calibration("Đã đổi chế độ phần cứng - cần hiệu chuẩn lại theo môi trường.")
         if self.is_connected():
             self._send_hello()
+
+    def invalidate_env_calibration(self, reason: str = ""):
+        if self.env_calibrated or self.env_calib_info:
+            self.env_calibrated = False
+            self.env_calib_info = {}
+            self.env_calibration_state_changed.emit(False, {})
+            if reason:
+                self.log_emitted.emit(f"[Hiệu chuẩn] {reason}")
+
+    def apply_calibrated_thresholds(self, adaptive: Dict[str, object], mark_calibrated: bool = True):
+        self.t_q = float(adaptive.get("t_q", self.t_q))
+        self.t_l = float(adaptive.get("t_l", self.t_l))
+        self.t_block_l = float(adaptive.get("t_block", self.t_block_l))
+        if "optimal_wait_ms" in adaptive:
+            self.wait_ms = int(adaptive["optimal_wait_ms"])
+        self.env_calib_info = dict(adaptive)
+        if mark_calibrated:
+            self.env_calibrated = True
+            self.env_calibration_state_changed.emit(True, self.env_calib_info)
+
+    def run_auto_env_calibration(self, on_done_cb=None):
+        """Hieu chuan moi truong that 100%: chung 1 duong ong do ADC_dark + 4 cap goc 2D cho ca Mo phong va Mach ESP32."""
+        if self.is_busy():
+            self.error_emitted.emit("Đang có tác vụ chạy, vui lòng đợi xong rồi hiệu chuẩn.")
+            return
+
+        if self.hw_mode == "real":
+            if self.is_connected():
+                self._auto_calib_cb = on_done_cb
+                self.start_quick_calibration()
+                return
+            if self.role == "Bob" and self.com_port and not self.com_port.startswith("("):
+                self._active_task = "calib"
+                self.busy_changed.emit(True, "Đo nền sáng cảm biến LM393")
+                self.progress_changed.emit(0, 15, "Đang đo ánh sáng phòng thật...")
+                w = DarkMeasureWorker(self.com_port, samples=15, parent=self)
+                self._auto_calib_dark_worker = w
+                w.progress_sample.connect(lambda i, n, v: (self.live_adc_sample.emit(v), self.progress_changed.emit(i, n, f"Đo nền tối {i}/{n}")))
+
+                def _on_dark_ok(med: float, sd: float):
+                    self.set_dark_baseline(med, sd)
+                    adaptive = compute_adaptive_thresholds(med, sd, self.calib_2d)
+                    self.apply_calibrated_thresholds(adaptive, mark_calibrated=True)
+                    self._finish_task(f"[Hiệu chuẩn] {adaptive['rationale']}")
+                    if on_done_cb is not None:
+                        on_done_cb()
+
+                def _on_dark_err(msg: str):
+                    self.error_emitted.emit(msg)
+                    self._finish_task("Lỗi đo cảm biến nền tối.")
+
+                w.finished_dark.connect(_on_dark_ok)
+                w.error_occurred.connect(_on_dark_err)
+                w.start()
+                return
+            self.error_emitted.emit(
+                "Ở chế độ Mạch ESP32 thật: hãy kết nối 2 máy Alice + Bob (hoặc cắm cảm biến Bob) rồi bấm Tự hiệu chuẩn."
+            )
+            return
+
+        # Che do Mo phong: do THAT qua VirtualBenchConfig (ADC_dark + 4 cap goc 0/90/45/135)
+        self._active_task = "calib"
+        self._auto_calib_cb = on_done_cb
+        self.busy_changed.emit(True, "Hiệu chuẩn môi trường")
+        self.pipeline_step_changed.emit(1, False)
+
+        saved_item = self.virtual_cfg.channel_item
+        steps = [
+            ("dark", 0, 0, "Đo nền tối môi trường..."),
+            ("pair", 0, 0, "Đo góc sáng 0° / 0°..."),
+            ("pair", 90, 0, "Đo góc tối 90° / 0°..."),
+            ("pair", 45, 45, "Đo góc sáng 45° / 45°..."),
+            ("pair", 135, 45, "Đo góc tối 135° / 45°..."),
+        ]
+        state = {"idx": 0, "dark": [], "samples": {}}
+
+        if self._auto_calib_timer is not None:
+            self._auto_calib_timer.stop()
+        tm = QTimer(self)
+        tm.setInterval(120)
+        self._auto_calib_timer = tm
+
+        def _step_virtual():
+            if self._active_task != "calib":
+                tm.stop()
+                self.virtual_cfg.channel_item = saved_item
+                return
+            i = state["idx"]
+            if i >= len(steps):
+                tm.stop()
+                self.virtual_cfg.channel_item = saved_item
+                dark_vals = state["dark"]
+                i_dark = round(float(statistics.median(dark_vals)), 2)
+                dark_sd = round(float(statistics.stdev(dark_vals)), 2) if len(dark_vals) > 1 else 0.0
+                self.i_dark_session = i_dark
+                self.dark_sd = dark_sd
+                self.dark_measured = True
+                new_cal = compute_quick_calib_2d(
+                    state["samples"],
+                    i_dark,
+                    wait_ms=self.wait_ms,
+                    existing_calib=self.calib_2d,
+                    laser_pwm=self.laser_pwm,
+                    dark_sd=dark_sd,
+                )
+                new_cal["source"] = f"virtual_real_calib:{self.virtual_cfg.ambient_mode}"
+                self.calib_2d = new_cal
+                adaptive = compute_adaptive_thresholds(i_dark, dark_sd, new_cal)
+                self.apply_calibrated_thresholds(adaptive, mark_calibrated=True)
+                analysis = analyze_environment(i_dark, dark_sd, new_cal)
+                self.calib_updated.emit(new_cal, analysis)
+                if self.is_connected():
+                    self._send_tcp({"type": "CALIB_SYNC", "calib_2d": new_cal})
+                self.progress_changed.emit(len(steps), len(steps), "Hiệu chuẩn xong!")
+                self.pipeline_step_changed.emit(1, False)
+                cb = self._auto_calib_cb
+                self._auto_calib_cb = None
+                self._finish_task(f"[Hiệu chuẩn] {adaptive['rationale']}")
+                if cb is not None:
+                    cb()
+                return
+
+            kind, a_deg, b_deg, label = steps[i]
+            self.virtual_cfg.channel_item = "clean"
+            self.progress_changed.emit(i + 1, len(steps), label)
+            if kind == "dark":
+                self.laser_pwm_changed.emit(0)
+                vals = [float(self.virtual_cfg.compute_adc(laser_on=False)) for _ in range(12)]
+                state["dark"] = vals
+                self.live_adc_sample.emit(int(round(vals[-1])))
+            else:
+                self.laser_pwm_changed.emit(self.laser_pwm)
+                self.angle_updated.emit("Alice", a_deg)
+                self.angle_updated.emit("Bob", b_deg)
+                vals = [float(self.virtual_cfg.compute_adc(alice_angle=a_deg, bob_angle=b_deg, laser_on=True)) for _ in range(4)]
+                state["samples"][(a_deg, b_deg)] = vals
+                self.live_adc_sample.emit(int(round(statistics.median(vals))))
+            state["idx"] += 1
+
+        tm.timeout.connect(_step_virtual)
+        tm.start()
+        _step_virtual()
 
     def set_dark_baseline(self, med: float, sd: float):
         self.i_dark_session = round(float(med), 2)
@@ -189,12 +343,15 @@ class HermexSessionController(QObject):
         laser_pwm: Optional[int] = None,
         broadcast: bool = True,
     ):
+        amb_changed = (ambient_mode != self.virtual_cfg.ambient_mode)
         self.virtual_cfg.ambient_mode = ambient_mode
         self.virtual_cfg.channel_item = channel_item
         if laser_pwm is not None:
             self.laser_pwm = max(0, min(255, int(laser_pwm)))
             self.virtual_cfg.laser_pwm = self.laser_pwm
             self.laser_pwm_changed.emit(self.laser_pwm)
+        if amb_changed and self.hw_mode == "virtual":
+            self.invalidate_env_calibration("Đã đổi ánh sáng phòng - cần hiệu chuẩn lại.")
         if broadcast and self.is_connected():
             self._send_tcp({
                 "type": "VIRTUAL_SYNC",
@@ -610,13 +767,17 @@ class HermexSessionController(QObject):
         if mtype == "CALIB_SYNC":
             new_cal = msg.get("calib_2d")
             if isinstance(new_cal, dict):
-                save_calib_2d(new_cal)
+                if self.hw_mode == "real":
+                    save_calib_2d(new_cal)
                 self.calib_2d = new_cal
                 if not self.dark_measured and "i_dark_cal" in new_cal:
                     self.i_dark_session = float(new_cal["i_dark_cal"])
-                analysis = analyze_environment(self.i_dark_session, self.dark_sd, self.calib_2d)
+                dark_sd = float(new_cal.get("dark_sd_cal", self.dark_sd))
+                adaptive = compute_adaptive_thresholds(self.i_dark_session, dark_sd, new_cal)
+                self.apply_calibrated_thresholds(adaptive, mark_calibrated=True)
+                analysis = analyze_environment(self.i_dark_session, dark_sd, self.calib_2d)
                 self.calib_updated.emit(self.calib_2d, analysis)
-                self.log_emitted.emit("[Hiệu chuẩn] Đã tự động đồng bộ calib_2d.json từ máy kia.")
+                self.log_emitted.emit("[Hiệu chuẩn] Đã đồng bộ bảng hiệu chuẩn môi trường từ máy kia.")
             return
 
         if mtype == "VIRTUAL_SYNC":
@@ -659,7 +820,7 @@ class HermexSessionController(QObject):
                     "direction": "in",
                     "sender": sender,
                     "mode": "secure",
-                    "text": "[Không giải mã được — máy này chưa có khóa BB84 hợp lệ]",
+                    "text": "[Không giải mã được - máy này chưa có khóa BB84 hợp lệ]",
                     "wire_preview": f"AES-256-GCM: {ct_short}",
                     "ts": ts,
                     "ok": False,
@@ -682,7 +843,7 @@ class HermexSessionController(QObject):
                     "direction": "in",
                     "sender": sender,
                     "mode": "secure",
-                    "text": f"[Từ chối giải mã AES-GCM — sai khóa hoặc gói tin bị sửa! ({e})]",
+                    "text": f"[Từ chối giải mã AES-GCM - sai khóa hoặc gói tin bị sửa! ({e})]",
                     "wire_preview": f"AES-256-GCM: {ct_short}",
                     "ts": ts,
                     "ok": False,
@@ -839,13 +1000,21 @@ class HermexSessionController(QObject):
     def _alice_on_calib_done(self, msg: dict):
         new_calib = msg.get("calib_2d")
         if isinstance(new_calib, dict):
-            save_calib_2d(new_calib)
+            if self.hw_mode == "real":
+                save_calib_2d(new_calib)
             self.calib_2d = new_calib
             self.i_dark_session = float(new_calib.get("i_dark_cal", self.i_dark_session))
-            analysis = analyze_environment(self.i_dark_session, self.dark_sd, self.calib_2d)
+            dark_sd = float(new_calib.get("dark_sd_cal", self.dark_sd))
+            adaptive = compute_adaptive_thresholds(self.i_dark_session, dark_sd, self.calib_2d)
+            self.apply_calibrated_thresholds(adaptive, mark_calibrated=True)
+            analysis = analyze_environment(self.i_dark_session, dark_sd, self.calib_2d)
             self.calib_updated.emit(self.calib_2d, analysis)
         self.pipeline_step_changed.emit(5, False)
-        self._finish_task("[Alice] Hoàn tất hiệu chuẩn đồng bộ 2 trạm và đã lưu calib_2d.json!")
+        cb = self._auto_calib_cb
+        self._auto_calib_cb = None
+        self._finish_task("[Alice] Hoàn tất hiệu chuẩn đồng bộ 2 trạm!")
+        if cb is not None:
+            cb()
 
     # ------------------------------------------------------------------
     # BB84 HARDWARE / VIRTUAL FLOW (HO TRO TAT/BAT LASER DOC ADC_dark -> ADC_light)
@@ -985,14 +1154,22 @@ class HermexSessionController(QObject):
                     wait_ms=self._calib_wait_ms,
                     existing_calib=self.calib_2d,
                     laser_pwm=self._session_laser_pwm,
+                    dark_sd=self.dark_sd,
                 )
-                save_calib_2d(new_calib)
+                if self.hw_mode == "real":
+                    save_calib_2d(new_calib)
                 self.calib_2d = new_calib
+                adaptive = compute_adaptive_thresholds(self.i_dark_session, self.dark_sd, new_calib)
+                self.apply_calibrated_thresholds(adaptive, mark_calibrated=True)
                 analysis = analyze_environment(self.i_dark_session, self.dark_sd, new_calib)
                 self.calib_updated.emit(new_calib, analysis)
                 self._send_tcp({"type": "CALIB_DONE", "calib_2d": new_calib})
                 self.pipeline_step_changed.emit(5, False)
-                self._finish_task("[Bob] Hoàn tất quét hiệu chuẩn & đã đồng bộ calib_2d.json sang Alice!")
+                cb = self._auto_calib_cb
+                self._auto_calib_cb = None
+                self._finish_task("[Bob] Hoàn tất quét hiệu chuẩn & đã đồng bộ sang Alice!")
+                if cb is not None:
+                    cb()
             return
 
         ang = self.bob_angles[r_idx]
@@ -1116,7 +1293,7 @@ class HermexSessionController(QObject):
 
         if status == "RED":
             self.pipeline_step_changed.emit(2, True)
-            self._revoke_key("Phát hiện bất thường phân cực (Eve) — Đèn Đỏ!")
+            self._revoke_key("Phát hiện bất thường phân cực (Eve) - Đèn Đỏ!")
             if case["code"] == "RED_EVE_22_5":
                 self.challenge_event.emit("red_eve_22_5")
             else:
@@ -1158,7 +1335,7 @@ class HermexSessionController(QObject):
 
         if status == "RED":
             self.pipeline_step_changed.emit(2, True)
-            self._revoke_key("Phát hiện bất thường phân cực (Eve) — Đèn Đỏ!")
+            self._revoke_key("Phát hiện bất thường phân cực (Eve) - Đèn Đỏ!")
             if case["code"] == "RED_EVE_22_5":
                 self.challenge_event.emit("red_eve_22_5")
             else:

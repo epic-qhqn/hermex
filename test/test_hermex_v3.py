@@ -399,6 +399,136 @@ class TestHermexV3(unittest.TestCase):
             if os.path.isfile(settings_tmp):
                 os.remove(settings_tmp)
 
+    def test_07_no_long_dashes_and_single_source_truth(self):
+        import pathlib
+        from Hermex_app.core.esp32_flasher import (
+            get_target_source_info,
+            inspect_flash_toolchain,
+            load_firmware_manifest,
+            scan_usb_serial_devices,
+        )
+        from Hermex_app.ui.firmware_dialog import Esp32FlasherDialog
+        from Hermex_app.ui.help_coach import StemMiniLabDialog
+        from Hermex_app.ui.quantum_cards import QUANTUM_CONCEPTS, QuantumFactCard
+
+        # 1. Khoa cung 0 dau gach dai (U+2014 / U+2013) trong Hermex_app/ va AGENTS.md
+        bad_files = []
+        for p in list(pathlib.Path(ROOT_DIR, "Hermex_app").rglob("*.py")) + [pathlib.Path(ROOT_DIR, "AGENTS.md")]:
+            txt = p.read_text(encoding="utf-8")
+            if "\u2014" in txt or "\u2013" in txt:
+                bad_files.append(str(p))
+        self.assertEqual(bad_files, [], f"Found forbidden long dashes in: {bad_files}")
+
+        # 2. Single Source of Truth cho firmware/
+        manifest = load_firmware_manifest()
+        self.assertIn("alice", manifest["targets"])
+        self.assertIn("bob", manifest["targets"])
+        for role in ("alice", "bob"):
+            info = get_target_source_info(role)
+            self.assertTrue(info["exists"], f"Missing .ino for {role}")
+            self.assertEqual(len(info["source_sha256"]), 64)
+        scan = scan_usb_serial_devices()
+        self.assertIn("ports", scan)
+        tc = inspect_flash_toolchain()
+        self.assertIn("arduino_cli_ok", tc)
+
+        # 3. Dialog Nap ESP32, Mini-Lab 5 tab & QuantumFactCard
+        self.assertGreaterEqual(len(QUANTUM_CONCEPTS), 6)
+        fl = Esp32FlasherDialog("Alice", "")
+        fl.show()
+        QCoreApplication.processEvents()
+        fl.close()
+
+        ml = StemMiniLabDialog({}, initial_tab=2, t_l_pct=78.0)
+        from PyQt6.QtWidgets import QTabWidget
+        self.assertEqual(ml.findChild(QTabWidget).count(), 5)
+        ml.show()
+        QCoreApplication.processEvents()
+        ml.close()
+
+        fc = QuantumFactCard()
+        fc._step(1)
+        self.assertEqual(fc.count_lbl.text(), f"2/{len(QUANTUM_CONCEPTS)}")
+
+    def test_08_real_adaptive_calib_and_multi_aspect_ui(self):
+        from Hermex_app.core.calibration import compute_adaptive_thresholds, measure_virtual_calib_2d
+
+        # 1. Hieu chuan that tren 3 moi truong ao -> nguong thich nghi thay doi hop ly + 5 kich ban dat 100%
+        vcfg = VirtualBenchConfig()
+        results_by_amb = {}
+        for amb in ("dark", "classroom", "hall"):
+            vcfg.ambient_mode = amb
+            cal, i_dark, dark_sd = measure_virtual_calib_2d(vcfg)
+            ad = compute_adaptive_thresholds(i_dark, dark_sd, cal)
+            results_by_amb[amb] = ad
+            self.assertGreaterEqual(ad["t_q"], 10.0)
+            self.assertLessEqual(ad["t_q"], 20.0)
+            self.assertGreaterEqual(ad["t_l"], 0.75)
+            self.assertLessEqual(ad["t_l"], 0.82)
+
+            # Kiem tra du 5 kich ban sau hieu chuan that
+            for item, exp_status in (
+                ("clean", "GREEN"),
+                ("plastic", "GREEN"),
+                ("obstacle", "YELLOW"),
+                ("eve_22.5", "RED"),
+                ("eve_45", "RED"),
+            ):
+                vcfg.channel_item = item
+                a_bits, a_bases, b_bases, b_bits, b_l, b_blk = [], [], [], [], [], []
+                for idx in range(72):
+                    ab = "+" if idx % 2 == 0 else "x"
+                    bb = ab
+                    bit = (idx // 2) % 2
+                    a_ang = (0 if bit == 0 else 90) if ab == "+" else (45 if bit == 0 else 135)
+                    b_ang = 0 if bb == "+" else 45
+                    adc = vcfg.compute_adc(alice_angle=a_ang, bob_angle=b_ang, laser_on=True)
+                    dec_bit, nl, blk = decode_bob_2d(adc, b_ang, i_dark, cal, t_block_override=float(ad["t_block"]))
+                    a_bits.append(bit)
+                    a_bases.append(ab)
+                    b_bases.append(bb)
+                    b_bits.append(dec_bit)
+                    b_l.append(nl)
+                    b_blk.append(blk)
+                met = calculate_qber_and_L(a_bits, b_bits, b_l, sample_ratio=0.50)
+                qber = float(met["qber_percent"])
+                mean_l = float(met["mean_L_bit0"])
+                blk_r = sum(b_blk) / len(b_blk)
+                st, _ = classify_channel(
+                    qber, mean_l, blk_r,
+                    t_q=float(ad["t_q"]), t_l=float(ad["t_l"]), t_block_l=float(ad["t_block"]),
+                )
+                self.assertEqual(st, exp_status, f"Amb={amb} item={item}: got {st} (Q={qber:.1f} L={mean_l:.2f})")
+
+        self.assertLess(results_by_amb["dark"]["t_q"], results_by_amb["hall"]["t_q"])
+
+        # 2. Mo app moi -> KHONG hien san so cung 15%/78%, chay hieu chuan that -> mo khoa + test 4 ty le man hinh
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
+            settings_tmp = tf.name
+        try:
+            win = MainWindow(initial_role="alice", settings_path=settings_tmp, initial_mode="learn")
+            win.show()
+            QCoreApplication.processEvents()
+            self.assertFalse(win.ctrl.env_calibrated)
+            self.assertNotIn("15%", win.sensor_summary_lbl.text())
+            self.assertNotIn("78%", win.kpi_l_sub.text())
+
+            win.btn_auto_calib.click()
+            self.assertTrue(_pump_until(lambda: win.ctrl.env_calibrated and not win.ctrl.is_busy(), timeout_s=5.0))
+            self.assertIn("Lỗi <=", win.sensor_summary_lbl.text())
+
+            for w_sz, h_sz in ((1024, 768), (1280, 720), (1366, 768), (1920, 1080)):
+                win.resize(w_sz, h_sz)
+                for tab_i in range(win.tabs.count()):
+                    win.tabs.setCurrentIndex(tab_i)
+                    QCoreApplication.processEvents()
+                    self.assertGreater(win.tabs.width(), 500)
+                    self.assertGreater(win.sidebar_card.width(), 200)
+            win.close()
+        finally:
+            if os.path.isfile(settings_tmp):
+                os.remove(settings_tmp)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

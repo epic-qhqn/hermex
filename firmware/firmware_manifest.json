@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "board_fqbn": "esp32:esp32:esp32c3:CDCOnBoot=cdc",
+  "board_package_url": "https://espressif.github.io/arduino-esp32/package_esp32_index.json",
+  "core": "esp32:esp32",
+  "libraries": [
+    "ESP32Servo"
+  ],
+  "baudrate": 115200,
+  "targets": {
+    "alice": {
+      "label": "Trạm phát Alice (Servo GPIO4 + Laser PWM GPIO3)",
+      "sketch_dir": "hermex_alice_esp32c3",
+      "sketch_file": "hermex_alice_esp32c3.ino",
+      "verify_cmd": "0\n",
+      "verify_prefix": "OK:"
+    },
+    "bob": {
+      "label": "Trạm thu Bob (Servo GPIO4 + Cảm biến LM393 GPIO1)",
+      "sketch_dir": "hermex_bob_esp32c3",
+      "sketch_file": "hermex_bob_esp32c3.ino",
+      "verify_cmd": "R\n",
+      "verify_prefix": "LDR:"
+    }
+  }
+}

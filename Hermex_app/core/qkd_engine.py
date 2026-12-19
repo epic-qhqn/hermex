@@ -163,10 +163,10 @@ def classify_channel(
 ) -> Tuple[str, str]:
     """Phan loai 3 trang thai: YELLOW (vat can), RED (bat thuong/Eve), GREEN (an toan)."""
     if (blocked_ratio_all >= t_block_ratio and mean_l_bit0 < 0.40) or mean_l_bit0 < t_block_l:
-        return "YELLOW", "VÀNG — Mất tín hiệu / Vật cản che tia"
+        return "YELLOW", "VÀNG - Mất tín hiệu / Vật cản che tia"
     if qber_percent > t_q or mean_l_bit0 < t_l:
-        return "RED", "ĐỎ — Bất thường phân cực (nghi ngờ Eve) · Đã hủy khóa"
-    return "GREEN", "XANH — Kênh truyền an toàn · Khóa sẵn sàng"
+        return "RED", "ĐỎ - Bất thường phân cực (nghi ngờ Eve) · Đã hủy khóa"
+    return "GREEN", "XANH - Kênh truyền an toàn · Khóa sẵn sàng"
 
 
 def identify_channel_case(
@@ -184,27 +184,27 @@ def identify_channel_case(
         if calib is None:
             return {
                 "code": "GREEN_NOCAL",
-                "title": "XANH — Kênh an toàn (chế độ dự phòng)",
+                "title": "XANH - Kênh an toàn (chế độ dự phòng)",
                 "hint": "Đã tạo khóa bí mật thành công! Khuyên mở Trợ lý Hiệu chuẩn (~6s) để độ chính xác cao nhất trong phòng học.",
             }
         return {
             "code": "GREEN_OK",
-            "title": "XANH — Kênh truyền an toàn",
+            "title": "XANH - Kênh truyền an toàn",
             "hint": "Tỷ lệ lỗi QBER thấp và độ sáng L đạt chuẩn. Khóa AES-256-GCM đã sẵn sàng để nhắn tin & gửi tệp mật!",
         }
     if status == "YELLOW":
         return {
             "code": "YELLOW_OBSTACLE",
-            "title": "VÀNG — Vật cản che ngang tia sáng",
+            "title": "VÀNG - Vật cản che ngang tia sáng",
             "hint": (
                 f"Ánh sáng tụt sâu (L = {mean_l * 100:.0f}%, mất tia {blocked_ratio * 100:.0f}%). "
-                "Hệ thống nhận diện đây là vật cản vô tình (tay/giấy) chứ không phải kính nghe lén Eve — hãy bỏ vật cản và chạy lại."
+                "Hệ thống nhận diện đây là vật cản vô tình (tay/giấy) chứ không phải kính nghe lén Eve - hãy bỏ vật cản và chạy lại."
             ),
         }
     if qber <= t_q and mean_l < t_l:
         return {
             "code": "RED_EVE_22_5",
-            "title": "ĐỎ — Phát hiện Eve tại góc điểm mù (~22,5°)",
+            "title": "ĐỎ - Phát hiện Eve tại góc điểm mù (~22,5°)",
             "hint": (
                 f"Dù QBER còn thấp ({qber:.1f}% ≤ {t_q:.1f}%), nhưng mức sáng L giảm còn {mean_l * 100:.0f}% < {t_l * 100:.0f}% "
                 "(do định luật Malus 2 lần: cos⁴(22,5°) ≈ 73%). Đã hủy khóa và chặn gửi tin mật!"
@@ -212,10 +212,10 @@ def identify_channel_case(
         }
     return {
         "code": "RED_EVE_POL",
-        "title": "ĐỎ — Phát hiện bất thường phân cực (nghi ngờ Eve)",
+        "title": "ĐỎ - Phát hiện bất thường phân cực (nghi ngờ Eve)",
         "hint": (
             f"QBER tăng cao ({qber:.1f}% > {t_q:.1f}%) hoặc sáng L = {mean_l * 100:.0f}%. "
-            "Tia sáng bị thay đổi góc phân cực trên đường truyền — đã hủy khóa ngay lập tức!"
+            "Tia sáng bị thay đổi góc phân cực trên đường truyền - đã hủy khóa ngay lập tức!"
         ),
     }
 

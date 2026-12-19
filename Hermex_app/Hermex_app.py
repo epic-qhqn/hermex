@@ -1,4 +1,4 @@
-"""Hermex Studio v3 — Ung dung PyQt6 mo phong QKD BB84 (2 may LAN, ESP32-C3 & Gia lap STEM).
+"""Hermex Studio v3 - Ung dung PyQt6 mo phong QKD BB84 (2 may LAN, ESP32-C3 & Gia lap STEM).
 
 Chay:
     py -3.14 Hermex_app/Hermex_app.py [--role alice|bob] [--mode learn|lab] [--settings path.json]
@@ -77,7 +77,7 @@ def _apply_light_palette(app: QApplication) -> None:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Hermex Studio v3 — He thong QKD BB84 (2 tram LAN)")
+    parser = argparse.ArgumentParser(description="Hermex Studio v3 - He thong QKD BB84 (2 tram LAN)")
     parser.add_argument("--role", choices=["alice", "bob"], default=None, help="Mo thang vai Alice hoac Bob")
     parser.add_argument("--mode", choices=["learn", "lab"], default="learn", help="Che do giao dien: learn (Hoc tap) hoac lab (Thi nghiem KHKT)")
     parser.add_argument("--settings", default=SETTINGS_PATH, help="Duong dan tep luu cau hinh JSON")

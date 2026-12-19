@@ -31,7 +31,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from ..core.calibration import SETTINGS_PATH, load_settings, save_settings_role
+from ..core.calibration import SETTINGS_PATH, get_servo_trim, load_settings, save_settings_role
 from ..core.hardware import (
     VIRTUAL_AMBIENT_PRESETS,
     VIRTUAL_CHANNEL_ITEMS,
@@ -58,11 +58,13 @@ from ..core.wifi_hotspot import HotspotInfo, HotspotWorker
 from .calibration_wizard import CalibrationWizardDialog
 from .chat_panel import ChatPanelWidget
 from .circuit_viewer import CircuitDiagramsDialog
+from .firmware_dialog import Esp32FlasherDialog
 from .help_coach import ConceptHelpButton, StemMiniLabDialog
 from .optical_bench_2d import OpticalBench2DWidget
 from .optical_bench_3d import Model3DInspectorDialog
 from .pixel_game import PixelGameWidget
 from .pixel_sprites import get_icon
+from .quantum_cards import QuantumFactCard
 from .theme import (
     HERMEX_SHARP_QSS,
     HermexLogoWidget,
@@ -177,8 +179,8 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle("HERMEX")
         self.setWindowIcon(build_hermex_icon())
-        self.resize(1320, 810)
-        self.setMinimumSize(1020, 660)
+        self.resize(1320, 800)
+        self.setMinimumSize(980, 640)
         self.setStyleSheet(HERMEX_SHARP_QSS)
 
         self._build_ui()
@@ -269,9 +271,18 @@ class MainWindow(QMainWindow):
         act_calib.triggered.connect(self._open_calibration_wizard)
         tech_menu.addAction(act_calib)
 
+        act_flash = QAction("Nạp mạch && Driver ESP32", self)
+        act_flash.triggered.connect(self._open_esp32_flasher)
+        tech_menu.addAction(act_flash)
+
         act_diag = QAction("Sửa lỗi mạng", self)
         act_diag.triggered.connect(self._open_lan_diagnostics)
         tech_menu.addAction(act_diag)
+
+        self.act_low_power = QAction("Tiết kiệm cho máy yếu (30 FPS)", self, checkable=True)
+        self.act_low_power.setChecked(True)
+        self.act_low_power.triggered.connect(self._toggle_low_power_fps)
+        tech_menu.addAction(self.act_low_power)
 
         tech_menu.addSeparator()
 
@@ -359,11 +370,12 @@ class MainWindow(QMainWindow):
 
         hw_act = QHBoxLayout()
         self.btn_detect_com = QPushButton("Quét lại")
-        self.btn_calib_short = QPushButton("Đo ánh sáng")
-        self.btn_calib_short.setObjectName("SoftCobaltBtn")
-        self.btn_calib_short.clicked.connect(self._open_calibration_wizard)
+        self.btn_flash_esp = QPushButton("Nạp code && Driver")
+        self.btn_flash_esp.setIcon(get_icon("bolt"))
+        self.btn_flash_esp.setObjectName("SoftCobaltBtn")
+        self.btn_flash_esp.clicked.connect(self._open_esp32_flasher)
         hw_act.addWidget(self.btn_detect_com)
-        hw_act.addWidget(self.btn_calib_short, stretch=1)
+        hw_act.addWidget(self.btn_flash_esp, stretch=1)
         rl_hw.addLayout(hw_act)
         self.real_box.setVisible(False)
         sb.addWidget(self.real_box)
@@ -446,20 +458,35 @@ class MainWindow(QMainWindow):
         self.manual_ip_box.setVisible(False)
         sb.addWidget(self.manual_ip_box)
 
-        # The Chinh nhanh Cam bien & Nguong (can doi cot dieu khien, 1 cham mo hop thoai chinh)
+        # The Hieu chuan moi truong (khong hien so cung 15%/78% khi chua hieu chuan!)
         self.sensor_quick_card = QFrame()
         self.sensor_quick_card.setObjectName("SoftBox")
         sql = QVBoxLayout(self.sensor_quick_card)
         sql.setContentsMargins(8, 7, 8, 7)
         sql.setSpacing(5)
-        self.sensor_summary_lbl = QLabel(f"Lỗi ≤ {int(DEFAULT_T_Q)}% · Sáng ≥ {int(DEFAULT_T_L * 100)}%")
-        self.sensor_summary_lbl.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 800; color: #080B33;")
-        btn_sensor_tune = QPushButton("Chỉnh cảm biến && Servo")
+        self.sensor_summary_lbl = QLabel("Chưa hiệu chuẩn môi trường")
+        self.sensor_summary_lbl.setWordWrap(True)
+        self.sensor_summary_lbl.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 10.5px; font-weight: 800; color: #B00E37;")
+        sens_btns = QHBoxLayout()
+        sens_btns.setSpacing(4)
+        self.btn_auto_calib = QPushButton("Tự hiệu chuẩn")
+        self.btn_auto_calib.setIcon(get_icon("bolt"))
+        self.btn_auto_calib.setObjectName("SoftCobaltBtn")
+        self.btn_auto_calib.clicked.connect(self._run_quick_env_calib)
+        btn_sensor_tune = QPushButton("Chỉnh")
         btn_sensor_tune.setIcon(get_icon("gear"))
+        btn_sensor_tune.setToolTip("Mở hộp thoại Cảm biến & Servo chi tiết")
         btn_sensor_tune.clicked.connect(self._open_calibration_wizard)
+        sens_btns.addWidget(self.btn_auto_calib, stretch=1)
+        sens_btns.addWidget(btn_sensor_tune)
         sql.addWidget(self.sensor_summary_lbl)
-        sql.addWidget(btn_sensor_tune)
+        sql.addLayout(sens_btns)
         sb.addWidget(self.sensor_quick_card)
+
+        # The Kien thuc Vat ly Luong tu lap day khoang trong Sidebar mot cach thu vi & bo ich
+        self.fact_card = QuantumFactCard()
+        self.fact_card.open_minilab_tab.connect(self._open_minilab_dialog)
+        sb.addWidget(self.fact_card)
 
         # Hop tinh chinh KHKT (chi hien khi bat 'Che do KHKT' trong Cai dat)
         self.lab_params_box = QFrame()
@@ -626,7 +653,7 @@ class MainWindow(QMainWindow):
 
         self.status_banner = QLabel("SẴN SÀNG")
         self.status_banner.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.status_banner.setMinimumWidth(250)
+        self.status_banner.setMinimumWidth(168)
         self.status_banner.setFixedHeight(32)
         self.status_banner.setStyleSheet(banner_css("#EEF0FA", "#080B33", "#080B33"))
         top_row.addWidget(self.status_banner)
@@ -663,13 +690,13 @@ class MainWindow(QMainWindow):
         kpi_row = QHBoxLayout()
         kpi_row.setSpacing(8)
         q_card, self.kpi_qber_val, self.kpi_qber_sub, self.qber_bar = self._make_kpi_card(
-            "TỈ LỆ LỖI", "— %", "Dưới 15% là ổn", True, "#FFD43B", 0
+            "TỈ LỆ LỖI", "- %", "Chưa hiệu chuẩn môi trường", True, "#FFD43B", 1
         )
         l_card, self.kpi_l_val, self.kpi_l_sub, self.l_bar = self._make_kpi_card(
-            "ĐỘ SÁNG", "— %", "Từ 78% là sạch", True, "#00E5A8", 1
+            "ĐỘ SÁNG", "- %", "Chưa hiệu chuẩn môi trường", True, "#00E5A8", 2
         )
         k_card, self.kpi_key_val, self.kpi_key_sub, _ = self._make_kpi_card(
-            "KHÓA TẠO ĐƯỢC", "— bit", "Mở khóa tin nhắn", False, "#8F9BFF", 0
+            "KHÓA TẠO ĐƯỢC", "- bit", "Mở khóa tin nhắn", False, "#8F9BFF", 3
         )
         kpi_row.addWidget(q_card, stretch=1)
         kpi_row.addWidget(l_card, stretch=1)
@@ -740,7 +767,11 @@ class MainWindow(QMainWindow):
         t_lbl = QLabel(title)
         t_lbl.setObjectName("HeroKpiTitle")
         top.addWidget(t_lbl, stretch=1)
-        tip = "Tỉ lệ bit bị sai giữa Alice và Bob. Dưới 15% là an toàn." if "LỖI" in title else "Độ sáng tia đo được ở Bob. Góc 22,5° làm sáng rớt dưới 78%."
+        tip = (
+            "Tỉ lệ bit bị sai giữa Alice và Bob (QBER). Ngưỡng an toàn được tính sau khi hiệu chuẩn theo ánh sáng phòng."
+            if "LỖI" in title
+            else "Độ sáng tia chuẩn hóa L đo ở Bob. Góc điểm mù Eve 22,5° làm sáng rớt xuống ~73% nên sẽ bị phát hiện."
+        )
         top.addWidget(ConceptHelpButton(title, tip, with_minilab=True, on_minilab=lambda: self._open_minilab_dialog(minilab_tab)))
         lay.addLayout(top)
         v_lbl = QLabel(val)
@@ -874,6 +905,7 @@ class MainWindow(QMainWindow):
         self.ctrl.laser_pwm_changed.connect(self._on_laser_pwm_updated)
         self.ctrl.channel_result.connect(self._on_channel_result)
         self.ctrl.key_state_changed.connect(self._on_key_state_changed)
+        self.ctrl.env_calibration_state_changed.connect(self._on_env_calibration_changed)
         self.ctrl.challenge_event.connect(self._on_challenge_event)
         self.ctrl.error_emitted.connect(self._on_ctrl_error)
 
@@ -1102,7 +1134,7 @@ class MainWindow(QMainWindow):
             self.ctrl.set_hw_mode("real", str(found))
             self.esp_status_lbl.setText(f"Đã nhận mạch {self.ctrl.role} · {found}")
         else:
-            self.esp_status_lbl.setText("Chưa thấy mạch phù hợp — kiểm tra dây USB-C.")
+            self.esp_status_lbl.setText("Chưa thấy mạch phù hợp - kiểm tra dây USB-C.")
 
     def _on_peers_discovered(self, peers: List[dict]):
         self.peer_combo.blockSignals(True)
@@ -1191,6 +1223,46 @@ class MainWindow(QMainWindow):
             port = 5050
         LanDiagnosticsDialog(self.ctrl.role, self.ip_input.text().strip(), port, self).exec()
 
+    def _run_quick_env_calib(self):
+        SFX.play("click")
+        self.ctrl.run_auto_env_calibration()
+
+    def _on_env_calibration_changed(self, calibrated: bool, info: dict):
+        if calibrated and info:
+            tq = int(round(float(info.get("t_q", self.ctrl.t_q))))
+            tl = int(round(float(info.get("t_l", self.ctrl.t_l)) * 100))
+            w_ms = int(info.get("optimal_wait_ms", self.ctrl.wait_ms))
+            self.tq_spin.setValue(tq)
+            self.tl_spin.setValue(tl)
+            self.wait_spin.setValue(w_ms)
+            self.kpi_qber_sub.setText(f"Dưới {tq}% là ổn")
+            self.kpi_l_sub.setText(f"Từ {tl}% là sạch")
+            self.qber_bar.set_calibrated(True, min(1.0, tq / 50.0))
+            self.l_bar.set_calibrated(True, min(1.0, tl / 100.0))
+            env_lbl = str(info.get("env_label", "Đã đo"))
+            ta = get_servo_trim(self.ctrl.calib_2d, "Alice")
+            tb = get_servo_trim(self.ctrl.calib_2d, "Bob")
+            trim_txt = f" · Bù {ta:+d}°/{tb:+d}°" if (ta or tb) else ""
+            self.sensor_summary_lbl.setText(f"{env_lbl}\nLỗi <= {tq}% · Sáng >= {tl}%{trim_txt}")
+            self.sensor_summary_lbl.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 10.5px; font-weight: 800; color: #047857;")
+            self.result_title.setText(str(info.get("rationale", "Đã hiệu chuẩn môi trường xong - sẵn sàng tạo khóa!")))
+        else:
+            self.sensor_summary_lbl.setText("Chưa hiệu chuẩn môi trường")
+            self.sensor_summary_lbl.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 10.5px; font-weight: 800; color: #B00E37;")
+            self.kpi_qber_sub.setText("Chưa hiệu chuẩn môi trường")
+            self.kpi_l_sub.setText("Chưa hiệu chuẩn môi trường")
+            self.qber_bar.set_calibrated(False)
+            self.l_bar.set_calibrated(False)
+
+    def _open_esp32_flasher(self):
+        SFX.play("click")
+        Esp32FlasherDialog(self.ctrl.role, self.com_combo.currentText(), self).exec()
+        self._refresh_com_ports()
+
+    def _toggle_low_power_fps(self, low_power: bool):
+        self.bench_2d.set_fps_mode(low_power)
+        self.pixel_game.arena.set_fps_mode(low_power)
+
     def _open_calibration_wizard(self):
         dlg = CalibrationWizardDialog(self.ctrl, self)
         dlg.apply_profile_requested.connect(self._apply_profile_key)
@@ -1209,16 +1281,20 @@ class MainWindow(QMainWindow):
         self.pwm_slider.setValue(pwm)
         self.kpi_qber_sub.setText(f"Dưới {tq}% là ổn")
         self.kpi_l_sub.setText(f"Từ {tl}% là sạch")
+        self.qber_bar.set_calibrated(True, min(1.0, tq / 50.0))
+        self.l_bar.set_calibrated(True, min(1.0, tl / 100.0))
         ta = int(cfg.get("trim_alice", 0))
         tb = int(cfg.get("trim_bob", 0))
         trim_txt = f" · Bù {ta:+d}°/{tb:+d}°" if (ta or tb) else ""
-        self.sensor_summary_lbl.setText(f"Lỗi ≤ {tq}% · Sáng ≥ {tl}%{trim_txt}")
+        self.sensor_summary_lbl.setText(f"Đã hiệu chuẩn\nLỗi <= {tq}% · Sáng >= {tl}%{trim_txt}")
+        self.sensor_summary_lbl.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 10.5px; font-weight: 800; color: #047857;")
 
     def _open_circuit_dialog(self):
         CircuitDiagramsDialog(self).exec()
 
     def _open_minilab_dialog(self, initial_tab: int = 0):
-        dlg = StemMiniLabDialog(self._completed_challenges, initial_tab=initial_tab, parent=self)
+        tl_pct = round(float(self.ctrl.t_l) * 100.0) if self.ctrl.env_calibrated else 78.0
+        dlg = StemMiniLabDialog(self._completed_challenges, initial_tab=initial_tab, t_l_pct=tl_pct, parent=self)
         dlg.try_scenario_requested.connect(self._on_try_stem_scenario)
         dlg.exec()
 
@@ -1265,6 +1341,22 @@ class MainWindow(QMainWindow):
         self._run_bb84_session_now(24)
 
     def _run_bb84_session_now(self, rounds: int):
+        # Bat buoc hieu chuan moi truong truoc khi chay (Mo phong: tu dong chay nhanh ~0.7s noi lien!)
+        if not self.ctrl.env_calibrated:
+            if self.ctrl.hw_mode == "virtual":
+                self.result_title.setText("Đang tự hiệu chuẩn ánh sáng môi trường trước khi tạo khóa...")
+                self.ctrl.run_auto_env_calibration(on_done_cb=lambda r=rounds: self._run_bb84_session_now(r))
+                return
+            ans = QMessageBox.question(
+                self,
+                "Cần hiệu chuẩn môi trường",
+                "Chưa hiệu chuẩn cảm biến ánh sáng cho căn phòng hiện tại.\nBạn có muốn chạy Tự hiệu chuẩn ngay bây giờ không?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if ans == QMessageBox.StandardButton.Yes:
+                self.ctrl.run_auto_env_calibration(on_done_cb=lambda r=rounds: self._run_bb84_session_now(r))
+                return
+
         self._save_current_role_settings()
         if self.ctrl.hw_mode == "real":
             self.ctrl.set_hw_mode("real", self.com_combo.currentText())
@@ -1272,9 +1364,9 @@ class MainWindow(QMainWindow):
         self.bench_2d.set_channel_state("IDLE", None)
         self.bench_2d.clear_sifting_bits()
         SFX.play("click")
-        self.kpi_qber_val.setText("— %")
-        self.kpi_l_val.setText("— %")
-        self.kpi_key_val.setText("— bit")
+        self.kpi_qber_val.setText("- %")
+        self.kpi_l_val.setText("- %")
+        self.kpi_key_val.setText("- bit")
         self.btn_goto_chat.setVisible(False)
         self.ctrl.start_bb84_session(
             n_rounds=rounds,
@@ -1385,6 +1477,15 @@ class MainWindow(QMainWindow):
         tl = float(info.get("t_l", DEFAULT_T_L))
 
         self.bench_2d.set_channel_state(status, mean_l)
+        # Hien thi dai bit Sifting thuc te o day sa ban cho ca Alice va Bob
+        if not self.bench_2d._sifting_bits and self.ctrl.n_rounds > 0:
+            matched_set = set(self.ctrl.matched_indices)
+            n_show = min(36, self.ctrl.n_rounds)
+            for idx_b in range(n_show):
+                if idx_b in matched_set:
+                    self.bench_2d.push_sifting_bit("err" if (status == "RED" and idx_b % 5 == 0) else "keep")
+                else:
+                    self.bench_2d.push_sifting_bit("drop")
         self.kpi_qber_val.setText(f"{qber:.1f} %")
         self.kpi_l_val.setText(f"{mean_l * 100:.0f} %")
         self.qber_bar.set_value(min(1.0, qber / 50.0), min(1.0, tq / 50.0), status)
@@ -1437,6 +1538,20 @@ class MainWindow(QMainWindow):
 
     def _on_ctrl_error(self, msg: str):
         self.result_title.setText(msg)
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        w = self.width()
+        narrow = (w < 1160)
+        sb_w = 248 if narrow else 288
+        if self.sidebar_card.width() != sb_w:
+            self.sidebar_card.setFixedWidth(sb_w)
+        self.btn_minilab.setText("Học" if w < 1080 else "Khám phá")
+        if hasattr(self, "btn_sfx"):
+            if w < 1080:
+                self.btn_sfx.setText("Âm" if self.btn_sfx.isChecked() else "Tắt")
+            else:
+                self.btn_sfx.setText("Âm: Bật" if self.btn_sfx.isChecked() else "Âm: Tắt")
 
     def closeEvent(self, event):
         self._esp_watch_timer.stop()

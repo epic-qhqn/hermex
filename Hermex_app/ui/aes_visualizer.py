@@ -1,10 +1,11 @@
 """San khau minh hoa truc quan qua trinh Ma hoa AES-256-GCM (3 chang + anh nhieu tuyet byte that + Pixel Eve)."""
 import os
 import random
+import time
 from typing import Optional
 
 import numpy as np
-from PyQt6.QtCore import QRectF, Qt, QTimer
+from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer
 from PyQt6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
@@ -44,14 +45,16 @@ class _AesStageCanvas(QWidget):
         self._noise_pix: Optional[QPixmap] = None
         self._phase: float = 0.0      # 0..1 hoat anh bay qua 3 chang
         self._anim_tick: int = 0
+        self._last_t: float = time.perf_counter()
         self._eve_msg: str = "Chờ tín hiệu đi qua Wi-Fi..."
 
         self._timer = QTimer(self)
-        self._timer.setInterval(40)
+        self._timer.setInterval(33)
         self._timer.timeout.connect(self._step)
 
     def showEvent(self, ev):
         super().showEvent(ev)
+        self._last_t = time.perf_counter()
         if not self._timer.isActive():
             self._timer.start()
 
@@ -95,9 +98,12 @@ class _AesStageCanvas(QWidget):
         self.update()
 
     def _step(self):
+        now = time.perf_counter()
+        dt = min(0.05, max(0.005, now - self._last_t))
+        self._last_t = now
         self._anim_tick = (self._anim_tick + 1) % 60
         if self._phase < 1.0:
-            self._phase = min(1.0, self._phase + 0.045)
+            self._phase = min(1.0, self._phase + 0.95 * dt)
             self.update()
         elif self._anim_tick % 12 == 0:
             self.update()
@@ -130,17 +136,18 @@ class _AesStageCanvas(QWidget):
         x2 = x1 + box_w + gap
         x3 = x2 + box_w + gap
 
-        # Mui ten giua 3 o + hat du lieu chay doc mui ten khi dang truyen
+        # Mui ten can giua chinh xac trong gap + hat du lieu chay doc truc mui ten
         p.setPen(QPen(QColor("#FFD43B"), 2.2))
         my = y0 + box_h * 0.5
-        for idx_a, ax in enumerate((x1 + box_w + 4.0, x2 + box_w + 4.0)):
-            p.drawLine(int(ax), int(my), int(ax + gap - 10.0), int(my))
-            p.drawLine(int(ax + gap - 14.0), int(my - 5.0), int(ax + gap - 8.0), int(my))
-            p.drawLine(int(ax + gap - 14.0), int(my + 5.0), int(ax + gap - 8.0), int(my))
+        for idx_a, ax in enumerate((x1 + box_w + 5.0, x2 + box_w + 5.0)):
+            ax_end = ax + gap - 10.0
+            p.drawLine(QPointF(ax, my), QPointF(ax_end, my))
+            p.drawLine(QPointF(ax_end - 5.0, my - 5.0), QPointF(ax_end, my))
+            p.drawLine(QPointF(ax_end - 5.0, my + 5.0), QPointF(ax_end, my))
             if self._mode != "idle" and self._phase < 1.0:
                 u = max(0.0, min(1.0, (self._phase * 2.0) - idx_a))
                 if 0.0 < u < 1.0:
-                    px = ax + (gap - 10.0) * u
+                    px = ax + (ax_end - ax) * u
                     p.fillRect(QRectF(px - 3.0, my - 3.0, 6.0, 6.0), QColor("#00E5A8" if self._mode != "plain" else "#FF2E55"))
 
         # Ve 3 the

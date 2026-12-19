@@ -243,6 +243,7 @@ def compute_quick_calib_2d(
     wait_ms: int = DEFAULT_WAIT_MS,
     existing_calib: Optional[dict] = None,
     laser_pwm: int = DEFAULT_LASER_PWM,
+    dark_sd: float = 0.0,
 ) -> dict:
     amap = dict(ALICE_ANGLE_MAP)
     if alice_map:
@@ -322,11 +323,113 @@ def compute_quick_calib_2d(
         "static_threshold_net": round(static_thr_net, 2),
         "optimal_wait_ms": int(wait_ms),
         "laser_pwm": int(max(0, min(255, laser_pwm))),
-        "t_q": float(DEFAULT_T_Q),
-        "t_l": float(DEFAULT_T_L),
-        "t_block": float(DEFAULT_T_BLOCK),
+        "dark_sd_cal": round(float(dark_sd), 2),
     })
+    adaptive = compute_adaptive_thresholds(i_dark_cal, dark_sd, merged)
+    merged["t_q"] = float(adaptive["t_q"])
+    merged["t_l"] = float(adaptive["t_l"])
+    merged["t_block"] = float(adaptive["t_block"])
+    merged["optimal_wait_ms"] = int(adaptive["optimal_wait_ms"])
+    merged["env_label"] = str(adaptive["env_label"])
+    merged["env_rationale"] = str(adaptive["rationale"])
     return merged
+
+
+def compute_adaptive_thresholds(
+    i_dark: float,
+    dark_sd: float = 0.0,
+    calib: Optional[dict] = None,
+) -> Dict[str, object]:
+    """Tinh nguong dong (t_q, t_l, t_block, wait_ms) truc tiep tu so lieu quang hoc vua do."""
+    per = (calib or {}).get("per_bob_angle", {}) if isinstance(calib, dict) else {}
+    spans = [float(v.get("col_span_net", v.get("i_ref_net", 0.0))) for v in per.values()]
+    leaks = [float(v.get("leakage_pct", 0.0)) for v in per.values()]
+    span_min = min(spans) if spans else 0.0
+    leak_max = max(leaks) if leaks else 0.0
+
+    dark_bright_factor = max(0.0, min(1.0, (3650.0 - float(i_dark)) / 1400.0))
+    sd_factor = max(0.0, min(1.0, float(dark_sd) / 28.0))
+    if span_min > 0.0:
+        contrast_penalty = max(0.0, min(1.0, (2400.0 - span_min) / 1800.0))
+        leak_penalty = max(0.0, min(1.0, (leak_max - 4.0) / 18.0))
+        stress = 0.35 * dark_bright_factor + 0.30 * sd_factor + 0.25 * contrast_penalty + 0.10 * leak_penalty
+    else:
+        stress = 0.55 * dark_bright_factor + 0.45 * sd_factor
+
+    t_q = round(max(10.0, min(20.0, 11.0 + stress * 8.0)), 1)
+    # Giu t_l luon trong [0.75, 0.82] de bat chac goc diem mu Eve 22.5 deg va khong bao nham nhua trong
+    t_l = round(max(0.75, min(0.82, 0.82 - stress * 0.07)), 2)
+    t_block = round(max(0.20, min(0.28, 0.21 + stress * 0.06)), 2)
+
+    if stress <= 0.28:
+        env_label = "Phòng tối / Ánh sáng chuẩn"
+        wait_ms = 200
+    elif stress <= 0.62:
+        env_label = "Phòng học có đèn"
+        wait_ms = 250
+    else:
+        env_label = "Hội trường sáng / Nhiễu cao"
+        wait_ms = 300
+
+    if span_min > 0.0:
+        rationale = (
+            f"Đo thực tế: nền tối {i_dark:.0f} ADC (SD {dark_sd:.1f}), tương phản {span_min:.0f} ADC, "
+            f"rò sáng {leak_max:.1f}% -> QBER <= {t_q:.0f}%, Sáng >= {t_l * 100:.0f}%, Chặn vật cản < {t_block * 100:.0f}%."
+        )
+    else:
+        rationale = (
+            f"Đo nền tối thực tế: {i_dark:.0f} ADC (SD {dark_sd:.1f}) -> "
+            f"đề xuất QBER <= {t_q:.0f}%, Sáng >= {t_l * 100:.0f}% (khuyên quét đủ 2 trạm để đo tương phản 2D)."
+        )
+
+    return {
+        "t_q": t_q,
+        "t_l": t_l,
+        "t_block": t_block,
+        "optimal_wait_ms": wait_ms,
+        "env_label": env_label,
+        "rationale": rationale,
+        "span_min": round(span_min, 1),
+        "leak_max": round(leak_max, 1),
+        "i_dark": round(float(i_dark), 1),
+        "dark_sd": round(float(dark_sd), 2),
+    }
+
+
+def measure_virtual_calib_2d(
+    virtual_cfg,
+    samples_per_pair: int = 4,
+    dark_samples: int = 12,
+    existing_calib: Optional[dict] = None,
+) -> Tuple[dict, float, float]:
+    """Hieu chuan that tren Sa ban Ao (VirtualBenchConfig): do ADC_dark + 4 cap goc sang/toi qua cung ham 2D."""
+    saved_item = virtual_cfg.channel_item
+    try:
+        virtual_cfg.channel_item = "clean"
+        dark_vals = [float(virtual_cfg.compute_adc(laser_on=False)) for _ in range(max(6, dark_samples))]
+        i_dark = round(float(statistics.median(dark_vals)), 2)
+        dark_sd = round(float(statistics.stdev(dark_vals)), 2) if len(dark_vals) > 1 else 0.0
+
+        samples: Dict[Tuple[int, int], List[float]] = {}
+        for a_deg, b_deg in ((0, 0), (90, 0), (45, 45), (135, 45)):
+            vals = [
+                float(virtual_cfg.compute_adc(alice_angle=a_deg, bob_angle=b_deg, laser_on=True))
+                for _ in range(max(2, samples_per_pair))
+            ]
+            samples[(a_deg, b_deg)] = vals
+
+        calib = compute_quick_calib_2d(
+            samples,
+            i_dark,
+            wait_ms=DEFAULT_WAIT_MS,
+            existing_calib=existing_calib,
+            laser_pwm=virtual_cfg.laser_pwm,
+            dark_sd=dark_sd,
+        )
+        calib["source"] = f"virtual_real_calib:{virtual_cfg.ambient_mode}"
+        return calib, i_dark, dark_sd
+    finally:
+        virtual_cfg.channel_item = saved_item
 
 
 def analyze_environment(
@@ -359,7 +462,7 @@ def analyze_environment(
     if span_min < 180.0:
         grade = "bad"
         profile = "harsh"
-        title = "Tín hiệu tương phản yếu — Cần kiểm tra tia laser"
+        title = "Tín hiệu tương phản yếu - Cần kiểm tra tia laser"
         summary = f"Độ chênh sáng/tối nhỏ ({span_min:.0f} ADC). Có thể tia laser lệch khỏi tâm phễu đen hoặc đèn phòng chiếu thẳng vào đầu thu."
         tips.append("Xoay 2 vít Yaw/Pitch trên đế Laser Kinematic để đưa chấm đỏ vào chính giữa phễu LDR.")
         tips.append("Tránh ánh đèn chiếu trực tiếp vào miệng phễu, sau đó chạy quét lại.")

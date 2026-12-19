@@ -245,8 +245,8 @@ VIRTUAL_AMBIENT_PRESETS = {
 VIRTUAL_CHANNEL_ITEMS = [
     ("clean",    "Đường truyền sạch (Đèn Xanh)"),
     ("plastic",  "Tấm nhựa trong không phân cực (Đối chứng · Xanh)"),
-    ("obstacle", "Vật cản đục — Tay / Giấy che tia (Đèn Vàng)"),
-    ("eve_22.5", "Kính nghe lén Eve 22,5° — Góc điểm mù (Đèn Đỏ)"),
+    ("obstacle", "Vật cản đục - Tay / Giấy che tia (Đèn Vàng)"),
+    ("eve_22.5", "Kính nghe lén Eve 22,5° - Góc điểm mù (Đèn Đỏ)"),
     ("eve_45",   "Kính nghe lén Eve 45° (Đèn Đỏ)"),
     ("eve_67.5", "Kính nghe lén Eve 67,5° (Đèn Đỏ)"),
     ("eve_90",   "Kính nghe lén Eve 90° (Đèn Đỏ)"),
@@ -333,12 +333,14 @@ class DarkMeasureWorker(QThread):
         port: str,
         samples: int = 15,
         virtual_cfg: Optional[VirtualBenchConfig] = None,
+        servo_trim: int = 0,
         parent=None,
     ):
         super().__init__(parent)
         self.port = port
         self.samples = samples
         self.virtual_cfg = virtual_cfg
+        self.servo_trim = max(-15, min(15, int(servo_trim)))
 
     def run(self):
         if self.virtual_cfg is not None:
@@ -381,11 +383,13 @@ class LiveLdrMonitorWorker(QThread):
         self,
         port: str,
         virtual_cfg: Optional[VirtualBenchConfig] = None,
+        servo_trim: int = 0,
         parent=None,
     ):
         super().__init__(parent)
         self.port = port
         self.virtual_cfg = virtual_cfg
+        self.servo_trim = max(-15, min(15, int(servo_trim)))
         self._stop_flag = False
 
     def stop(self):
