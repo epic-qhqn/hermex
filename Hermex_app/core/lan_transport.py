@@ -225,15 +225,24 @@ class PersistentTcpWorker(QThread):
     connected = pyqtSignal(str)
     status_note = pyqtSignal(str)
     ping_updated = pyqtSignal(float)  # RTT ms
+    link_stats_updated = pyqtSignal(float, float)  # ema_rtt_ms, jitter_ms
     message_received = pyqtSignal(dict, int)
     error_occurred = pyqtSignal(str)
     disconnected = pyqtSignal()
 
-    def __init__(self, role: str, bind_or_target_ip: str, port: int, parent=None):
+    def __init__(
+        self,
+        role: str,
+        bind_or_target_ip: str,
+        port: int,
+        parent=None,
+        connect_timeout_s: float = 25.0,
+    ):
         super().__init__(parent)
         self.role = role
         self.ip = bind_or_target_ip
         self.port = int(port)
+        self.connect_timeout_s = max(5.0, float(connect_timeout_s))
         self._sock: Optional[socket.socket] = None
         self._server_sock: Optional[socket.socket] = None
         self._connecting_sock: Optional[socket.socket] = None
@@ -241,6 +250,9 @@ class PersistentTcpWorker(QThread):
         self._stop_event = threading.Event()
         self._send_lock = threading.Lock()
         self._last_ping_sent: float = 0.0
+        self._ema_rtt_ms: float = 0.0
+        self._last_rtt_ms: float = 0.0
+        self._jitter_ms: float = 0.0
 
     @staticmethod
     def _tune_socket(sock: socket.socket) -> None:
@@ -271,9 +283,12 @@ class PersistentTcpWorker(QThread):
         return self._running and self._sock is not None
 
     def _heartbeat_loop(self) -> None:
+        # Gui ngay 1 goi ping dau tien sau khi noi de som co so lieu RTT bu tre mang
+        first_wait = 0.25
         while self._running and not self._stop_event.is_set() and self._sock is not None:
-            if self._stop_event.wait(3.0):
+            if self._stop_event.wait(first_wait):
                 break
+            first_wait = 3.0
             if not self._running or self._sock is None:
                 break
             self._last_ping_sent = time.monotonic()
@@ -308,11 +323,11 @@ class PersistentTcpWorker(QThread):
                 self._sock.settimeout(None)
                 self._tune_socket(self._sock)
             else:
-                deadline = time.monotonic() + 25.0
+                deadline = time.monotonic() + self.connect_timeout_s
                 notified = False
                 while self._running:
                     cli = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                    cli.settimeout(2.0)
+                    cli.settimeout(2.5)
                     self._connecting_sock = cli
                     try:
                         cli.connect((self.ip, self.port))
@@ -375,7 +390,16 @@ class PersistentTcpWorker(QThread):
                     sent_ts = float(msg.get("ts", 0.0))
                     if sent_ts > 0:
                         rtt_ms = max(0.2, (time.monotonic() - sent_ts) * 1000.0)
+                        if self._ema_rtt_ms <= 0.0:
+                            self._ema_rtt_ms = rtt_ms
+                            self._jitter_ms = 0.0
+                        else:
+                            delta = abs(rtt_ms - self._last_rtt_ms)
+                            self._ema_rtt_ms = 0.7 * self._ema_rtt_ms + 0.3 * rtt_ms
+                            self._jitter_ms = 0.75 * self._jitter_ms + 0.25 * delta
+                        self._last_rtt_ms = rtt_ms
                         self.ping_updated.emit(round(rtt_ms, 1))
+                        self.link_stats_updated.emit(round(self._ema_rtt_ms, 1), round(self._jitter_ms, 1))
                     continue
 
                 if self._running:

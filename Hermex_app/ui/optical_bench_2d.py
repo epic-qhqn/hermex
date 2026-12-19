@@ -62,6 +62,7 @@ class OpticalBench2DWidget(QWidget):
 
     photon_hit_bob = pyqtSignal(int, str, int, bool)  # angle_deg, basis, bit, eve_tinted
     slot_clicked = pyqtSignal(str)  # khi user click truc tiep vao khe giua
+    component_clicked = pyqtSignal(str)  # laser | alice | slot | bob | ldr
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -100,6 +101,15 @@ class OpticalBench2DWidget(QWidget):
         self._sifting_bits: List[str] = []  # "keep" | "drop" | "err" (toi da 36 o)
         self._bg_cache: Optional[QPixmap] = None
         self._last_tick_t: float = time.perf_counter()
+
+        # Lop truc quan hoa D4 + B3 (khong dung them QTimer rieng)
+        self._adc_pairs: List[tuple] = []  # (adc_light, adc_dark), toi da 28 mau
+        self._lan_packets: List[dict] = []  # {t: 0..1, dir: 1|-1, tag: str, col: str}
+        self._calib_banner_text: str = ""
+        self._calib_banner_prog: float = -1.0  # -1 = an
+        self._part_rects: dict = {}
+        self._hover_part: str = ""
+        self._pinned_part: str = ""
 
         self._timer = QTimer(self)
         self._timer.setInterval(33)  # mac dinh 30 FPS tiet kiem CPU, muot theo dt thuc
@@ -149,6 +159,36 @@ class OpticalBench2DWidget(QWidget):
 
     def clear_sifting_bits(self):
         self._sifting_bits.clear()
+        self.update()
+
+    def push_adc_pair(self, adc_light: int, adc_dark: int):
+        """Them 1 cap mau ADC_light / ADC_dark cho bieu do dao dong mini ben trong 2D."""
+        self._adc_pairs.append((max(0, min(4095, int(adc_light))), max(0, min(4095, int(adc_dark)))))
+        if len(self._adc_pairs) > 28:
+            self._adc_pairs = self._adc_pairs[-28:]
+        self.update()
+
+    def clear_adc_samples(self):
+        self._adc_pairs.clear()
+        self.update()
+
+    def push_lan_packet(self, kind: str):
+        """Ban 1 goi tin nho tren duong truyen Wi-Fi/LAN phia tren de tach bach voi tia quang."""
+        meta = {
+            "CALIB": ("Hiệu chuẩn", 1, "#38BDF8"),
+            "BASE": ("Cơ sở +/×", -1, "#FFD43B"),
+            "SIFT": ("Sifting", 1, "#00E5A8"),
+            "PARITY": ("Parity", 1, "#8F9BFF"),
+            "AES": ("AES-256", 1, "#00E5A8"),
+        }.get(str(kind).upper(), (str(kind), 1, "#FFD43B"))
+        self._lan_packets.append({"t": 0.0, "label": meta[0], "dir": meta[1], "col": meta[2]})
+        if len(self._lan_packets) > 2:
+            self._lan_packets = self._lan_packets[-2:]
+        self.update()
+
+    def set_calib_banner(self, text: str, progress: float = -1.0):
+        self._calib_banner_text = text or ""
+        self._calib_banner_prog = float(progress)
         self.update()
 
     def set_laser_pwm(self, pwm: int):
@@ -346,23 +386,57 @@ class OpticalBench2DWidget(QWidget):
             self._dial_pulse_b = max(0.0, self._dial_pulse_b - 2.8 * dt)
             dirty = True
 
+        if self._lan_packets:
+            alive_pk = []
+            for pk in self._lan_packets:
+                pk["t"] += 0.85 * dt
+                if pk["t"] < 1.0:
+                    alive_pk.append(pk)
+            self._lan_packets = alive_pk
+            dirty = True
+
         if dirty:
             self.update()
 
     # ------------------------------------------------------------------
-    # TUONG TAC CHUOT LEN KHE GIUA
+    # TUONG TAC CHUOT LEN TUNG BO PHAN SA BAN (D3)
     # ------------------------------------------------------------------
+    def _hit_part(self, pos) -> str:
+        for name in ("slot", "alice", "bob", "laser", "ldr"):
+            r = self._part_rects.get(name)
+            if r is not None and r.contains(pos):
+                return name
+        return ""
+
+    def leaveEvent(self, ev):
+        if self._hover_part or self._hover_slot:
+            self._hover_part = ""
+            self._hover_slot = False
+            self.update()
+        super().leaveEvent(ev)
+
     def mouseMoveEvent(self, ev):
-        over = self._slot_rect.contains(ev.position())
-        if over != self._hover_slot:
-            self._hover_slot = over
-            self.setCursor(Qt.CursorShape.PointingHandCursor if over else Qt.CursorShape.ArrowCursor)
+        part = "" if self._game_mode else self._hit_part(ev.position())
+        over_slot = self._slot_rect.contains(ev.position())
+        if part != self._hover_part or over_slot != self._hover_slot:
+            self._hover_part = part
+            self._hover_slot = over_slot
+            self.setCursor(Qt.CursorShape.PointingHandCursor if part else Qt.CursorShape.ArrowCursor)
             self.update()
         super().mouseMoveEvent(ev)
 
     def mousePressEvent(self, ev):
-        if ev.button() == Qt.MouseButton.LeftButton and self._slot_rect.contains(ev.position()):
-            self.slot_clicked.emit(self._channel_item)
+        if ev.button() == Qt.MouseButton.LeftButton:
+            if self._slot_rect.contains(ev.position()):
+                self._pinned_part = ""
+                self.slot_clicked.emit(self._channel_item)
+                self.component_clicked.emit("slot")
+            elif not self._game_mode:
+                part = self._hit_part(ev.position())
+                self._pinned_part = "" if (part == self._pinned_part) else part
+                if part:
+                    self.component_clicked.emit(part)
+                self.update()
         super().mousePressEvent(ev)
 
     # ------------------------------------------------------------------
@@ -516,6 +590,43 @@ class OpticalBench2DWidget(QWidget):
         p.setPen(QPen(QColor("#475569"), 1.0))
         p.setBrush(QColor("#1E293B"))
         p.drawRect(QRectF(20.0, h - 14.0, w - 40.0, 7.0))
+
+        # Khung 2 tram doc lap DT-7009C + duong kenh LAN/Wi-Fi phia tren (D1 - 0% CPU moi frame!)
+        if not self._game_mode and h >= 210 and w >= 500:
+            box_top = 42.0
+            box_bot = h - 38.0
+            box_h = max(90.0, box_bot - box_top)
+            alice_box = QRectF(12.0, box_top, w * 0.40 - 12.0, box_h)
+            bob_box = QRectF(w * 0.60, box_top, w * 0.40 - 12.0, box_h)
+
+            p.setBrush(QColor(176, 14, 55, 16))
+            p.setPen(QPen(QColor(255, 77, 109, 105), 1.2, Qt.PenStyle.DashLine))
+            p.drawRect(alice_box)
+
+            p.setBrush(QColor(31, 47, 191, 18))
+            p.setPen(QPen(QColor(96, 165, 250, 115), 1.2, Qt.PenStyle.DashLine))
+            p.drawRect(bob_box)
+
+            p.setFont(QFont("JetBrains Mono", 7, QFont.Weight.Bold))
+            p.setPen(QColor(255, 143, 163, 190))
+            lbl_a = "HỘP ALICE · DT-7009C #1 · ESP32 (GPIO3/4)" if w >= 720 else "HỘP ALICE · DT-7009C #1"
+            p.drawText(QRectF(alice_box.x() + 6, box_top + 4, alice_box.width() - 12, 14), Qt.AlignmentFlag.AlignLeft, lbl_a)
+
+            p.setPen(QColor(147, 197, 253, 200))
+            lbl_b = "HỘP BOB · DT-7009C #2 · ESP32 (GPIO1/4)" if w >= 720 else "HỘP BOB · DT-7009C #2"
+            p.drawText(QRectF(bob_box.x() + 6, box_top + 4, bob_box.width() - 12, 14), Qt.AlignmentFlag.AlignRight, lbl_b)
+
+            # Kenh mang co dien Wi-Fi / LAN noi ngang phia tren 2 hop (tach biet voi tia quang!)
+            lan_y = box_top + 9.0
+            lan_x1 = alice_box.right() + 6.0
+            lan_x2 = bob_box.left() - 6.0
+            if lan_x2 > lan_x1 + 24.0:
+                p.setPen(QPen(QColor(255, 212, 59, 130), 1.4, Qt.PenStyle.DotLine))
+                p.drawLine(QPointF(lan_x1, lan_y), QPointF(lan_x2, lan_y))
+                p.setFont(QFont("Be Vietnam Pro", 7, QFont.Weight.Bold))
+                p.setPen(QColor(255, 212, 59, 210))
+                p.drawText(QRectF(lan_x1 - 24, lan_y + 3, (lan_x2 - lan_x1) + 48, 14), Qt.AlignmentFlag.AlignCenter, "Wi-Fi / LAN (chỉ gửi cơ sở)")
+
         p.end()
         self._bg_cache = pm
         return pm
@@ -782,6 +893,34 @@ class OpticalBench2DWidget(QWidget):
             p.setPen(ldr_col)
             p.drawText(QRectF(x_ldr - 38.0, cy + 36.0, 88.0, 16.0), Qt.AlignmentFlag.AlignCenter, f"Sáng {self._mean_l * 100:.0f}%")
 
+        # Luu vung hit-test cho hover/click xem thong so (D3)
+        self._part_rects = {
+            "laser": QRectF(x_laser - 28.0, cy - 22.0, 50.0, 46.0),
+            "alice": QRectF(x_alice - rad, cy - rad, rad * 2.0, rad * 2.0),
+            "slot": QRectF(x_mid - 20.0, cy - 40.0, 40.0, 80.0),
+            "bob": QRectF(x_bob - rad, cy - rad, rad * 2.0, rad * 2.0),
+            "ldr": QRectF(x_ldr - 16.0, cy - 22.0, 46.0, 46.0),
+        }
+
+        # Tia tach 2 nhanh 50/50 ngay tai kinh Bob khi lech co so (D2 - chong chap luong tu)
+        if (
+            not self._game_mode
+            and not blocked
+            and self._target_alice_deg is not None
+            and self._target_bob_deg is not None
+        ):
+            a_b = "+" if (int(round(self._target_alice_deg)) % 180) in (0, 90) else "×"
+            b_b = "+" if (int(round(self._target_bob_deg)) % 180) in (0, 90) else "×"
+            if a_b != b_b:
+                sp_pen = QPen(QColor(255, 212, 59, 170), 1.6, Qt.PenStyle.DashLine)
+                p.setPen(sp_pen)
+                p.drawLine(QPointF(x_bob + rad * 0.55, cy), QPointF(x_bob + rad + 26.0, cy - 30.0))
+                p.drawLine(QPointF(x_bob + rad * 0.55, cy), QPointF(x_bob + rad + 26.0, cy + 30.0))
+                p.setFont(QFont("JetBrains Mono", 7, QFont.Weight.Bold))
+                p.setPen(QColor("#FFD43B"))
+                p.drawText(QRectF(x_bob + rad + 10.0, cy - 46.0, 42.0, 14.0), Qt.AlignmentFlag.AlignCenter, "50%")
+                p.drawText(QRectF(x_bob + rad + 10.0, cy + 32.0, 42.0, 14.0), Qt.AlignmentFlag.AlignCenter, "50%")
+
         # Ve cac hat photon trong Che do Game (t=0 -> x_alice, t=0.72 -> x_bob, t=1.0 -> x_ldr)
         if self._game_mode and self._game_photons:
             for ph in self._game_photons:
@@ -861,6 +1000,66 @@ class OpticalBench2DWidget(QWidget):
                 p.setPen(QColor("#9AA6E0"))
                 p.drawText(QRectF(22, by - 2, 160, 12), Qt.AlignmentFlag.AlignLeft, "Sifting: Xanh giữ · Xám bỏ")
 
+        # Bieu do song ADC mini (ADC_dark vs ADC_light) o goc duoi phai (D2)
+        if not self._game_mode and self._adc_pairs and h >= 225 and w >= 660:
+            aw, ah = 148.0, 26.0
+            ax, ay = w - aw - 18.0, h - 43.0
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.fillRect(QRectF(ax, ay, aw, ah), QColor(5, 9, 34, 232))
+            p.setPen(QPen(QColor("#2E3BA8"), 1.2))
+            p.drawRect(QRectF(ax, ay, aw, ah))
+            n_p = len(self._adc_pairs)
+            step_x = (aw - 6.0) / max(1, 28)
+            for idx_a, (al, adk) in enumerate(self._adc_pairs):
+                px = ax + 3.0 + (28 - n_p + idx_a) * step_x
+                hy_d = max(2.0, (adk / 4095.0) * (ah - 6.0))
+                hy_l = max(2.0, (al / 4095.0) * (ah - 6.0))
+                p.fillRect(QRectF(px, ay + ah - 3.0 - hy_d, max(2.0, step_x - 1.2), 2.0), QColor("#FFD43B"))
+                bar_col = QColor("#00E5A8") if abs(adk - al) > 350 else QColor("#FF4D6D")
+                p.fillRect(QRectF(px, ay + ah - 3.0 - hy_l, max(2.0, step_x - 1.2), max(2.0, hy_l * 0.65)), bar_col)
+            p.setFont(QFont("JetBrains Mono", 6, QFont.Weight.Bold))
+            p.setPen(QColor("#CBD5FF"))
+            p.drawText(QRectF(ax + 4, ay + 1, aw - 8, 10), Qt.AlignmentFlag.AlignLeft, "ADC (Sáng/Tối)")
+
+        # Goi tin Wi-Fi/LAN bay qua kenh mang phia tren (D1 - chi hien nhan goi moi nhat tranh de chu)
+        if not self._game_mode and self._lan_packets and self._calib_banner_prog < 0.0 and h >= 210 and w >= 500:
+            lan_y = 51.0
+            lan_x1 = w * 0.40 + 6.0
+            lan_x2 = w * 0.60 - 6.0
+            if lan_x2 > lan_x1 + 24.0:
+                latest_idx = len(self._lan_packets) - 1
+                for idx_pk, pk in enumerate(self._lan_packets):
+                    u = pk["t"] if pk["dir"] > 0 else (1.0 - pk["t"])
+                    px = lan_x1 + (lan_x2 - lan_x1) * u
+                    col_pk = QColor(pk["col"])
+                    p.fillRect(QRectF(px - 4.0, lan_y - 4.0, 8.0, 8.0), col_pk)
+                    p.setBrush(Qt.BrushStyle.NoBrush)
+                    p.setPen(QPen(QColor("#080B33"), 1.0))
+                    p.drawRect(QRectF(px - 4.0, lan_y - 4.0, 8.0, 8.0))
+                    if idx_pk == latest_idx:
+                        p.setFont(QFont("JetBrains Mono", 7, QFont.Weight.Bold))
+                        p.setPen(col_pk)
+                        p.drawText(QRectF(px - 46.0, lan_y - 18.0, 92.0, 12.0), Qt.AlignmentFlag.AlignCenter, pk["label"])
+
+        # Banner tien trinh Hieu chuan truc tiep tren 2D (B3 - reset brush de giu nen navy sac net!)
+        if not self._game_mode and self._calib_banner_prog >= 0.0 and self._calib_banner_text:
+            bw = min(w - 40.0, 356.0)
+            bx = (w - bw) * 0.5
+            by = 36.0
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.fillRect(QRectF(bx, by, bw, 30.0), QColor("#080B33"))
+            p.fillRect(QRectF(bx + 2.0, by + 24.0, max(0.0, (bw - 4.0) * min(1.0, self._calib_banner_prog)), 4.0), QColor("#00E5A8"))
+            p.setPen(QPen(QColor("#FFD43B"), 1.8))
+            p.drawRect(QRectF(bx, by, bw, 30.0))
+            p.setFont(QFont("JetBrains Mono", 8, QFont.Weight.Bold))
+            p.setPen(QColor("#FFD43B"))
+            p.drawText(QRectF(bx + 8.0, by + 2.0, bw - 16.0, 21.0), Qt.AlignmentFlag.AlignCenter, self._calib_banner_text)
+
+        # The thong so khi hover/click vao tung linh kien (D3)
+        active_part = self._hover_part or self._pinned_part
+        if not self._game_mode and active_part and active_part in self._part_rects:
+            self._draw_part_tooltip(p, w, h, active_part, self._part_rects[active_part])
+
         # Chop vien canh bao khi bat duoc Eve / sap bay
         if self._flash_alpha > 0.01 and self._flash_col is not None:
             fc = QColor(self._flash_col)
@@ -870,3 +1069,41 @@ class OpticalBench2DWidget(QWidget):
             p.drawRect(QRectF(4.0, 4.0, w - 8.0, h - 8.0))
 
         p.end()
+
+    def _draw_part_tooltip(self, p: QPainter, w: float, h: float, part: str, rect: QRectF):
+        if part == "laser":
+            title = "Laser đỏ SYD1230 (650 nm)"
+            desc = f"Điều khiển NPN 2SC1815 · GPIO3\nPWM hiện tại: {self._laser_pwm}/255"
+        elif part == "alice":
+            deg_s = f"{int(round(self._target_alice_deg))}°" if self._target_alice_deg is not None else "Chờ"
+            title = "Kính phân cực Alice"
+            desc = f"Servo MG996R · GPIO4 · Góc: {deg_s}\n+ (0°/90°) · × (45°/135°)"
+        elif part == "slot":
+            title = "Khe giữa (kênh truyền)"
+            desc = "Bấm vào đây để đổi nhanh:\nKênh sạch / Tay che / Eve 22,5° / 45°"
+        elif part == "bob":
+            deg_s = f"{int(round(self._target_bob_deg))}°" if self._target_bob_deg is not None else "Chờ"
+            title = "Kính đo phân cực Bob"
+            desc = f"Servo MG996R · GPIO4 · Góc: {deg_s}\nBước xoay mềm 5° / 18ms"
+        else:
+            l_s = f"{self._mean_l * 100:.0f}%" if self._mean_l is not None else "Chờ đo"
+            title = "Cảm biến quang LM393"
+            desc = f"AO -> GPIO1 (ADC 12-bit)\nMức sáng chuẩn hóa L: {l_s}"
+
+        tw, th = 218.0, 50.0
+        tx = max(8.0, min(w - tw - 8.0, rect.center().x() - tw * 0.5))
+        ty = rect.top() - th - 10.0
+        if ty < 34.0:
+            ty = min(h - th - 16.0, rect.bottom() + 12.0)
+
+        box = QRectF(tx, ty, tw, th)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.fillRect(box, QColor("#080B33"))
+        p.setPen(QPen(QColor("#FFD43B"), 1.8))
+        p.drawRect(box)
+        p.setFont(QFont("Be Vietnam Pro", 8, QFont.Weight.Bold))
+        p.setPen(QColor("#FFD43B"))
+        p.drawText(QRectF(tx + 7, ty + 4, tw - 14, 16), Qt.AlignmentFlag.AlignLeft, title)
+        p.setFont(QFont("JetBrains Mono", 7))
+        p.setPen(QColor("#E2E8F0"))
+        p.drawText(QRectF(tx + 7, ty + 20, tw - 14, 28), Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap, desc)
