@@ -409,7 +409,14 @@ class TestHermexV3(unittest.TestCase):
         )
         from Hermex_app.ui.firmware_dialog import Esp32FlasherDialog
         from Hermex_app.ui.help_coach import StemMiniLabDialog
-        from Hermex_app.ui.quantum_cards import QUANTUM_CONCEPTS, QuantumFactCard
+        from Hermex_app.ui.quantum_cards import (
+            CHANNEL_CURIOSITY_PROMPTS,
+            CURIOSITY_QUIZZES,
+            CURRICULUM_BRIDGE,
+            QUANTUM_CONCEPTS,
+            REAL_EXPERIMENTS_SUMMARY,
+            QuantumFactCard,
+        )
 
         # 1. Khoa cung 0 dau gach dai (U+2014 / U+2013) trong Hermex_app/ va AGENTS.md
         bad_files = []
@@ -432,8 +439,18 @@ class TestHermexV3(unittest.TestCase):
         tc = inspect_flash_toolchain()
         self.assertIn("arduino_cli_ok", tc)
 
-        # 3. Dialog Nap ESP32, Mini-Lab 5 tab & QuantumFactCard
-        self.assertGreaterEqual(len(QUANTUM_CONCEPTS), 6)
+        # 3. Dialog Nap ESP32, Mini-Lab 5 tab & QuantumFactCard 3 tang
+        self.assertEqual(len(QUANTUM_CONCEPTS), 8)
+        for c in QUANTUM_CONCEPTS:
+            self.assertTrue(str(c.get("hook", "")).strip())
+            self.assertTrue(str(c.get("plain", "")).strip())
+            self.assertTrue(str(c.get("science", "")).strip())
+        self.assertEqual(len(CURRICULUM_BRIDGE), 5)
+        self.assertEqual(len(CURIOSITY_QUIZZES), 4)
+        self.assertEqual(len(CHANNEL_CURIOSITY_PROMPTS), 3)
+        self.assertEqual(len(REAL_EXPERIMENTS_SUMMARY["calibration_before_after"]), 3)
+        self.assertEqual(len(REAL_EXPERIMENTS_SUMMARY["five_scenarios"]), 5)
+
         fl = Esp32FlasherDialog("Alice", "")
         fl.show()
         QCoreApplication.processEvents()
@@ -447,8 +464,13 @@ class TestHermexV3(unittest.TestCase):
         ml.close()
 
         fc = QuantumFactCard()
+        self.assertEqual(fc.explored_count(), 0)
+        self.assertIn("Đố bạn:", fc.body_lbl.text())
+        fc.btn_flip.click()
+        self.assertEqual(fc.explored_count(), 1)
+        self.assertEqual(fc.btn_flip.text(), "Tìm hiểu sâu")
         fc._step(1)
-        self.assertEqual(fc.count_lbl.text(), f"2/{len(QUANTUM_CONCEPTS)}")
+        self.assertTrue(fc.count_lbl.text().startswith(f"2/{len(QUANTUM_CONCEPTS)}"))
 
     def test_08_real_adaptive_calib_and_multi_aspect_ui(self):
         from Hermex_app.core.calibration import compute_adaptive_thresholds, measure_virtual_calib_2d

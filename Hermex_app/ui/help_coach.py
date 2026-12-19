@@ -1,4 +1,4 @@
-"""Nut '?' giai thich nhanh va Mini-Lab STEM 5 tab (QKD & BB84, Chong chap & Malus, Diem mu 22.5, AES, Thu thach)."""
+"""Nut '?' giai thich nhanh va Mini-Lab STEM 5 tab (Tu SGK den BB84, Chong chap & Malus, Diem mu 22.5, AES + Doan nhanh, Thu thach)."""
 import math
 from typing import Dict
 
@@ -7,6 +7,7 @@ from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import (
     QDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QMessageBox,
@@ -18,7 +19,13 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from .quantum_cards import HONEST_SCIENCE_NOTE, get_concept
+from .quantum_cards import (
+    CURIOSITY_QUIZZES,
+    CURRICULUM_BRIDGE,
+    HONEST_SCIENCE_NOTE,
+    REAL_EXPERIMENTS_SUMMARY,
+    get_concept,
+)
 
 
 class ConceptHelpButton(QPushButton):
@@ -54,8 +61,8 @@ class _MalusVectorCanvas(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumHeight(130)
-        self.setMaximumHeight(150)
+        self.setMinimumHeight(120)
+        self.setMaximumHeight(140)
         self._a_deg = 45
         self._b_deg = 0
 
@@ -73,14 +80,14 @@ class _MalusVectorCanvas(QWidget):
         p.drawRect(QRectF(1, 1, w - 2, h - 2))
 
         cx, cy = w * 0.28, h * 0.52
-        r = min(46.0, h * 0.36)
+        r = min(44.0, h * 0.36)
         p.setPen(QPen(QColor("#334299"), 1.5))
         p.drawEllipse(QPointF(cx, cy), r, r)
         p.setPen(QPen(QColor(150, 168, 255, 65), 1.0, Qt.PenStyle.DashLine))
         p.drawLine(QPointF(cx - r, cy), QPointF(cx + r, cy))
         p.drawLine(QPointF(cx, cy - r), QPointF(cx, cy + r))
 
-        # Vector Bob (xanh ngoc) & Vector Alice (vang/do)
+        # Vector Bob (xanh ngoc) & Vector Alice (vang)
         for deg, col, wd in ((self._b_deg, "#00E5A8", 2.5), (self._a_deg, "#FFD43B", 3.2)):
             rad = math.radians(deg)
             dx, dy = math.sin(rad) * (r - 5), -math.cos(rad) * (r - 5)
@@ -94,18 +101,18 @@ class _MalusVectorCanvas(QWidget):
         bw = w * 0.42
         p.setFont(QFont("Be Vietnam Pro", 9, QFont.Weight.Bold))
         p.setPen(QColor("#FFFFFF"))
-        p.drawText(QRectF(bx, 14, bw, 20), Qt.AlignmentFlag.AlignLeft, f"Cường độ qua kính Bob: {pct:.1f}%")
-        bar_rect = QRectF(bx, 40, bw, 22)
+        p.drawText(QRectF(bx, 12, bw, 20), Qt.AlignmentFlag.AlignLeft, f"Cường độ qua kính Bob: {pct:.1f}%")
+        bar_rect = QRectF(bx, 36, bw, 20)
         p.fillRect(bar_rect, QColor("#111952"))
         fill_col = "#00E5A8" if pct >= 85 else ("#FF2E55" if pct <= 15 else "#FFD43B")
-        p.fillRect(QRectF(bx, 40, bw * (pct / 100.0), 22), QColor(fill_col))
+        p.fillRect(QRectF(bx, 36, bw * (pct / 100.0), 20), QColor(fill_col))
         p.setPen(QPen(QColor("#FFFFFF"), 1.5))
         p.drawRect(bar_rect)
 
         p.setFont(QFont("JetBrains Mono", 8, QFont.Weight.Bold))
         p.setPen(QColor("#CBD5FF"))
         p.drawText(
-            QRectF(bx, 72, bw, 46),
+            QRectF(bx, 66, bw, 46),
             Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap,
             f"Alice (vàng): {self._a_deg}° | Bob (xanh): {self._b_deg}°\n"
             f"Δθ = {d}° -> cos²({d}°) = {pct:.1f}%",
@@ -118,8 +125,8 @@ class _EveCurveCanvas(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumHeight(130)
-        self.setMaximumHeight(150)
+        self.setMinimumHeight(120)
+        self.setMaximumHeight(140)
         self._eve_deg = 22.5
         self._t_l_pct = 78.0
 
@@ -147,7 +154,7 @@ class _EveCurveCanvas(QWidget):
         p.setPen(QColor("#00E5A8"))
         p.drawText(QRectF(w - 132, max(2.0, yl - 16), 118, 15), Qt.AlignmentFlag.AlignRight, f"Ngưỡng L {self._t_l_pct:.0f}%")
 
-        # Ve 2 duong cong cos^4 cho co so + va co so x, va trung binh L
+        # Ve duong cong trung binh L theo goc nghe len
         path = QPainterPath()
         for i in range(91):
             deg = float(i)
@@ -185,14 +192,14 @@ class _EveCurveCanvas(QWidget):
 
 
 class StemMiniLabDialog(QDialog):
-    """Popup Mini-Lab 5 tab chuan khoa hoc: QKD/BB84, Chong chap/Malus, Eve 22.5, AES, 4 Thu thach."""
+    """Popup Mini-Lab 5 tab theo mo hinh 3 tang: Tu SGK den BB84, Malus, Eve 22.5, AES + Doan nhanh, Thu thach."""
 
     try_scenario_requested = pyqtSignal(str)
 
     def __init__(self, completed: Dict[str, bool], initial_tab: int = 0, t_l_pct: float = 78.0, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Khám phá Vật lý Lượng tử & Mini-Lab STEM")
-        self.resize(820, 580)
+        self.resize(840, 600)
         self._completed = completed
         self._t_l_pct = t_l_pct
 
@@ -202,11 +209,11 @@ class StemMiniLabDialog(QDialog):
 
         tabs = QTabWidget()
         tabs.setObjectName("WorkspaceTabs")
-        tabs.addTab(self._build_qkd_bb84_tab(), "1. QKD && BB84")
+        tabs.addTab(self._build_qkd_bb84_tab(), "1. SGK -> BB84")
         tabs.addTab(self._build_malus_tab(), "2. Chồng chập && Malus")
-        tabs.addTab(self._build_eve225_tab(), "3. Điểm mù Eve 22,5°")
-        tabs.addTab(self._build_aes_chain_tab(), "4. BB84 + AES-256")
-        tabs.addTab(self._build_challenges_tab(), "5. 4 Thử thách")
+        tabs.addTab(self._build_eve225_tab(), "3. Điểm mù 22,5°")
+        tabs.addTab(self._build_aes_chain_tab(), "4. AES && Đoán nhanh")
+        tabs.addTab(self._build_challenges_tab(), "5. Thử thách")
         tabs.setCurrentIndex(max(0, min(4, initial_tab)))
         lay.addWidget(tabs, stretch=1)
 
@@ -226,12 +233,58 @@ class StemMiniLabDialog(QDialog):
         bl.setContentsMargins(10, 8, 10, 8)
         bl.setSpacing(4)
         t = QLabel(title)
-        t.setStyleSheet("font-weight: 800; font-size: 13px; color: #080B33;")
+        t.setStyleSheet("font-weight: 800; font-size: 12.5px; color: #080B33;")
         b = QLabel(body)
         b.setWordWrap(True)
-        b.setStyleSheet("font-size: 12px; color: #1E2447; line-height: 1.35;")
+        b.setStyleSheet("font-size: 11.5px; color: #1E2447;")
         bl.addWidget(t)
         bl.addWidget(b)
+        return box
+
+    def _tiered_concept_card(self, concept: Dict[str, object], accent: str) -> QFrame:
+        """The kien thuc 3 tang: mac dinh hien 'plain' de doc, co nut mo 'science'."""
+        box = QFrame()
+        box.setObjectName("LightCard")
+        box.setStyleSheet(f"QFrame#LightCard {{ border-left: 4px solid {accent}; }}")
+        bl = QVBoxLayout(box)
+        bl.setContentsMargins(10, 8, 10, 8)
+        bl.setSpacing(4)
+
+        top = QHBoxLayout()
+        t = QLabel(str(concept["title"]))
+        t.setStyleSheet("font-weight: 800; font-size: 12.5px; color: #080B33;")
+        btn_more = QPushButton("Xem công thức / sâu hơn")
+        btn_more.setCheckable(True)
+        btn_more.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_more.setStyleSheet(
+            "QPushButton { background: #EEF1FC; color: #080B33; border: 1.5px solid #080B33; "
+            "padding: 2px 8px; font-size: 10.5px; font-weight: 700; }"
+            "QPushButton:checked { background: #080B33; color: #FFD43B; }"
+        )
+        top.addWidget(t)
+        top.addStretch(1)
+        top.addWidget(btn_more)
+        bl.addLayout(top)
+
+        plain_lbl = QLabel(str(concept["plain"]))
+        plain_lbl.setWordWrap(True)
+        plain_lbl.setStyleSheet("font-size: 11.5px; color: #1E2447;")
+        bl.addWidget(plain_lbl)
+
+        sci_lbl = QLabel(str(concept["science"]))
+        sci_lbl.setWordWrap(True)
+        sci_lbl.setVisible(False)
+        sci_lbl.setStyleSheet(
+            "background: #F4F6FF; color: #080B33; border: 1px solid #C5CCF0; "
+            "padding: 6px 8px; font-size: 11px;"
+        )
+        bl.addWidget(sci_lbl)
+
+        def _toggle(checked: bool):
+            sci_lbl.setVisible(checked)
+            btn_more.setText("Thu gọn" if checked else "Xem công thức / sâu hơn")
+
+        btn_more.toggled.connect(_toggle)
         return box
 
     def _build_qkd_bb84_tab(self) -> QWidget:
@@ -242,24 +295,82 @@ class StemMiniLabDialog(QDialog):
         lay = QVBoxLayout(w)
         lay.setContentsMargins(10, 10, 10, 10)
         lay.setSpacing(8)
-        c1 = get_concept("why_qkd")
-        c2 = get_concept("bb84")
-        c3 = get_concept("no_cloning")
-        lay.addWidget(self._info_box(str(c1["title"]), str(c1["detail"]), "#B00E37"))
-        lay.addWidget(self._info_box(str(c2["title"]), str(c2["detail"]), "#1F2FBF"))
-        lay.addWidget(self._info_box(str(c3["title"]), str(c3["detail"]), "#00A87A"))
+
+        # Dai ket noi 5 cap lop SGK THCS -> THPT -> Luong tu
+        bridge_box = QFrame()
+        bridge_box.setObjectName("HeroChamber")
+        bl = QVBoxLayout(bridge_box)
+        bl.setContentsMargins(10, 8, 10, 8)
+        bl.setSpacing(6)
+
+        hdr = QLabel("Từ kiến thức sách giáo khoa đến HERMEX (bấm từng bậc lớp để xem liên kết):")
+        hdr.setWordWrap(True)
+        hdr.setStyleSheet("color: #FFD43B; font-size: 11.5px; font-weight: 800;")
+        bl.addWidget(hdr)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(5)
+        grade_btns = []
+
+        detail_row = QHBoxLayout()
+        detail_row.setSpacing(8)
+        detail_lbl = QLabel("")
+        detail_lbl.setWordWrap(True)
+        detail_lbl.setStyleSheet("color: #FFFFFF; font-size: 11.5px;")
+        btn_try = QPushButton("Thử ngay trên sa bàn")
+        btn_try.setObjectName("SoftCobaltBtn")
+        btn_try.setCursor(Qt.CursorShape.PointingHandCursor)
+        detail_row.addWidget(detail_lbl, stretch=1)
+        detail_row.addWidget(btn_try)
+
+        state = {"action": "clean"}
+
+        def _select_grade(idx: int):
+            item = CURRICULUM_BRIDGE[idx]
+            state["action"] = item["action"]
+            detail_lbl.setText(f"[{item['grade']} - {item['topic']}] {item['link']}")
+            for j, b in enumerate(grade_btns):
+                if j == idx:
+                    b.setStyleSheet(
+                        "background: #FFD43B; color: #080B33; border: 1.5px solid #080B33; "
+                        "padding: 4px 6px; font-size: 10.5px; font-weight: 800;"
+                    )
+                else:
+                    b.setStyleSheet(
+                        "background: #141C73; color: #DCE2FF; border: 1.5px solid #3948B8; "
+                        "padding: 4px 6px; font-size: 10.5px; font-weight: 700;"
+                    )
+
+        for i, item in enumerate(CURRICULUM_BRIDGE):
+            gb = QPushButton(item["grade"].replace("&", "&&"))
+            gb.setCursor(Qt.CursorShape.PointingHandCursor)
+            gb.clicked.connect(lambda _=False, idx=i: _select_grade(idx))
+            grade_btns.append(gb)
+            btn_row.addWidget(gb, stretch=1)
+
+        btn_try.clicked.connect(lambda: (self.try_scenario_requested.emit(state["action"]), self.accept()))
+        bl.addLayout(btn_row)
+        bl.addLayout(detail_row)
+        _select_grade(2)  # Mac dinh highlight Vat ly 11 (Phan cuc & Malus)
+        lay.addWidget(bridge_box)
+
+        lay.addWidget(self._tiered_concept_card(get_concept("why_qkd"), "#B00E37"))
+        lay.addWidget(self._tiered_concept_card(get_concept("bb84"), "#1F2FBF"))
+        lay.addWidget(self._tiered_concept_card(get_concept("no_cloning"), "#00A87A"))
         lay.addStretch(1)
         sc.setWidget(w)
         return sc
 
     def _build_malus_tab(self) -> QWidget:
+        sc = QScrollArea()
+        sc.setWidgetResizable(True)
+        sc.setFrameShape(QFrame.Shape.NoFrame)
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(10, 10, 10, 10)
-        lay.setSpacing(8)
+        lay.setSpacing(7)
 
-        c_sup = get_concept("superposition")
-        lay.addWidget(self._info_box(str(c_sup["title"]), str(c_sup["detail"]), "#FFD43B"))
+        lay.addWidget(self._tiered_concept_card(get_concept("superposition"), "#FFD43B"))
 
         viz = _MalusVectorCanvas()
         lay.addWidget(viz)
@@ -276,14 +387,14 @@ class StemMiniLabDialog(QDialog):
         res.setWordWrap(True)
         res.setStyleSheet(
             "background: #080B33; color: #FFD43B; border: 2px solid #080B33; "
-            "padding: 8px 10px; font-family: 'JetBrains Mono', monospace; font-weight: 700;"
+            "padding: 6px 10px; font-family: 'JetBrains Mono', monospace; font-weight: 700; font-size: 11px;"
         )
 
         p_row = QHBoxLayout()
         for t, a, b in (
             ("0° vs 0° (Bit 0)", 0, 0),
             ("90° vs 0° (Bit 1)", 90, 0),
-            ("45° vs 0° (Chồng chập 50/50)", 45, 0),
+            ("45° vs 0° (50/50)", 45, 0),
             ("135° vs 45° (Bit 1)", 135, 45),
         ):
             btn = QPushButton(t)
@@ -296,6 +407,39 @@ class StemMiniLabDialog(QDialog):
         lay.addWidget(sl_b)
         lay.addLayout(p_row)
         lay.addWidget(res)
+
+        # Hop so sanh 2 cot: Laser co dien vs Photon don le
+        cmp_box = QFrame()
+        cmp_box.setObjectName("LightCard")
+        cmp_box.setStyleSheet("QFrame#LightCard { border-left: 4px solid #1F2FBF; }")
+        cl = QVBoxLayout(cmp_box)
+        cl.setContentsMargins(10, 8, 10, 8)
+        cl.setSpacing(5)
+        c_lvp = get_concept("laser_vs_photon")
+        ct = QLabel(str(c_lvp["title"]))
+        ct.setStyleSheet("font-weight: 800; font-size: 12px; color: #080B33;")
+        cl.addWidget(ct)
+
+        grid = QGridLayout()
+        grid.setSpacing(6)
+        left_lbl = QLabel(
+            "Laser đỏ HERMEX (cổ điển)\n"
+            "- Chùm nhiều photon cùng lúc, dễ quan sát.\n"
+            "- Minh họa đúng quy tắc góc BB84 và Malus."
+        )
+        left_lbl.setWordWrap(True)
+        left_lbl.setStyleSheet("background: #EEF1FC; color: #080B33; border: 1.5px solid #080B33; padding: 6px; font-size: 11px;")
+        right_lbl = QLabel(
+            "Nguồn photon đơn (QKD thực thụ)\n"
+            "- Phát từng hạt đơn lẻ, không thể tách bớt tia.\n"
+            "- Chặn đứng cả kiểu nghe lén rút rất ít ánh sáng."
+        )
+        right_lbl.setWordWrap(True)
+        right_lbl.setStyleSheet("background: #FFF9DB; color: #080B33; border: 1.5px solid #080B33; padding: 6px; font-size: 11px;")
+        grid.addWidget(left_lbl, 0, 0)
+        grid.addWidget(right_lbl, 0, 1)
+        cl.addLayout(grid)
+        lay.addWidget(cmp_box)
 
         def _upd():
             a, b = sl_a.value(), sl_b.value()
@@ -314,16 +458,20 @@ class StemMiniLabDialog(QDialog):
         sl_a.valueChanged.connect(_upd)
         sl_b.valueChanged.connect(_upd)
         _upd()
-        return w
+        lay.addStretch(1)
+        sc.setWidget(w)
+        return sc
 
     def _build_eve225_tab(self) -> QWidget:
+        sc = QScrollArea()
+        sc.setWidgetResizable(True)
+        sc.setFrameShape(QFrame.Shape.NoFrame)
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(10, 10, 10, 10)
-        lay.setSpacing(8)
+        lay.setSpacing(7)
 
-        c_m = get_concept("malus_225")
-        lay.addWidget(self._info_box(str(c_m["title"]), str(c_m["detail"]), "#FF2E55"))
+        lay.addWidget(self._tiered_concept_card(get_concept("malus_225"), "#FF2E55"))
 
         curve = _EveCurveCanvas()
         lay.addWidget(curve)
@@ -336,7 +484,7 @@ class StemMiniLabDialog(QDialog):
         out.setWordWrap(True)
         out.setStyleSheet(
             "background: #080B33; color: #FFFFFF; border: 2px solid #080B33; "
-            "padding: 8px 10px; font-family: 'JetBrains Mono', monospace; font-weight: 700;"
+            "padding: 6px 10px; font-family: 'JetBrains Mono', monospace; font-weight: 700; font-size: 11px;"
         )
 
         p_row = QHBoxLayout()
@@ -349,6 +497,54 @@ class StemMiniLabDialog(QDialog):
         lay.addWidget(sl_e)
         lay.addLayout(p_row)
         lay.addWidget(out)
+
+        # Doi chieu so lieu do thuc te tu Phu luc IIIa (Bang 3.2 & Bang 3.3)
+        exp_box = QFrame()
+        exp_box.setObjectName("LightCard")
+        exp_box.setStyleSheet("QFrame#LightCard { border-left: 4px solid #00A87A; }")
+        el = QVBoxLayout(exp_box)
+        el.setContentsMargins(10, 8, 10, 8)
+        el.setSpacing(5)
+        eh = QLabel("Đối chiếu thực nghiệm thật trên mô hình HERMEX (Phụ lục IIIa)")
+        eh.setStyleSheet("font-weight: 800; font-size: 12px; color: #080B33;")
+        el.addWidget(eh)
+
+        cal_title = QLabel("Bảng 3.2 - Trước và sau tự hiệu chuẩn:")
+        cal_title.setStyleSheet("font-weight: 700; font-size: 11px; color: #1F2FBF;")
+        el.addWidget(cal_title)
+        cal_grid = QGridLayout()
+        cal_grid.setSpacing(3)
+        for r, (name, before, after) in enumerate(REAL_EXPERIMENTS_SUMMARY["calibration_before_after"]):
+            for c_idx, txt, bg in (
+                (0, name, "#EEF1FC"),
+                (1, before, "#FFE8EC"),
+                (2, after, "#E6FCF5"),
+            ):
+                cell = QLabel(txt)
+                cell.setWordWrap(True)
+                cell.setStyleSheet(f"background: {bg}; color: #080B33; border: 1px solid #C5CCF0; padding: 3px 5px; font-size: 10.5px;")
+                cal_grid.addWidget(cell, r, c_idx)
+        el.addLayout(cal_grid)
+
+        sc_title = QLabel("Bảng 3.3 - Kết quả 5 kịch bản (có nhóm đối chứng Nhựa trong):")
+        sc_title.setStyleSheet("font-weight: 700; font-size: 11px; color: #1F2FBF; margin-top: 4px;")
+        el.addWidget(sc_title)
+        sc_grid = QGridLayout()
+        sc_grid.setSpacing(3)
+        for c_idx, hdr_txt in enumerate(("Kịch bản", "QBER", "Độ sáng L", "Kết luận")):
+            hc = QLabel(hdr_txt)
+            hc.setStyleSheet("background: #080B33; color: #FFD43B; padding: 3px 5px; font-size: 10px; font-weight: 800;")
+            sc_grid.addWidget(hc, 0, c_idx)
+        for r, row_vals in enumerate(REAL_EXPERIMENTS_SUMMARY["five_scenarios"], start=1):
+            is_ctrl = "đối chứng" in row_vals[0]
+            bg = "#E6FCF5" if is_ctrl else ("#FFF9DB" if "Tay" in row_vals[0] else "#FFE8EC")
+            for c_idx, val in enumerate(row_vals):
+                cell = QLabel(val)
+                cell.setWordWrap(True)
+                cell.setStyleSheet(f"background: {bg}; color: #080B33; border: 1px solid #C5CCF0; padding: 3px 5px; font-size: 10.5px;")
+                sc_grid.addWidget(cell, r, c_idx)
+        el.addLayout(sc_grid)
+        lay.addWidget(exp_box)
 
         def _upd():
             deg = sl_e.value() / 10.0
@@ -370,20 +566,25 @@ class StemMiniLabDialog(QDialog):
 
         sl_e.valueChanged.connect(_upd)
         _upd()
-        return w
+        lay.addStretch(1)
+        sc.setWidget(w)
+        return sc
 
     def _build_aes_chain_tab(self) -> QWidget:
+        sc = QScrollArea()
+        sc.setWidgetResizable(True)
+        sc.setFrameShape(QFrame.Shape.NoFrame)
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(10, 10, 10, 10)
         lay.setSpacing(8)
-        c_aes = get_concept("bb84_aes")
-        lay.addWidget(self._info_box(str(c_aes["title"]), str(c_aes["detail"]), "#00A87A"))
+
+        lay.addWidget(self._tiered_concept_card(get_concept("bb84_aes"), "#00A87A"))
 
         pipe = QFrame()
         pipe.setObjectName("HeroChamber")
         pl = QHBoxLayout(pipe)
-        pl.setContentsMargins(10, 12, 10, 12)
+        pl.setContentsMargins(10, 10, 10, 10)
         pl.setSpacing(6)
         for step, sub in (
             ("1. Tia sáng BB84", "Tạo bit bí mật"),
@@ -407,8 +608,103 @@ class StemMiniLabDialog(QDialog):
             bl.addWidget(t2)
             pl.addWidget(box, stretch=1)
         lay.addWidget(pipe)
+
+        # Mini-quiz "Doan truoc - Thu sau"
+        q_box = QFrame()
+        q_box.setObjectName("LightCard")
+        q_box.setStyleSheet("QFrame#LightCard { border-left: 4px solid #FFD43B; }")
+        ql = QVBoxLayout(q_box)
+        ql.setContentsMargins(10, 8, 10, 8)
+        ql.setSpacing(6)
+
+        q_hdr_row = QHBoxLayout()
+        q_hdr = QLabel("Thử đoán nhanh (đoán trước khi thử trên sa bàn!)")
+        q_hdr.setStyleSheet("font-weight: 800; font-size: 12.5px; color: #080B33;")
+        q_idx_lbl = QLabel("")
+        q_idx_lbl.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-weight: 800; color: #1F2FBF;")
+        q_hdr_row.addWidget(q_hdr)
+        q_hdr_row.addStretch(1)
+        q_hdr_row.addWidget(q_idx_lbl)
+        ql.addLayout(q_hdr_row)
+
+        q_text = QLabel("")
+        q_text.setWordWrap(True)
+        q_text.setStyleSheet("font-size: 12px; font-weight: 700; color: #080B33;")
+        ql.addWidget(q_text)
+
+        opt_row = QHBoxLayout()
+        opt_row.setSpacing(6)
+        opt_btns = [QPushButton("") for _ in range(3)]
+        for ob in opt_btns:
+            ob.setCursor(Qt.CursorShape.PointingHandCursor)
+            opt_row.addWidget(ob, stretch=1)
+        ql.addLayout(opt_row)
+
+        q_fb = QLabel("")
+        q_fb.setWordWrap(True)
+        q_fb.setVisible(False)
+        q_fb.setStyleSheet("padding: 6px 8px; border: 1.5px solid #080B33; font-size: 11px; font-weight: 700;")
+        ql.addWidget(q_fb)
+
+        q_nav = QHBoxLayout()
+        btn_prev_q = QPushButton("Câu trước")
+        btn_next_q = QPushButton("Câu tiếp")
+        btn_try_q = QPushButton("Thử trên sa bàn")
+        btn_try_q.setObjectName("SoftCobaltBtn")
+        btn_try_q.setCursor(Qt.CursorShape.PointingHandCursor)
+        q_nav.addWidget(btn_prev_q)
+        q_nav.addWidget(btn_next_q)
+        q_nav.addStretch(1)
+        q_nav.addWidget(btn_try_q)
+        ql.addLayout(q_nav)
+
+        q_state = {"idx": 0}
+
+        def _render_quiz():
+            item = CURIOSITY_QUIZZES[q_state["idx"]]
+            q_idx_lbl.setText(f"{q_state['idx'] + 1}/{len(CURIOSITY_QUIZZES)}")
+            q_text.setText(str(item["question"]))
+            opts = list(item["options"])
+            for j, ob in enumerate(opt_btns):
+                ob.setText(str(opts[j]))
+                ob.setStyleSheet(
+                    "background: #EEF1FC; color: #080B33; border: 1.5px solid #080B33; "
+                    "padding: 6px 8px; font-size: 11px; font-weight: 700;"
+                )
+            q_fb.setVisible(False)
+
+        def _answer(choice_idx: int):
+            item = CURIOSITY_QUIZZES[q_state["idx"]]
+            ans = int(item["answer_idx"])
+            ok = choice_idx == ans
+            for j, ob in enumerate(opt_btns):
+                if j == ans:
+                    ob.setStyleSheet("background: #00E5A8; color: #080B33; border: 2px solid #080B33; padding: 6px 8px; font-size: 11px; font-weight: 800;")
+                elif j == choice_idx and not ok:
+                    ob.setStyleSheet("background: #FF2E55; color: #FFFFFF; border: 2px solid #080B33; padding: 6px 8px; font-size: 11px; font-weight: 800;")
+                else:
+                    ob.setStyleSheet("background: #EEF1FC; color: #6B7280; border: 1px solid #C5CCF0; padding: 6px 8px; font-size: 11px;")
+            prefix = "Chính xác! " if ok else "Chưa đúng rồi! "
+            q_fb.setText(prefix + str(item["explain"]))
+            q_fb.setStyleSheet(
+                f"background: {'#E6FCF5' if ok else '#FFF9DB'}; color: #080B33; "
+                "border: 1.5px solid #080B33; padding: 6px 8px; font-size: 11px; font-weight: 700;"
+            )
+            q_fb.setVisible(True)
+
+        for j, ob in enumerate(opt_btns):
+            ob.clicked.connect(lambda _=False, ci=j: _answer(ci))
+        btn_prev_q.clicked.connect(lambda: (q_state.__setitem__("idx", (q_state["idx"] - 1) % len(CURIOSITY_QUIZZES)), _render_quiz()))
+        btn_next_q.clicked.connect(lambda: (q_state.__setitem__("idx", (q_state["idx"] + 1) % len(CURIOSITY_QUIZZES)), _render_quiz()))
+        btn_try_q.clicked.connect(
+            lambda: (self.try_scenario_requested.emit(str(CURIOSITY_QUIZZES[q_state["idx"]]["scenario"])), self.accept())
+        )
+        _render_quiz()
+
+        lay.addWidget(q_box)
         lay.addStretch(1)
-        return w
+        sc.setWidget(w)
+        return sc
 
     def _build_challenges_tab(self) -> QWidget:
         w = QWidget()
@@ -420,9 +716,10 @@ class StemMiniLabDialog(QDialog):
             ("yellow_obstacle", "2. Thử vật cản che tia -> Đèn Vàng (không báo nhầm Eve)", "obstacle"),
             ("red_eve_45", "3. Thử kính Eve 45° -> QBER tăng vọt, hủy khóa", "eve_45"),
             ("red_eve_22_5", "4. Thử góc điểm mù Eve 22,5° -> bắt bằng độ sáng L", "eve_22.5"),
+            ("control_plastic", "5. Nhóm đối chứng: Tấm nhựa trong suốt -> vẫn Đèn Xanh", "plastic"),
         ]
-        done_n = sum(1 for k, _, _ in items if self._completed.get(k))
-        hdr = QLabel(f"Tiến độ thực hành STEM: {done_n} / {len(items)} thử thách đã hoàn thành")
+        done_n = sum(1 for k, _, _ in items[:4] if self._completed.get(k))
+        hdr = QLabel(f"Tiến độ thực hành STEM: {done_n} / 4 thử thách chính đã hoàn thành (kèm 1 đối chứng)")
         hdr.setStyleSheet("font-size: 13px; font-weight: 800; color: #080B33;")
         lay.addWidget(hdr)
 
@@ -431,10 +728,13 @@ class StemMiniLabDialog(QDialog):
             row.setObjectName("SoftBox")
             rl = QHBoxLayout(row)
             rl.setContentsMargins(10, 8, 10, 8)
+            is_ctrl = key == "control_plastic"
             ok = bool(self._completed.get(key))
-            lbl = QLabel(f"[{'XONG' if ok else 'CHƯA'}]  {title}")
-            lbl.setStyleSheet(f"font-weight: 700; color: {'#047857' if ok else '#080B33'};")
-            btn = QPushButton("Thử ngay trên sa bàn")
+            tag = "ĐỐI CHỨNG" if is_ctrl else ("XONG" if ok else "CHƯA")
+            color = "#1F2FBF" if is_ctrl else ("#047857" if ok else "#080B33")
+            lbl = QLabel(f"[{tag}]  {title}")
+            lbl.setStyleSheet(f"font-weight: 700; color: {color};")
+            btn = QPushButton("Đặt ngay trên sa bàn" if is_ctrl else "Thử ngay trên sa bàn")
             btn.setObjectName("SoftCobaltBtn")
             btn.clicked.connect(lambda _=False, sc=scenario: (self.try_scenario_requested.emit(sc), self.accept()))
             rl.addWidget(lbl, stretch=1)

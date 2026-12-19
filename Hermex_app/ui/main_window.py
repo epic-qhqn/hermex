@@ -65,7 +65,7 @@ from .optical_bench_2d import OpticalBench2DWidget
 from .optical_bench_3d import Model3DInspectorDialog
 from .pixel_game import PixelGameWidget
 from .pixel_sprites import get_icon
-from .quantum_cards import QuantumFactCard
+from .quantum_cards import CHANNEL_CURIOSITY_PROMPTS, QuantumFactCard
 from .ux_tour import SpotlightTourOverlay
 from .theme import (
     HERMEX_SHARP_QSS,
@@ -262,6 +262,7 @@ class MainWindow(QMainWindow):
         self.btn_minilab = QPushButton("Khám phá")
         self.btn_minilab.setIcon(get_icon("gem_gold"))
         self.btn_minilab.setObjectName("TopUtilBtn")
+        self.btn_minilab.setToolTip("Học nhẹ từ SGK đến QKD, đoán trước rồi thử ngay!")
         self.btn_minilab.clicked.connect(lambda: self._open_minilab_dialog(0))
         ul.addWidget(self.btn_minilab)
 
@@ -1759,7 +1760,17 @@ class MainWindow(QMainWindow):
             self.btn_goto_chat.setVisible(False)
             SFX.play("red_alarm")
 
-        self.result_title.setText(str(info.get("title", "")))
+        title_txt = str(info.get("title", ""))
+        prompt_key = ""
+        if info.get("code") == "RED_EVE_22_5":
+            prompt_key = "RED_EVE_22_5"
+        elif status == "GREEN" and self._current_item == "plastic":
+            prompt_key = "GREEN_PLASTIC"
+        elif status == "YELLOW":
+            prompt_key = "YELLOW_OBSTACLE"
+        if prompt_key in CHANNEL_CURIOSITY_PROMPTS:
+            title_txt = f"{title_txt}\n{CHANNEL_CURIOSITY_PROMPTS[prompt_key]}" if title_txt else CHANNEL_CURIOSITY_PROMPTS[prompt_key]
+        self.result_title.setText(title_txt)
         self.btn_save_tn5.setEnabled(self.ctrl.role == "Bob")
         self._update_next_step_guidance()
 
