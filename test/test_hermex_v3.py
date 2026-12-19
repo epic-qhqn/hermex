@@ -529,6 +529,108 @@ class TestHermexV3(unittest.TestCase):
             if os.path.isfile(settings_tmp):
                 os.remove(settings_tmp)
 
+    def test_09_ux_tour_net_compensation_and_batching(self):
+        from PyQt6.QtCore import QPointF
+
+        # 1. C2: Kiem tra bu tru do tre mang (auto / far / off)
+        c = HermexSessionController()
+        c.set_role("Alice")
+        c.set_hw_mode("virtual")
+        c.rtt_ms = 120.0
+        c.jitter_ms = 30.0
+        c.set_net_config(mode="auto")
+        self.assertGreater(c.compute_effective_net_margin_ms(), 150)
+        c.set_net_config(mode="far", extra_margin_ms=200)
+        self.assertGreaterEqual(c.compute_effective_net_margin_ms(), 240)
+        c.set_net_config(mode="off")
+        self.assertEqual(c.compute_effective_net_margin_ms(), 0)
+
+        # 2. C3: Real mode TUYET DOI KHONG duoc phep batching (bao mat BB84)
+        c.peer_info = {"hw_mode": "virtual"}
+        c.set_hw_mode("real")
+        c.set_net_config(virtual_batch_enabled=True)
+        self.assertFalse(c.can_use_virtual_batch())
+
+        # 3. C3: Batching 2 tram Virtual giam manh so goi TCP + khop khoa 100% + du mau ADC
+        port = 5089
+        alice = HermexSessionController()
+        bob = HermexSessionController()
+        alice.set_role("Alice")
+        bob.set_role("Bob")
+        alice.set_hw_mode("virtual")
+        bob.set_hw_mode("virtual")
+        alice.set_net_config(mode="auto", virtual_batch_enabled=True)
+        bob.set_net_config(mode="auto", virtual_batch_enabled=True)
+        adc_pairs = []
+        bob.adc_round_sample.connect(lambda al, ad: adc_pairs.append((al, ad)))
+        try:
+            alice.connect_lan("127.0.0.1", port)
+            self.assertTrue(_pump_until(lambda: alice.net is not None, timeout_s=2.0))
+            bob.connect_lan("127.0.0.1", port)
+            self.assertTrue(_pump_until(lambda: alice.is_connected() and bob.is_connected() and bool(alice.peer_info), timeout_s=6.0))
+            self.assertTrue(alice.can_use_virtual_batch())
+
+            alice.sync_virtual_settings("classroom", "clean", broadcast=True)
+            bob.sync_virtual_settings("classroom", "clean", broadcast=False)
+            alice.start_bb84_session(n_rounds=60, wait_ms=200, n_samples=3, t_q=15.0, t_l=0.78)
+            self.assertTrue(
+                _pump_until(lambda: bool(alice.session_key_bits) and bool(bob.session_key_bits) and not alice.is_busy() and not bob.is_busy(), timeout_s=10.0),
+                "Virtual batch BB84 did not complete",
+            )
+            self.assertEqual(alice.session_key_fp, bob.session_key_fp)
+            self.assertLessEqual(alice.last_batch_tx_count, 8, f"Expected batched TX <= 8, got {alice.last_batch_tx_count}")
+            self.assertEqual(len(bob.bob_dark_adcs), 60)
+            self.assertEqual(len(adc_pairs), 60)
+        finally:
+            alice.disconnect_lan()
+            bob.disconnect_lan()
+
+        # 4. A3 + B3 + D4: SpotlightTourOverlay, bench_2d D4 APIs & CalibrationWizard net UI
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
+            settings_tmp = tf.name
+        try:
+            win = MainWindow(initial_role="alice", settings_path=settings_tmp, initial_mode="learn")
+            win.resize(1280, 720)
+            win.show()
+            QCoreApplication.processEvents()
+
+            # A3: Tour 4 buoc
+            win.start_tour()
+            QCoreApplication.processEvents()
+            self.assertIsNotNone(win._tour)
+            self.assertTrue(win._tour.isVisible())
+            win._tour._go_next()
+            win._tour._go_next()
+            win._tour._go_next()
+            win._tour._go_next()
+            self.assertFalse(win._tour.isVisible())
+            self.assertTrue(win._tour_seen)
+
+            # D4: bench_2d parts hit-test, ADC mini, LAN packet FX, calib banner
+            win.bench_2d.set_angle("Alice", 0)
+            win.bench_2d.set_angle("Bob", 45)
+            win.bench_2d.push_adc_pair(950, 2960)
+            win.bench_2d.push_lan_packet("SIFT")
+            win.bench_2d.set_calib_banner("Hiệu chuẩn 2/5: 0°/0° -> 950 ADC", 0.4)
+            win.bench_2d.repaint()
+            for part_name in ("laser", "alice", "slot", "bob", "ldr"):
+                self.assertIn(part_name, win.bench_2d._part_rects)
+                ctr = win.bench_2d._part_rects[part_name].center()
+                self.assertEqual(win.bench_2d._hit_part(QPointF(ctr.x(), ctr.y())), part_name)
+
+            # B3: Hieu chuan lan 1 -> lan 2 phai co chuoi 'Truoc -> Nay'
+            win.btn_auto_calib.click()
+            self.assertTrue(_pump_until(lambda: win.ctrl.env_calibrated and not win.ctrl.is_busy(), timeout_s=6.0))
+            self.assertIn("Mới chốt:", str(win.ctrl.env_calib_info.get("comparison", "")))
+            win.btn_auto_calib.click()
+            self.assertTrue(_pump_until(lambda: not win.ctrl.is_busy(), timeout_s=6.0))
+            self.assertIn("Trước:", str(win.ctrl.env_calib_info.get("comparison", "")))
+
+            win.close()
+        finally:
+            if os.path.isfile(settings_tmp):
+                os.remove(settings_tmp)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

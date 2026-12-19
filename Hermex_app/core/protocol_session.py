@@ -56,16 +56,20 @@ class HermexSessionController(QObject):
     packet_emitted = pyqtSignal(str, dict, int)  # direction, msg, byte_len
     lan_state_changed = pyqtSignal(str, str)     # state: offline|listening|connecting|connected, detail
     ping_updated = pyqtSignal(float)
+    link_stats_updated = pyqtSignal(float, float, int)  # ema_rtt_ms, jitter_ms, guard_ms
     peer_info_updated = pyqtSignal(dict)
 
     pipeline_step_changed = pyqtSignal(int, bool)  # step_idx (-1..5), failed
     progress_changed = pyqtSignal(int, int, str)   # val, max, label
     angle_updated = pyqtSignal(str, int)           # role, angle_deg
     laser_pwm_changed = pyqtSignal(int)            # 0..255 (GPIO3 C1815 PWM)
+    adc_round_sample = pyqtSignal(int, int)        # adc_light, adc_dark (cho bieu do mini 2D)
+    lan_fx_event = pyqtSignal(str)                 # CALIB | BASE | SIFT | PARITY | AES
     channel_result = pyqtSignal(dict)              # status, qber, mean_l, title, hint, code, ...
     key_state_changed = pyqtSignal(bool, int, str, str)  # active, n_bits, fingerprint, reason
 
     calib_updated = pyqtSignal(dict, dict)         # calib_2d, analysis
+    calib_step_detail = pyqtSignal(str, float)     # text_banner, progress (0..1; -1 de an)
     env_calibration_state_changed = pyqtSignal(bool, dict)  # calibrated, adaptive_info
     live_adc_sample = pyqtSignal(int)              # ADC sample cho bieu do song LM393
     chat_message = pyqtSignal(dict)                # sender, mode(plain|secure), text, wire_preview, ts, ok
@@ -92,9 +96,28 @@ class HermexSessionController(QObject):
         self.dark_measured: bool = False
         self.env_calibrated: bool = False
         self.env_calib_info: Dict[str, object] = {}
+        self._prev_calib_snapshot: Optional[Dict[str, float]] = None
         self._auto_calib_timer: Optional[QTimer] = None
         self._auto_calib_cb = None
         self._auto_calib_dark_worker: Optional[DarkMeasureWorker] = None
+
+        # Cau hinh bu tru tre mang (C2) & gop lo ao (C3 - chi dung khi ca 2 may Virtual)
+        self.net_mode: str = "auto"  # "auto" | "far" | "off"
+        self.net_extra_margin_ms: int = 120
+        self.rtt_ms: float = 0.0
+        self.jitter_ms: float = 0.0
+        self.virtual_batch_enabled: bool = True
+        self.virtual_batch_size: int = 10
+        self._session_batch_mode: bool = False
+        self._session_batch_size: int = 10
+        self._retry_timer = QTimer(self)
+        self._retry_timer.setSingleShot(True)
+        self._retry_timer.timeout.connect(self._on_retry_timeout)
+        self._retry_payload: Optional[dict] = None
+        self._retry_count: int = 0
+        self._retry_max: int = 2
+        self._retry_label: str = ""
+        self.last_batch_tx_count: int = 0
 
         # Tham so phien
         self.n_rounds: int = 80
@@ -192,14 +215,111 @@ class HermexSessionController(QObject):
             if reason:
                 self.log_emitted.emit(f"[Hiệu chuẩn] {reason}")
 
+    def set_net_config(
+        self,
+        mode: Optional[str] = None,
+        extra_margin_ms: Optional[int] = None,
+        virtual_batch_enabled: Optional[bool] = None,
+    ):
+        if mode in ("auto", "far", "off"):
+            self.net_mode = mode
+        if extra_margin_ms is not None:
+            self.net_extra_margin_ms = max(0, min(400, int(extra_margin_ms)))
+        if virtual_batch_enabled is not None:
+            self.virtual_batch_enabled = bool(virtual_batch_enabled)
+        guard = self.compute_effective_net_margin_ms()
+        self.link_stats_updated.emit(self.rtt_ms, self.jitter_ms, guard)
+
+    def compute_effective_net_margin_ms(self) -> int:
+        if self.net_mode == "off":
+            return 0
+        if self.net_mode == "far":
+            base = max(80, min(400, self.net_extra_margin_ms or 120))
+            return min(500, base + int(round(self.jitter_ms * 1.5)))
+        # auto: cham ma chac theo RTT + jitter thuc te
+        if self.rtt_ms <= 0.0:
+            return 20
+        return min(350, int(round(self.rtt_ms * 1.2 + self.jitter_ms * 2.0 + 15.0)))
+
+    def can_use_virtual_batch(self) -> bool:
+        return bool(
+            self.virtual_batch_enabled
+            and self.hw_mode == "virtual"
+            and self.peer_info.get("hw_mode") == "virtual"
+        )
+
+    def get_net_mode_summary(self) -> str:
+        guard = self.compute_effective_net_margin_ms()
+        batch_tag = " · Gộp lô ảo" if self.can_use_virtual_batch() else ""
+        if self.net_mode == "off":
+            return f"Tắt trừ hao (nhanh khi gần){batch_tag}"
+        if self.net_mode == "far":
+            return f"Mạng xa (+{guard}ms trừ hao){batch_tag}"
+        return f"Tự động (+{guard}ms an toàn){batch_tag}"
+
+    def _on_link_stats(self, ema_rtt_ms: float, jitter_ms: float):
+        self.rtt_ms = float(ema_rtt_ms)
+        self.jitter_ms = float(jitter_ms)
+        guard = self.compute_effective_net_margin_ms()
+        self.link_stats_updated.emit(self.rtt_ms, self.jitter_ms, guard)
+
+    def _arm_retry(self, payload: dict, label: str):
+        if self.net_mode == "off":
+            self._clear_retry()
+            return
+        self._retry_payload = dict(payload)
+        self._retry_label = label
+        self._retry_count = 0
+        guard = self.compute_effective_net_margin_ms()
+        wait_s = max(3.5, (self.wait_ms + guard) / 1000.0 * 4.0)
+        self._retry_timer.start(int(wait_s * 1000))
+
+    def _clear_retry(self):
+        self._retry_timer.stop()
+        self._retry_payload = None
+        self._retry_count = 0
+        self._retry_label = ""
+
+    def _on_retry_timeout(self):
+        if self._active_task == "idle" or not self.is_connected() or self._retry_payload is None:
+            self._clear_retry()
+            return
+        if self._retry_count >= self._retry_max:
+            self.log_emitted.emit(
+                f"[Mạng] Hết {self._retry_max} lần thử lại ({self._retry_label}). Hãy kiểm tra Wi-Fi hoặc bật 'Mạng xa'."
+            )
+            self._clear_retry()
+            return
+        self._retry_count += 1
+        self.log_emitted.emit(
+            f"[Mạng] Phản hồi chậm ({self._retry_label}) - tự gửi lại lần {self._retry_count}/{self._retry_max}..."
+        )
+        self._send_tcp(self._retry_payload)
+        guard = self.compute_effective_net_margin_ms()
+        wait_s = max(4.0, (self.wait_ms + guard) / 1000.0 * 4.5)
+        self._retry_timer.start(int(wait_s * 1000))
+
     def apply_calibrated_thresholds(self, adaptive: Dict[str, object], mark_calibrated: bool = True):
-        self.t_q = float(adaptive.get("t_q", self.t_q))
-        self.t_l = float(adaptive.get("t_l", self.t_l))
+        prev = self._prev_calib_snapshot
+        new_tq = float(adaptive.get("t_q", self.t_q))
+        new_tl = float(adaptive.get("t_l", self.t_l))
+        if prev is not None:
+            comp = (
+                f"Trước: Lỗi <= {prev['t_q']:.0f}%, Sáng >= {prev['t_l'] * 100:.0f}% "
+                f"-> Nay: Lỗi <= {new_tq:.0f}%, Sáng >= {new_tl * 100:.0f}%"
+            )
+        else:
+            comp = f"Mới chốt: Lỗi <= {new_tq:.0f}%, Sáng >= {new_tl * 100:.0f}%"
+        enriched = dict(adaptive)
+        enriched["comparison"] = comp
+        self.t_q = new_tq
+        self.t_l = new_tl
         self.t_block_l = float(adaptive.get("t_block", self.t_block_l))
         if "optimal_wait_ms" in adaptive:
             self.wait_ms = int(adaptive["optimal_wait_ms"])
-        self.env_calib_info = dict(adaptive)
+        self.env_calib_info = enriched
         if mark_calibrated:
+            self._prev_calib_snapshot = {"t_q": new_tq, "t_l": new_tl}
             self.env_calibrated = True
             self.env_calibration_state_changed.emit(True, self.env_calib_info)
 
@@ -262,13 +382,14 @@ class HermexSessionController(QObject):
         if self._auto_calib_timer is not None:
             self._auto_calib_timer.stop()
         tm = QTimer(self)
-        tm.setInterval(120)
+        tm.setInterval(260)  # Nhip vua phai (~1.6s) de hoc sinh kip nhin ro tung goc do that
         self._auto_calib_timer = tm
 
         def _step_virtual():
             if self._active_task != "calib":
                 tm.stop()
                 self.virtual_cfg.channel_item = saved_item
+                self.calib_step_detail.emit("", -1.0)
                 return
             i = state["idx"]
             if i >= len(steps):
@@ -295,12 +416,18 @@ class HermexSessionController(QObject):
                 analysis = analyze_environment(i_dark, dark_sd, new_cal)
                 self.calib_updated.emit(new_cal, analysis)
                 if self.is_connected():
+                    self.lan_fx_event.emit("CALIB")
                     self._send_tcp({"type": "CALIB_SYNC", "calib_2d": new_cal})
+                self.calib_step_detail.emit(
+                    f"Chốt ngưỡng: Lỗi <= {adaptive['t_q']:.0f}% · Sáng >= {adaptive['t_l'] * 100:.0f}%",
+                    1.0,
+                )
+                QTimer.singleShot(1400, lambda: self.calib_step_detail.emit("", -1.0) if self._active_task == "idle" else None)
                 self.progress_changed.emit(len(steps), len(steps), "Hiệu chuẩn xong!")
                 self.pipeline_step_changed.emit(1, False)
                 cb = self._auto_calib_cb
                 self._auto_calib_cb = None
-                self._finish_task(f"[Hiệu chuẩn] {adaptive['rationale']}")
+                self._finish_task(f"[Hiệu chuẩn] {self.env_calib_info.get('comparison', '')} | {adaptive['rationale']}")
                 if cb is not None:
                     cb()
                 return
@@ -312,14 +439,18 @@ class HermexSessionController(QObject):
                 self.laser_pwm_changed.emit(0)
                 vals = [float(self.virtual_cfg.compute_adc(laser_on=False)) for _ in range(12)]
                 state["dark"] = vals
-                self.live_adc_sample.emit(int(round(vals[-1])))
+                adc_rep = int(round(statistics.median(vals)))
+                self.live_adc_sample.emit(adc_rep)
+                self.calib_step_detail.emit(f"Hiệu chuẩn {i + 1}/5: Nền tối -> {adc_rep} ADC", (i + 1) / 5.0)
             else:
                 self.laser_pwm_changed.emit(self.laser_pwm)
                 self.angle_updated.emit("Alice", a_deg)
                 self.angle_updated.emit("Bob", b_deg)
                 vals = [float(self.virtual_cfg.compute_adc(alice_angle=a_deg, bob_angle=b_deg, laser_on=True)) for _ in range(4)]
                 state["samples"][(a_deg, b_deg)] = vals
-                self.live_adc_sample.emit(int(round(statistics.median(vals))))
+                adc_rep = int(round(statistics.median(vals)))
+                self.live_adc_sample.emit(adc_rep)
+                self.calib_step_detail.emit(f"Hiệu chuẩn {i + 1}/5: {a_deg}°/{b_deg}° -> {adc_rep} ADC", (i + 1) / 5.0)
             state["idx"] += 1
 
         tm.timeout.connect(_step_virtual)
@@ -384,23 +515,28 @@ class HermexSessionController(QObject):
         self.log_emitted.emit(
             f"[{self.role}] {'Mở trạm chờ kết nối LAN' if self.role == 'Alice' else 'Đang kết nối tới Alice'} tại {ip}:{port}..."
         )
-        self.net = PersistentTcpWorker(self.role, ip, port, self)
+        conn_to = 35.0 if self.net_mode == "far" else 25.0
+        self.net = PersistentTcpWorker(self.role, ip, port, self, connect_timeout_s=conn_to)
         self.net.listening.connect(lambda ep: self.lan_state_changed.emit("listening", ep))
         self.net.connected.connect(self._on_tcp_connected)
         self.net.status_note.connect(self.log_emitted.emit)
         self.net.ping_updated.connect(self.ping_updated.emit)
+        self.net.link_stats_updated.connect(self._on_link_stats)
         self.net.message_received.connect(self._on_message_received)
         self.net.error_occurred.connect(self._on_net_error)
         self.net.disconnected.connect(self._on_net_disconnected)
         self.net.start()
 
     def disconnect_lan(self):
+        self._clear_retry()
         self.cancel_active_task()
         if self.net is not None:
             old = self.net
             self.net = None
             old.blockSignals(True)
             old.stop()
+        self.rtt_ms = 0.0
+        self.jitter_ms = 0.0
         self.peer_info = {}
         self.lan_state_changed.emit("offline", "Chưa kết nối LAN")
 
@@ -496,6 +632,7 @@ class HermexSessionController(QObject):
         self._finish_task("Đã dừng phiên theo yêu cầu.")
 
     def _finish_task(self, note: str = ""):
+        self._clear_retry()
         self._active_task = "idle"
         self._pending_task_cb = None
         self._stop_hw_worker()
@@ -536,6 +673,7 @@ class HermexSessionController(QObject):
             return False
 
         pkg = encrypt_text_aes_gcm(clean, self.session_key_bits)
+        self.lan_fx_event.emit("AES")
         self._send_tcp({
             "type": "CHAT_ENCRYPTED",
             "sender": self.role,
@@ -716,13 +854,23 @@ class HermexSessionController(QObject):
         self.alice_angles = [amap[(b, v)] for b, v in zip(self.alice_bases, self.alice_bits)]
 
         def _send_init():
-            self.log_emitted.emit(
-                f"[Alice] Khởi chạy BB84 {self.n_rounds} lượt | Q ≤ {self.t_q:.0f}%, L ≥ {self.t_l * 100:.0f}% | PWM Laser={self.laser_pwm}..."
+            self.last_batch_tx_count = 0
+            use_batch = self.can_use_virtual_batch()
+            self._session_batch_mode = use_batch
+            self._session_batch_size = max(4, min(20, int(self.virtual_batch_size)))
+            use_diff = bool(
+                (not use_batch)
+                and self.per_round_dark_diff
+                and self.hw is not None
+                and self.hw.supports_laser_pwm
             )
-            use_diff = bool(self.per_round_dark_diff and self.hw is not None and self.hw.supports_laser_pwm)
             self._session_dark_diff = use_diff
             self._session_laser_pwm = self.laser_pwm
-            self._send_tcp({
+            mode_note = f" | Gộp lô ảo {self._session_batch_size}/gói" if use_batch else f" | Trừ hao mạng +{self.compute_effective_net_margin_ms()}ms"
+            self.log_emitted.emit(
+                f"[Alice] Khởi chạy BB84 {self.n_rounds} lượt | Q <= {self.t_q:.0f}%, L >= {self.t_l * 100:.0f}% | PWM={self.laser_pwm}{mode_note}..."
+            )
+            init_msg = {
                 "type": "SESSION_INIT",
                 "n_rounds": self.n_rounds,
                 "wait_ms": self.wait_ms,
@@ -734,7 +882,12 @@ class HermexSessionController(QObject):
                 "alice_hw_mode": self.hw_mode,
                 "laser_pwm": self.laser_pwm,
                 "per_round_dark_diff": use_diff,
-            })
+                "batch_mode": use_batch,
+                "batch_size": self._session_batch_size,
+            }
+            self.lan_fx_event.emit("BASE")
+            self._send_tcp(init_msg)
+            self._arm_retry(init_msg, "SESSION_INIT")
 
         self._ensure_hw_started(_send_init)
 
@@ -877,6 +1030,10 @@ class HermexSessionController(QObject):
             return
         if self.role == "Alice" and mtype == "CALIB_ACK":
             step_idx = int(msg["step"])
+            self.calib_step_detail.emit(
+                f"Hiệu chuẩn {step_idx + 1}/{len(self._calib_pairs)}: {self._calib_pairs[step_idx][0]}°/{self._calib_pairs[step_idx][1]}° -> {msg.get('adc', 0)} ADC",
+                (step_idx + 1) / max(1, len(self._calib_pairs)),
+            )
             self.progress_changed.emit(step_idx + 1, len(self._calib_pairs), f"Hiệu chuẩn bước {step_idx + 1}/{len(self._calib_pairs)}")
             self._alice_start_calib_step(step_idx + 1)
             return
@@ -898,7 +1055,18 @@ class HermexSessionController(QObject):
             self._bob_on_session_init(msg)
             return
         if self.role == "Alice" and mtype == "SESSION_READY":
-            self._alice_start_next_round(0)
+            self._clear_retry()
+            if self._session_batch_mode and self.can_use_virtual_batch():
+                self._alice_send_next_batch(0)
+            else:
+                self._session_batch_mode = False
+                self._alice_start_next_round(0)
+            return
+        if self.role == "Bob" and mtype == "ROUND_BATCH":
+            self._bob_on_round_batch(msg)
+            return
+        if self.role == "Alice" and mtype == "ROUND_BATCH_ACK":
+            self._alice_on_round_batch_ack(msg)
             return
         if self.role == "Bob" and mtype == "ROUND_READY":
             sim_a = msg.get("_sim_alice_angle")
@@ -1010,6 +1178,11 @@ class HermexSessionController(QObject):
             analysis = analyze_environment(self.i_dark_session, dark_sd, self.calib_2d)
             self.calib_updated.emit(self.calib_2d, analysis)
         self.pipeline_step_changed.emit(5, False)
+        if self.env_calibrated:
+            self.calib_step_detail.emit(
+                f"Chốt ngưỡng: Lỗi <= {self.t_q:.0f}% · Sáng >= {self.t_l * 100:.0f}%", 1.0
+            )
+            QTimer.singleShot(1400, lambda: self.calib_step_detail.emit("", -1.0) if self._active_task == "idle" else None)
         cb = self._auto_calib_cb
         self._auto_calib_cb = None
         self._finish_task("[Alice] Hoàn tất hiệu chuẩn đồng bộ 2 trạm!")
@@ -1082,6 +1255,12 @@ class HermexSessionController(QObject):
         self.condition_tag = str(msg.get("condition_tag", "lan_demo"))
         self._session_laser_pwm = int(msg.get("laser_pwm", self.laser_pwm))
         self._session_dark_diff = bool(msg.get("per_round_dark_diff", False))
+        self._session_batch_mode = bool(
+            msg.get("batch_mode", False)
+            and self.hw_mode == "virtual"
+            and self.peer_info.get("hw_mode") == "virtual"
+        )
+        self._session_batch_size = max(4, min(20, int(msg.get("batch_size", 10))))
         self.busy_changed.emit(True, f"Đo BB84 ({self.n_rounds} lượt)")
         self.pipeline_step_changed.emit(0, False)
         self.progress_changed.emit(0, self.n_rounds, "Đang mở cảm biến Bob...")
@@ -1139,6 +1318,10 @@ class HermexSessionController(QObject):
         if self._active_task == "calib":
             a_ang, b_ang = self._calib_pairs[r_idx]
             self._calib_samples.setdefault((a_ang, b_ang), []).append(float(adc_med))
+            self.calib_step_detail.emit(
+                f"Hiệu chuẩn {r_idx + 1}/{len(self._calib_pairs)}: {a_ang}°/{b_ang}° -> {adc_med} ADC",
+                (r_idx + 1) / max(1, len(self._calib_pairs)),
+            )
             self.progress_changed.emit(r_idx + 1, len(self._calib_pairs), f"Hiệu chuẩn bước {r_idx + 1}/{len(self._calib_pairs)}")
             self._send_tcp({"type": "CALIB_ACK", "step": r_idx, "adc": adc_med})
             done_total = sum(len(v) for v in self._calib_samples.values())
@@ -1163,7 +1346,12 @@ class HermexSessionController(QObject):
                 self.apply_calibrated_thresholds(adaptive, mark_calibrated=True)
                 analysis = analyze_environment(self.i_dark_session, self.dark_sd, new_calib)
                 self.calib_updated.emit(new_calib, analysis)
+                self.lan_fx_event.emit("CALIB")
                 self._send_tcp({"type": "CALIB_DONE", "calib_2d": new_calib})
+                self.calib_step_detail.emit(
+                    f"Chốt ngưỡng: Lỗi <= {adaptive['t_q']:.0f}% · Sáng >= {adaptive['t_l'] * 100:.0f}%", 1.0
+                )
+                QTimer.singleShot(1400, lambda: self.calib_step_detail.emit("", -1.0) if self._active_task == "idle" else None)
                 self.pipeline_step_changed.emit(5, False)
                 cb = self._auto_calib_cb
                 self._auto_calib_cb = None
@@ -1183,6 +1371,7 @@ class HermexSessionController(QObject):
         self.bob_bits.append(b_bit)
         self.bob_norm_l.append(norm_l)
         self.bob_blocked.append(is_blk)
+        self.adc_round_sample.emit(int(adc_med), int(round(dark_used)))
         self._cur_round_dark_adc = None
         self.progress_changed.emit(r_idx + 1, self.n_rounds, f"Đo BB84 lượt {r_idx + 1}/{self.n_rounds}")
         self._send_tcp({"type": "ROUND_ACK", "round": r_idx})
@@ -1190,11 +1379,109 @@ class HermexSessionController(QObject):
         if len(self.bob_bits) == self.n_rounds:
             blocked_ratio = sum(self.bob_blocked) / self.n_rounds if self.n_rounds else 0.0
             self.log_emitted.emit(f"[Bob] Đo đủ {self.n_rounds} lượt. Gửi danh sách cơ sở (+/×) để lọc khóa (Sifting)...")
+            self.lan_fx_event.emit("BASE")
             self._send_tcp({
                 "type": "BASES",
                 "bob_bases": self.bob_bases,
                 "blocked_ratio": round(blocked_ratio, 4),
             })
+
+    # ------------------------------------------------------------------
+    # BATCHING MO PHONG (C3): GIAM ~10x GOI TCP KHI 2 MAY O XA
+    # BAT BIEN: CHI KICH HOAT KHI CA ALICE & BOB DEU O CHE DO VIRTUAL
+    # ------------------------------------------------------------------
+
+    def _alice_send_next_batch(self, start_idx: int):
+        if start_idx >= self.n_rounds:
+            self.log_emitted.emit("[Alice] Đã gửi xong các lô mô phỏng. Chờ Bob gửi cơ sở để Sifting...")
+            return
+        if not (self.hw_mode == "virtual" and self.peer_info.get("hw_mode") == "virtual"):
+            # An toan tuyet doi: khong bao gio batch khi co mach that
+            self._session_batch_mode = False
+            self._alice_start_next_round(start_idx)
+            return
+        if start_idx == 0:
+            self.pipeline_step_changed.emit(1, False)
+        end_idx = min(self.n_rounds, start_idx + self._session_batch_size)
+        sim_angles = [int(self.alice_angles[i]) for i in range(start_idx, end_idx)]
+        self.angle_updated.emit("Alice", sim_angles[-1])
+        self.laser_pwm_changed.emit(self._session_laser_pwm)
+        payload = {
+            "type": "ROUND_BATCH",
+            "start_round": start_idx,
+            "_sim_alice_angles": sim_angles,
+            "laser_pwm": self._session_laser_pwm,
+        }
+        self.last_batch_tx_count += 1
+        self._send_tcp(payload)
+        self._arm_retry(payload, f"ROUND_BATCH {start_idx}-{end_idx}")
+
+    def _bob_on_round_batch(self, msg: dict):
+        # Bao mat: neu Bob dang dung mach that thi tu choi batch
+        if self.hw_mode != "virtual" or self._active_task != "bb84":
+            return
+        start_idx = int(msg.get("start_round", 0))
+        # Idempotent khi retry trung lo
+        if start_idx < len(self.bob_bits):
+            self._send_tcp({"type": "ROUND_BATCH_ACK", "next_round": len(self.bob_bits)})
+            return
+        if start_idx == 0:
+            self.pipeline_step_changed.emit(1, False)
+        sim_angles = [int(a) for a in msg.get("_sim_alice_angles", [])]
+        pwm = int(msg.get("laser_pwm", self._session_laser_pwm))
+        self.laser_pwm_changed.emit(pwm)
+
+        last_light = int(round(self.i_dark_session))
+        last_dark = int(round(self.i_dark_session))
+        for offset, a_ang in enumerate(sim_angles):
+            r_idx = start_idx + offset
+            if r_idx >= self.n_rounds:
+                break
+            b_ang = self.bob_angles[r_idx]
+            dark_vals = [self.virtual_cfg.compute_adc(alice_angle=a_ang, bob_angle=b_ang, laser_on=False) for _ in range(max(1, min(3, self.n_samples)))]
+            adc_dark = int(round(statistics.median(dark_vals)))
+            light_vals = [self.virtual_cfg.compute_adc(alice_angle=a_ang, bob_angle=b_ang, laser_on=True, laser_pwm=pwm) for _ in range(max(1, self.n_samples))]
+            adc_med = int(round(statistics.median(light_vals)))
+            b_bit, norm_l, is_blk = decode_bob_2d(
+                adc_med, b_ang, float(adc_dark), self.calib_2d, t_block_override=self.t_block_l
+            )
+            self.bob_adcs.append(adc_med)
+            self.bob_dark_adcs.append(adc_dark)
+            self.bob_bits.append(b_bit)
+            self.bob_norm_l.append(norm_l)
+            self.bob_blocked.append(is_blk)
+            last_light, last_dark = adc_med, adc_dark
+            self.adc_round_sample.emit(adc_med, adc_dark)
+
+        done_n = len(self.bob_bits)
+        if done_n > 0:
+            self.angle_updated.emit("Bob", self.bob_angles[min(done_n - 1, len(self.bob_angles) - 1)])
+        self.progress_changed.emit(done_n, self.n_rounds, f"Đo lô BB84 {done_n}/{self.n_rounds}")
+        self._send_tcp({
+            "type": "ROUND_BATCH_ACK",
+            "next_round": done_n,
+            "last_adc_light": last_light,
+            "last_adc_dark": last_dark,
+        })
+
+        if done_n >= self.n_rounds:
+            blocked_ratio = sum(self.bob_blocked) / self.n_rounds if self.n_rounds else 0.0
+            self.log_emitted.emit(f"[Bob] Đo đủ {self.n_rounds} lượt (lô nhanh). Gửi danh sách cơ sở (+/×) để Sifting...")
+            self.lan_fx_event.emit("BASE")
+            self._send_tcp({
+                "type": "BASES",
+                "bob_bases": self.bob_bases,
+                "blocked_ratio": round(blocked_ratio, 4),
+            })
+
+    def _alice_on_round_batch_ack(self, msg: dict):
+        self._clear_retry()
+        nxt = int(msg.get("next_round", self.n_rounds))
+        if "last_adc_light" in msg and "last_adc_dark" in msg:
+            self.adc_round_sample.emit(int(msg["last_adc_light"]), int(msg["last_adc_dark"]))
+        self.progress_changed.emit(nxt, self.n_rounds, f"Đo lô BB84 {nxt}/{self.n_rounds}")
+        if nxt < self.n_rounds:
+            QTimer.singleShot(35 if self.net_mode != "off" else 10, lambda: self._alice_send_next_batch(nxt) if self._active_task == "bb84" else None)
 
     # ------------------------------------------------------------------
     # SIFTING, QBER + L, PARITY
@@ -1224,6 +1511,7 @@ class HermexSessionController(QObject):
             f"[Alice] Lọc khóa (Sifting): giữ {n_sift}/{self.n_rounds} bit trùng cơ sở. "
             f"Trích {k} bit mẫu kiểm tra QBER & mức sáng L..."
         )
+        self.lan_fx_event.emit("SIFT")
         self._send_tcp({
             "type": "SIFT_AND_SAMPLE",
             "matched_indices": matched,
@@ -1358,6 +1646,7 @@ class HermexSessionController(QObject):
         self.parity_pass = pass_num
         self.parity_order = permute_indices(len(self.alice_remaining), pass_num)
         blocks = compute_block_parities(self.alice_remaining, self.parity_order, block_size=PARITY_BLOCK_SIZE)
+        self.lan_fx_event.emit("PARITY")
         self._send_tcp({
             "type": "PARITY_BLOCKS",
             "pass_num": pass_num,

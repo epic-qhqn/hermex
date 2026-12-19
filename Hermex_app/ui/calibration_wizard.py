@@ -349,8 +349,61 @@ class CalibrationWizardDialog(QDialog):
         self.hw_test_status.setStyleSheet("background: #080B33; color: #FFD43B; padding: 7px 10px; font-family: 'JetBrains Mono', monospace; font-weight: 700;")
         l2.addWidget(self.hw_test_status)
         lay.addWidget(c2)
+
+        # 3. Bu tru do tre mang khi dat 2 may xa (C2 + C3)
+        c3 = QFrame()
+        c3.setObjectName("SoftBox")
+        l3 = QVBoxLayout(c3)
+        l3.setContentsMargins(12, 8, 12, 8)
+        l3.setSpacing(6)
+        h3 = QLabel("TRỪ HAO ĐỘ TRỄ MẠNG (2 MÁY ĐẶT XA)")
+        h3.setObjectName("SidebarHeading")
+        l3.addWidget(h3)
+
+        nm_row = QHBoxLayout()
+        nm_row.setSpacing(6)
+        self.btn_net_auto = QPushButton("Tự động (Chắc)")
+        self.btn_net_far = QPushButton("Mạng xa (+ms)")
+        self.btn_net_off = QPushButton("Tắt (Nhanh khi gần)")
+        for b, key in ((self.btn_net_auto, "auto"), (self.btn_net_far, "far"), (self.btn_net_off, "off")):
+            b.setObjectName("SoftCobaltBtn")
+            b.setCheckable(True)
+            b.clicked.connect(lambda _=False, k=key: self._set_net_mode_ui(k))
+            nm_row.addWidget(b, stretch=1)
+        l3.addLayout(nm_row)
+
+        mg_row = QHBoxLayout()
+        mg_row.addWidget(QLabel("Trừ hao thêm:"))
+        self.sl_net_margin, self.lbl_net_margin = self._make_slider_row(0, 400, " ms")
+        self.sl_net_margin.setSingleStep(20)
+        self.sl_net_margin.valueChanged.connect(lambda v: self.ctrl.set_net_config(extra_margin_ms=v))
+        mg_row.addWidget(self.sl_net_margin, stretch=1)
+        mg_row.addWidget(self.lbl_net_margin)
+        l3.addLayout(mg_row)
+
+        self.net_note_lbl = QLabel(
+            "Đặt 2 máy xa nên để Tự động / Mạng xa để tự bù ping và thử lại gói lag; "
+            "đặt gần nhau có thể chọn Tắt để chạy nhanh tối đa."
+        )
+        self.net_note_lbl.setWordWrap(True)
+        self.net_note_lbl.setStyleSheet("font-size: 11px; color: #232A52;")
+        l3.addWidget(self.net_note_lbl)
+        lay.addWidget(c3)
         lay.addStretch(1)
         return w
+
+    def _set_net_mode_ui(self, mode: str):
+        SFX.play("click")
+        self.ctrl.set_net_config(mode=mode, extra_margin_ms=self.sl_net_margin.value())
+        for b, key in ((self.btn_net_auto, "auto"), (self.btn_net_far, "far"), (self.btn_net_off, "off")):
+            b.blockSignals(True)
+            b.setChecked(key == mode)
+            b.blockSignals(False)
+        self.sl_net_margin.setEnabled(mode == "far")
+        self.net_note_lbl.setText(
+            f"Đang dùng: {self.ctrl.get_net_mode_summary()} | "
+            "Tự động/Mạng xa ưu tiên chậm mà chắc; Tắt ưu tiên nhanh khi 2 máy gần."
+        )
 
     def _make_slider_row(self, lo: int, hi: int, suffix: str):
         sl = QSlider(Qt.Orientation.Horizontal)
@@ -380,6 +433,8 @@ class CalibrationWizardDialog(QDialog):
         self.sl_trim_b.setValue(get_servo_trim(cal, "Bob"))
         self.pwm_slider.setValue(int(cal.get("laser_pwm", self.ctrl.laser_pwm)))
         self.wait_spin.setValue(int(cal.get("optimal_wait_ms", self.ctrl.wait_ms)))
+        self.sl_net_margin.setValue(int(self.ctrl.net_extra_margin_ms))
+        self._set_net_mode_ui(self.ctrl.net_mode)
 
     def _measure_room_preset(self, ambient_key: str):
         SFX.play("click")
@@ -554,8 +609,9 @@ class CalibrationWizardDialog(QDialog):
         an = analyze_environment(self.ctrl.i_dark_session, self.ctrl.dark_sd, self.ctrl.calib_2d)
         self._suggested_profile = str(an.get("suggested_profile", "hall"))
         rationale = str(self.ctrl.env_calib_info.get("rationale") or an.get("summary", ""))
+        comp = str(self.ctrl.env_calib_info.get("comparison") or "")
         self.grade_title.setText(f"Đã hiệu chuẩn: {self.ctrl.env_calib_info.get('env_label', an.get('title', ''))}")
-        self.grade_detail.setText(rationale)
+        self.grade_detail.setText(f"{comp}\n{rationale}" if comp else rationale)
 
     def closeEvent(self, event):
         self._stop_live()
