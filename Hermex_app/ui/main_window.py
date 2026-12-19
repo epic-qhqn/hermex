@@ -555,7 +555,7 @@ class MainWindow(QMainWindow):
         r_row.addWidget(self._field_lbl("Số tia:"))
         self.nbits_spin = QSpinBox()
         self.nbits_spin.setRange(24, 600)
-        self.nbits_spin.setValue(80)
+        self.nbits_spin.setValue(240)
         r_row.addWidget(self.nbits_spin, stretch=1)
         lp.addLayout(r_row)
 
@@ -596,6 +596,15 @@ class MainWindow(QMainWindow):
         pgrid.addWidget(self.samples_spin, 0, 1)
         pgrid.addWidget(self.tq_spin, 1, 0)
         pgrid.addWidget(self.tl_spin, 1, 1)
+        self.keybits_spin = QSpinBox()
+        self.keybits_spin.setRange(32, 256)
+        self.keybits_spin.setSingleStep(32)
+        self.keybits_spin.setValue(128)
+        self.keybits_spin.setPrefix("Khóa ")
+        self.keybits_spin.setSuffix(" bit")
+        self.keybits_spin.setToolTip("Đủ số bit này mới mở khóa. Ít hơn thì nhanh hơn nhưng yếu hơn.")
+        self.keybits_spin.valueChanged.connect(lambda v: setattr(self.ctrl, "key_target_bits", int(v)))
+        pgrid.addWidget(self.keybits_spin, 2, 0)
         lp.addLayout(pgrid)
 
         pwm_row = QHBoxLayout()
@@ -967,6 +976,7 @@ class MainWindow(QMainWindow):
         self.ctrl.calib_step_detail.connect(self.bench_2d.set_calib_banner)
         self.ctrl.channel_result.connect(self._on_channel_result)
         self.ctrl.key_state_changed.connect(self._on_key_state_changed)
+        self.ctrl.key_pool_changed.connect(self._on_key_pool_changed)
         self.ctrl.env_calibration_state_changed.connect(self._on_env_calibration_changed)
         self.ctrl.challenge_event.connect(self._on_challenge_event)
         self.ctrl.error_emitted.connect(self._on_ctrl_error)
@@ -1229,6 +1239,8 @@ class MainWindow(QMainWindow):
             except ValueError:
                 p = 5050
             self._broadcaster.update_meta(p, self.ctrl.hw_mode)
+        if self.nbits_spin.value() in (80, 240):
+            self.nbits_spin.setValue(80 if is_real else 240)
         self._on_virtual_changed()
 
     def _select_scenario(self, key: str):
@@ -1545,14 +1557,14 @@ class MainWindow(QMainWindow):
             self._pending_solo_action = "start_game_round"
             self.start_solo_sandbox()
             return
-        self._run_bb84_session_now(24)
+        self._run_bb84_session_now(24, False)
 
-    def _run_bb84_session_now(self, rounds: int):
+    def _run_bb84_session_now(self, rounds: int, fill: bool = True):
         # Bat buoc hieu chuan moi truong truoc khi chay (Mo phong: tu dong chay nhanh ~0.7s noi lien!)
         if not self.ctrl.env_calibrated:
             if self.ctrl.hw_mode == "virtual":
                 self.result_title.setText("Đang tự hiệu chuẩn ánh sáng môi trường trước khi tạo khóa...")
-                self.ctrl.run_auto_env_calibration(on_done_cb=lambda r=rounds: self._run_bb84_session_now(r))
+                self.ctrl.run_auto_env_calibration(on_done_cb=lambda r=rounds, f=fill: self._run_bb84_session_now(r, f))
                 return
             ans = QMessageBox.question(
                 self,
@@ -1561,7 +1573,7 @@ class MainWindow(QMainWindow):
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
             if ans == QMessageBox.StandardButton.Yes:
-                self.ctrl.run_auto_env_calibration(on_done_cb=lambda r=rounds: self._run_bb84_session_now(r))
+                self.ctrl.run_auto_env_calibration(on_done_cb=lambda r=rounds, f=fill: self._run_bb84_session_now(r, f))
                 return
 
         self._save_current_role_settings()
@@ -1583,6 +1595,7 @@ class MainWindow(QMainWindow):
             t_q=float(self.tq_spin.value()),
             t_l=self.tl_spin.value() / 100.0,
             condition_tag=str(self.case_combo.currentData() or "lan_demo"),
+            fill=fill,
         )
 
     def _on_try_stem_scenario(self, scenario: str):
@@ -1627,7 +1640,7 @@ class MainWindow(QMainWindow):
                 QTimer.singleShot(50, lambda: self._run_bb84_session_now(self.nbits_spin.value()))
             elif self._pending_solo_action == "start_game_round":
                 self._pending_solo_action = None
-                QTimer.singleShot(50, lambda: self._run_bb84_session_now(24))
+                QTimer.singleShot(50, lambda: self._run_bb84_session_now(24, False))
         elif state in ("listening", "connecting"):
             self.lan_chip.setText("Đang chờ Bob..." if state == "listening" else "Đang nối Alice...")
             self.lan_chip.setObjectName("LanChipWarn")
@@ -1806,6 +1819,11 @@ class MainWindow(QMainWindow):
         self.result_title.setText(title_txt)
         self.btn_save_tn5.setEnabled(True)
         self._update_next_step_guidance()
+
+    def _on_key_pool_changed(self, have: int, target: int):
+        if have > 0:
+            self.kpi_key_val.setText(f"{have}/{target} bit")
+            self.kpi_key_sub.setText("Đang gom khóa, chạy tiếp...")
 
     def _on_key_state_changed(self, active: bool, n_bits: int, fp: str, reason: str):
         if active:

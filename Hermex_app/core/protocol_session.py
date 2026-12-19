@@ -2,6 +2,7 @@
 import csv
 from datetime import datetime
 import hashlib
+import hmac
 import os
 import random
 import socket
@@ -33,6 +34,7 @@ from .qkd_engine import (
     DEFAULT_T_Q,
     DEFAULT_WAIT_MS,
     PARITY_BLOCK_SIZE,
+    KEY_TARGET_BITS,
     PARITY_MAX_PASSES,
     calculate_qber_and_L,
     classify_channel,
@@ -42,9 +44,12 @@ from .qkd_engine import (
     encrypt_file_aes_gcm,
     encrypt_text_aes_gcm,
     identify_channel_case,
+    key_confirm_tag,
     key_fingerprint,
     parity_of,
     permute_indices,
+    privacy_amplify,
+    secure_key_length,
     sift_keys,
 )
 
@@ -67,6 +72,7 @@ class HermexSessionController(QObject):
     lan_fx_event = pyqtSignal(str)                 # CALIB | BASE | SIFT | PARITY | AES
     channel_result = pyqtSignal(dict)              # status, qber, mean_l, title, hint, code, ...
     key_state_changed = pyqtSignal(bool, int, str, str)  # active, n_bits, fingerprint, reason
+    key_pool_changed = pyqtSignal(int, int)  # so bit da gom, muc tieu
 
     calib_updated = pyqtSignal(dict, dict)         # calib_2d, analysis
     calib_step_detail = pyqtSignal(str, float)     # text_banner, progress (0..1; -1 de an)
@@ -133,6 +139,13 @@ class HermexSessionController(QObject):
 
         # Khoa phien hien hanh (chi co gia tri khi kenh GREEN)
         self.session_key_bits: List[int] = []
+        self.key_pool: List[int] = []
+        self.key_target_bits: int = KEY_TARGET_BITS
+        self._pa_seed: str = ""
+        self._fill_origin: bool = False
+        self._fill_args: Optional[dict] = None
+        self._fill_count: int = 0
+        self._awaiting_confirm: bool = False
         self.session_key_fp: str = ""
         self.session_key_seq: int = 0
         self.last_channel_status: str = "IDLE"
@@ -169,6 +182,7 @@ class HermexSessionController(QObject):
         self.alice_remaining: List[int] = []
         self.bob_remaining: List[int] = []
         self.parity_pass: int = 0
+        self._pass_mismatches: int = 0
         self.parity_order: List[int] = []
         self.parity_mismatch_queue: List[Tuple[int, int]] = []
         self.parity_cur_left: int = 0
@@ -492,6 +506,10 @@ class HermexSessionController(QObject):
             })
 
     def _revoke_key(self, reason: str):
+        self.key_pool = []
+        self._fill_origin = False
+        self._awaiting_confirm = False
+        self.key_pool_changed.emit(0, self.key_target_bits)
         self.session_key_bits = []
         self.session_key_fp = ""
         self.key_state_changed.emit(False, 0, "", reason)
@@ -624,6 +642,7 @@ class HermexSessionController(QObject):
         self._finish_task("Dừng do lỗi phần cứng.")
 
     def cancel_active_task(self):
+        self._fill_origin = False
         if self._active_task == "idle":
             return
         self._stop_hw_worker()
@@ -771,6 +790,8 @@ class HermexSessionController(QObject):
         t_q: float,
         t_l: float,
         condition_tag: str = "lan_demo",
+        fill: bool = True,
+        _auto: bool = False,
     ):
         if not self.is_connected():
             self.error_emitted.emit("Hãy ghép đôi kết nối LAN giữa Alice và Bob trước khi tạo khóa BB84.")
@@ -778,6 +799,15 @@ class HermexSessionController(QObject):
         if self.is_busy():
             self.error_emitted.emit("Đang có phiên khác đang chạy.")
             return
+        if not _auto:
+            self._fill_origin = bool(fill)
+            self._fill_count = 0
+            self._fill_args = dict(
+                n_rounds=int(n_rounds), wait_ms=int(wait_ms), n_samples=int(n_samples),
+                t_q=float(t_q), t_l=float(t_l), condition_tag=condition_tag,
+            )
+        else:
+            self._fill_count += 1
 
         self.n_rounds = int(n_rounds)
         self.wait_ms = int(wait_ms)
@@ -1124,6 +1154,9 @@ class HermexSessionController(QObject):
             return
         if self.role == "Alice" and mtype == "PARITY_DONE":
             self._alice_on_parity_done(msg)
+            return
+        if self.role == "Bob" and mtype == "KEY_CONFIRM":
+            self._bob_on_key_confirm(msg)
             return
 
     # ------------------------------------------------------------------
@@ -1506,6 +1539,7 @@ class HermexSessionController(QObject):
 
         k = min(n_sift, max(4, round(n_sift * 0.25)))
         self.sample_indices = sorted(random.sample(range(n_sift), k))
+        self._pa_seed = os.urandom(16).hex()
         sample_set = set(self.sample_indices)
         self.alice_remaining = [alice_sifted[i] for i in range(n_sift) if i not in sample_set]
         sample_bits = [alice_sifted[i] for i in self.sample_indices]
@@ -1521,6 +1555,8 @@ class HermexSessionController(QObject):
             "sample_indices": self.sample_indices,
             "alice_sample_bits": sample_bits,
             "blocked_ratio": blocked_ratio,
+            "pa_seed": self._pa_seed,
+            "key_target": self.key_target_bits,
         })
 
     def _bob_on_sift_and_sample(self, msg: dict):
@@ -1529,6 +1565,8 @@ class HermexSessionController(QObject):
         self.sample_indices = [int(i) for i in msg["sample_indices"]]
         alice_sample_bits = [int(b) for b in msg["alice_sample_bits"]]
         blocked_ratio = float(msg.get("blocked_ratio", 0.0))
+        self._pa_seed = str(msg.get("pa_seed", ""))
+        self.key_target_bits = max(1, min(512, int(msg.get("key_target", self.key_target_bits))))
 
         bob_sifted = [self.bob_bits[i] for i in self.matched_indices]
         bob_norm_sifted = [self.bob_norm_l[i] for i in self.matched_indices]
@@ -1661,11 +1699,13 @@ class HermexSessionController(QObject):
         self.parity_pass = int(msg["pass_num"])
         self.parity_order = permute_indices(len(self.bob_remaining), self.parity_pass)
         self.parity_mismatch_queue = []
+        self._pass_mismatches = 0
         for s, e, a_par in msg["blocks"]:
             b_par = parity_of([self.bob_remaining[i] for i in self.parity_order[s:e]])
             self.parity_leaked_bits += 1
             if b_par != int(a_par):
                 self.parity_mismatch_queue.append((int(s), int(e)))
+                self._pass_mismatches += 1
         self._bob_advance_parity()
 
     def _bob_advance_parity(self):
@@ -1681,25 +1721,81 @@ class HermexSessionController(QObject):
             self._send_tcp({"type": "PARITY_ASK", "left": self.parity_cur_left, "right": mid})
             return
 
-        if self.parity_pass < PARITY_MAX_PASSES:
+        if self.parity_pass < PARITY_MAX_PASSES and not (self.parity_pass >= 2 and self._pass_mismatches == 0):
             self._send_tcp({"type": "PARITY_NEXT", "pass_num": self.parity_pass + 1})
             return
 
         self.pipeline_step_changed.emit(4, False)
-        self._activate_key(
-            self.bob_remaining,
-            f"Khóa BB84 sẵn sàng ({len(self.bob_remaining)} bit · sửa Parity {self.parity_corrected_count} bit)",
-        )
+        full, tag = self._bank_batch(self.bob_remaining, self.parity_leaked_bits)
         self._send_tcp({
             "type": "PARITY_DONE",
             "corrected_bits": self.parity_corrected_count,
             "leaked_parity_bits": self.parity_leaked_bits,
+            "pool_tag": tag,
         })
+        if full:
+            self._awaiting_confirm = True
+            self.log_emitted.emit("[Bob] Đang đối chiếu khóa với Alice...")
+            return
+        self._finish_batch("[Bob]")
+
+    def _bob_on_key_confirm(self, msg: dict):
+        if not self._awaiting_confirm:
+            return
+        self._awaiting_confirm = False
+        if bool(msg.get("ok")):
+            self._activate_pool("[Bob]")
+        else:
+            self._abort_pool("[Bob]")
+
+    # ------------------------------------------------------------------
+    # GOM KHOA NHIEU LUOT + KHUECH DAI RIENG TU
+    # ------------------------------------------------------------------
+
+    def _bank_batch(self, remaining: List[int], leaked: int):
+        """Khuech dai rieng tu 1 luot roi gop vao kho khoa. Tra ve (kho da du?, the xac nhan)."""
+        qber = float((self.last_session_summary or {}).get("qber", 0.0))
+        k = secure_key_length(len(remaining), int(leaked), qber)
+        if k > 0 and self._pa_seed:
+            self.key_pool.extend(privacy_amplify(remaining, k, self._pa_seed))
+        self.log_emitted.emit(
+            f"[Khóa] Lượt này giữ lại {k} bit an toàn "
+            f"(trừ {int(leaked)} bit lộ qua Parity và biên an toàn)."
+        )
+        self.key_pool_changed.emit(len(self.key_pool), self.key_target_bits)
+        full = len(self.key_pool) >= self.key_target_bits
+        tag = key_confirm_tag(self.key_pool, self._pa_seed) if (full and self._pa_seed) else ""
+        return full, tag
+
+    def _activate_pool(self, who: str):
+        bits = list(self.key_pool)
+        self.key_pool = []
+        self._fill_origin = False
+        self.key_pool_changed.emit(0, self.key_target_bits)
+        self._activate_key(bits, f"Khóa AES-256 sẵn sàng ({len(bits)} bit sau khuếch đại riêng tư)")
         self.pipeline_step_changed.emit(5, False)
         self._finish_task(
-            f"[Bob] Tạo khóa AES-256-GCM thành công (mã nhận diện #{self.session_key_fp}, sửa {self.parity_corrected_count} bit)! "
-            "Bây giờ có thể nhắn tin và gửi tệp bảo mật."
+            f"{who} Tạo khóa AES-256-GCM thành công (mã nhận diện #{self.session_key_fp})! "
+            "Giờ có thể nhắn tin và gửi tệp bảo mật."
         )
+
+    def _abort_pool(self, who: str):
+        self._revoke_key("Hai máy ra khóa lệch nhau, đã hủy.")
+        self.error_emitted.emit("Khóa hai máy không khớp, hãy tạo khóa lại.")
+        self._finish_task(f"{who} Khóa hai bên lệch nhau nên đã hủy.")
+
+    def _finish_batch(self, who: str):
+        self.pipeline_step_changed.emit(4, False)
+        self._finish_task(
+            f"{who} Đã gom {len(self.key_pool)}/{self.key_target_bits} bit khóa. Chạy thêm lượt để đủ."
+        )
+        if self._fill_origin and self._fill_args and self._fill_count < 8 and self.last_channel_status == "GREEN":
+            QTimer.singleShot(600, self._refill_once)
+
+    def _refill_once(self):
+        if not self._fill_origin or self._active_task != "idle" or not self.is_connected() or not self._fill_args:
+            return
+        self.start_bb84_session(**self._fill_args, _auto=True)
 
     def _alice_on_parity_ask(self, msg: dict):
         left, right = int(msg["left"]), int(msg["right"])
@@ -1729,15 +1825,17 @@ class HermexSessionController(QObject):
         fixed = int(msg.get("corrected_bits", 0))
         self.parity_corrected_count = fixed
         self.pipeline_step_changed.emit(4, False)
-        self._activate_key(
-            self.alice_remaining,
-            f"Khóa BB84 sẵn sàng ({len(self.alice_remaining)} bit · Bob sửa {fixed} bit)",
-        )
-        self.pipeline_step_changed.emit(5, False)
-        self._finish_task(
-            f"[Alice] Tạo khóa AES-256-GCM thành công (mã nhận diện #{self.session_key_fp})! "
-            "Hai máy đã mở khóa Nhắn tin mật & Gửi tệp bảo mật."
-        )
+        full, tag = self._bank_batch(self.alice_remaining, int(msg.get("leaked_parity_bits", 0)))
+        peer_tag = str(msg.get("pool_tag", ""))
+        if full or peer_tag:
+            ok = bool(full and peer_tag and hmac.compare_digest(tag, peer_tag))
+            self._send_tcp({"type": "KEY_CONFIRM", "ok": ok})
+            if ok:
+                self._activate_pool("[Alice]")
+            else:
+                self._abort_pool("[Alice]")
+            return
+        self._finish_batch("[Alice]")
 
     # ------------------------------------------------------------------
     # GIAI MA TEP & XUAT TN5 CSV

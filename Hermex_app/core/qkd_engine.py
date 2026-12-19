@@ -1,5 +1,7 @@
 """Logic giao thuc BB84, phan loai 3 trang thai kenh, sua loi Parity va ma hoa AES-256-GCM."""
 import hashlib
+import hmac
+import math
 import os
 import random
 import statistics
@@ -19,6 +21,8 @@ DEFAULT_T_BLOCK = 0.24
 DEFAULT_T_BLOCK_RATIO = 0.72
 PARITY_BLOCK_SIZE = 8
 PARITY_MAX_PASSES = 4
+KEY_TARGET_BITS = 128
+PA_MARGIN_BITS = 8
 
 CONDITION_PRESETS = [
     ("Demo LAN thuyết trình", "lan_demo"),
@@ -278,6 +282,100 @@ def parity_reconcile_local(
             bob[err_idx] = 1 - bob[err_idx]
             total_fixed += 1
     return bob, total_fixed, leaked_parity_bits
+
+
+def secure_key_length(n_bits: int, leaked_bits: int, qber_percent: float, margin: int = PA_MARGIN_BITS) -> int:
+    """So bit khoa an toan con lai sau khi tru bit da lo qua Parity, uoc luong Eve nghe duoc tu QBER va bien an toan."""
+    t = math.ceil(max(0.0, float(qber_percent)) / 100.0 * int(n_bits)) + 2
+    return max(0, int(n_bits) - int(leaked_bits) - t - int(margin))
+
+
+def privacy_amplify(bits: Sequence[int], out_len: int, seed_hex: str) -> List[int]:
+    """Khuech dai rieng tu bang bam Toeplitz (hat giong cong khai do Alice gui)."""
+    n = len(bits)
+    if out_len <= 0 or n == 0:
+        return []
+    seed = bytes.fromhex(seed_hex)
+    need = out_len + n - 1
+    stream = bytearray()
+    ctr = 0
+    while len(stream) * 8 < need:
+        stream += hashlib.sha256(seed + ctr.to_bytes(4, "big")).digest()
+        ctr += 1
+    diag = int.from_bytes(stream, "big")
+    x = sum(1 << j for j, b in enumerate(bits) if int(b))
+    mask = (1 << n) - 1
+    return [bin(((diag >> i) & mask) & x).count("1") & 1 for i in range(out_len)]
+
+
+def key_confirm_tag(key_bits: Sequence[int], nonce_hex: str) -> str:
+    """The xac nhan khoa 2 ben giong nhau ma khong lo khoa."""
+    return hmac.new(derive_aes256_key(key_bits), b"hermex-confirm:" + bytes.fromhex(nonce_hex), hashlib.sha256).hexdigest()
+
+
+def estimate_eve_angle(
+    l_plus_samples: Sequence[float],
+    l_cross_samples: Sequence[float],
+    n_bootstrap: int = 200,
+    seed: int = 2026,
+) -> Dict[str, object]:
+    """Uoc luong goc kinh nghe len Eve e (do) tu ti so L+/Lx = cos^4(e)/cos^4(45-e) cho vong bit 0."""
+    lp = [max(0.0, float(x)) for x in l_plus_samples if x is not None]
+    lx = [max(0.0, float(x)) for x in l_cross_samples if x is not None]
+    if len(lp) < 2 or len(lx) < 2:
+        return {"ok": False, "angle_deg": None, "margin_deg": None, "label": "Chưa đủ dữ liệu để đoán góc"}
+
+    def _solve(mean_p: float, mean_x: float) -> Optional[float]:
+        if mean_p < 0.02 and mean_x < 0.02:
+            return None
+        if mean_x < 1e-4:
+            return 0.0
+        if mean_p < 1e-4:
+            return 45.0
+        target_ratio = mean_p / mean_x
+        lo, hi = -20.0, 65.0
+        for _ in range(36):
+            mid = 0.5 * (lo + hi)
+            cp = math.cos(math.radians(mid)) ** 4
+            cx = math.cos(math.radians(45.0 - mid)) ** 4
+            ratio = cp / max(1e-6, cx)
+            if ratio > target_ratio:
+                lo = mid
+            else:
+                hi = mid
+        return round(0.5 * (lo + hi), 1)
+
+    est = _solve(statistics.mean(lp), statistics.mean(lx))
+    if est is None:
+        return {"ok": False, "angle_deg": None, "margin_deg": None, "label": "Chưa đủ dữ liệu để đoán góc"}
+
+    rng = random.Random(seed)
+    boots: List[float] = []
+    for _ in range(max(20, int(n_bootstrap))):
+        bp = statistics.mean(rng.choice(lp) for _ in range(len(lp)))
+        bx = statistics.mean(rng.choice(lx) for _ in range(len(lx)))
+        val = _solve(bp, bx)
+        if val is not None:
+            boots.append(val)
+    if len(boots) >= 10:
+        boots.sort()
+        lo_ci = boots[int(0.05 * len(boots))]
+        hi_ci = boots[min(len(boots) - 1, int(0.95 * len(boots)))]
+        margin = round(max(1.0, 0.5 * (hi_ci - lo_ci)), 1)
+    else:
+        margin = 5.0
+
+    # Neu tia sang van gan nhu 100% (chua co Eve), khong doan nham
+    if statistics.mean(lp) >= 0.88 and statistics.mean(lx) >= 0.88:
+        return {"ok": False, "angle_deg": None, "margin_deg": None, "label": "Kênh sáng bình thường"}
+
+    est_clamped = max(0.0, min(90.0, est))
+    return {
+        "ok": True,
+        "angle_deg": est_clamped,
+        "margin_deg": margin,
+        "label": f"Eve ở khoảng {est_clamped:.0f}° ± {margin:.0f}°",
+    }
 
 
 def derive_aes256_key(key_bits: Sequence[int]) -> bytes:

@@ -172,6 +172,7 @@ class TestHermexV3(unittest.TestCase):
         bob.set_role("Bob")
         alice.set_hw_mode("virtual")
         bob.set_hw_mode("virtual")
+        alice.key_target_bits = 8
 
         bob_chats = []
         alice_chats = []
@@ -206,14 +207,14 @@ class TestHermexV3(unittest.TestCase):
             # 3. Tao khoa BB84 kenh sach -> GREEN
             alice.sync_virtual_settings("classroom", "clean", broadcast=True)
             bob.sync_virtual_settings("classroom", "clean", broadcast=False)
-            alice.start_bb84_session(n_rounds=64, wait_ms=200, n_samples=3, t_q=15.0, t_l=0.78)
+            alice.start_bb84_session(n_rounds=96, wait_ms=200, n_samples=3, t_q=15.0, t_l=0.78)
             self.assertTrue(
                 _pump_until(lambda: bool(alice.session_key_bits) and bool(bob.session_key_bits) and not alice.is_busy() and not bob.is_busy(), timeout_s=14.0),
                 "BB84 clean did not produce active key",
             )
             self.assertEqual(alice.session_key_fp, bob.session_key_fp, "Alice & Bob key fingerprints mismatch!")
             self.assertTrue(alice.per_round_dark_diff)
-            self.assertEqual(len(bob.bob_dark_adcs), 64, "Per-round ADC_dark count mismatch!")
+            self.assertEqual(len(bob.bob_dark_adcs), 96, "Per-round ADC_dark count mismatch!")
 
             # 4. Nhan tin bao mat AES-256-GCM 2 chieu
             self.assertTrue(alice.send_chat("Bi mat luong tu 2026!", secure=True))
@@ -591,6 +592,7 @@ class TestHermexV3(unittest.TestCase):
         bob.set_role("Bob")
         alice.set_hw_mode("virtual")
         bob.set_hw_mode("virtual")
+        alice.key_target_bits = 8
         alice.set_net_config(mode="auto", virtual_batch_enabled=True)
         bob.set_net_config(mode="auto", virtual_batch_enabled=True)
         adc_pairs = []
@@ -604,15 +606,15 @@ class TestHermexV3(unittest.TestCase):
 
             alice.sync_virtual_settings("classroom", "clean", broadcast=True)
             bob.sync_virtual_settings("classroom", "clean", broadcast=False)
-            alice.start_bb84_session(n_rounds=60, wait_ms=200, n_samples=3, t_q=15.0, t_l=0.78)
+            alice.start_bb84_session(n_rounds=96, wait_ms=200, n_samples=3, t_q=15.0, t_l=0.78)
             self.assertTrue(
                 _pump_until(lambda: bool(alice.session_key_bits) and bool(bob.session_key_bits) and not alice.is_busy() and not bob.is_busy(), timeout_s=10.0),
                 "Virtual batch BB84 did not complete",
             )
             self.assertEqual(alice.session_key_fp, bob.session_key_fp)
-            self.assertLessEqual(alice.last_batch_tx_count, 8, f"Expected batched TX <= 8, got {alice.last_batch_tx_count}")
-            self.assertEqual(len(bob.bob_dark_adcs), 60)
-            self.assertEqual(len(adc_pairs), 60)
+            self.assertLessEqual(alice.last_batch_tx_count, 12, f"Expected batched TX <= 12, got {alice.last_batch_tx_count}")
+            self.assertEqual(len(bob.bob_dark_adcs), 96)
+            self.assertEqual(len(adc_pairs), 96)
         finally:
             alice.disconnect_lan()
             bob.disconnect_lan()
@@ -725,6 +727,56 @@ class TestHermexV3(unittest.TestCase):
             self.assertTrue(_pump_until(lambda: any("PIN" in e for e in errs), timeout_s=12.0), "Expected wrong PIN error")
             self.assertEqual(got, [])
             self.assertEqual(alice.peer_info, {})
+        finally:
+            alice.disconnect_lan()
+            bob.disconnect_lan()
+    def test_12_privacy_amplification_and_key_pool(self):
+        from Hermex_app.core.qkd_engine import key_confirm_tag, privacy_amplify, secure_key_length
+
+        # Tru bit lo qua Parity, uoc luong Eve tu QBER va bien an toan
+        self.assertEqual(secure_key_length(90, 24, 0.0), 90 - 24 - 2 - 8)
+        self.assertGreater(secure_key_length(90, 24, 0.0), secure_key_length(90, 24, 12.0))
+        self.assertEqual(secure_key_length(20, 30, 0.0), 0)
+
+        rng = random.Random(7)
+        bits = [rng.randint(0, 1) for _ in range(90)]
+        seed = "00112233445566778899aabbccddeeff"
+        out = privacy_amplify(bits, 50, seed)
+        self.assertEqual(len(out), 50)
+        self.assertEqual(out, privacy_amplify(bits, 50, seed))
+        self.assertNotEqual(out, privacy_amplify(bits, 50, "ff" * 16))
+        flipped = list(bits)
+        flipped[3] ^= 1
+        self.assertNotEqual(out, privacy_amplify(flipped, 50, seed))
+        self.assertEqual(key_confirm_tag(out, seed), key_confirm_tag(list(out), seed))
+        self.assertNotEqual(key_confirm_tag(out, seed), key_confirm_tag(out[:-1] + [1 - out[-1]], seed))
+
+        # Hai tram gom du khoa qua nhieu luot roi moi mo khoa, khoa 2 ben giong nhau
+        port = 5085
+        alice, bob = HermexSessionController(), HermexSessionController()
+        alice.set_role("Alice")
+        bob.set_role("Bob")
+        alice.set_hw_mode("virtual")
+        bob.set_hw_mode("virtual")
+        alice.key_target_bits = 40
+        pools = []
+        alice.key_pool_changed.connect(lambda have, tgt: pools.append(have))
+        try:
+            alice.connect_lan("127.0.0.1", port)
+            self.assertTrue(_pump_until(lambda: alice.net is not None, timeout_s=2.0))
+            bob.connect_lan("127.0.0.1", port)
+            self.assertTrue(_pump_until(lambda: alice.is_connected() and bob.is_connected() and bool(alice.peer_info), timeout_s=6.0))
+            alice.sync_virtual_settings("classroom", "clean", broadcast=True)
+            bob.sync_virtual_settings("classroom", "clean", broadcast=False)
+            alice.start_bb84_session(n_rounds=96, wait_ms=200, n_samples=3, t_q=15.0, t_l=0.78)
+            self.assertTrue(
+                _pump_until(lambda: bool(alice.session_key_bits) and bool(bob.session_key_bits) and not alice.is_busy() and not bob.is_busy(), timeout_s=40.0),
+                "Key pool did not fill",
+            )
+            self.assertGreaterEqual(len(alice.session_key_bits), 40)
+            self.assertEqual(alice.session_key_bits, bob.session_key_bits)
+            self.assertEqual(alice.session_key_fp, bob.session_key_fp)
+            self.assertTrue(pools and max(pools) >= 40)
         finally:
             alice.disconnect_lan()
             bob.disconnect_lan()
