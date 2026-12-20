@@ -310,62 +310,55 @@ GAME_QUANTUM_SECRETS: Dict[str, str] = {
     "eve_10": "Dù xoay khéo chỉ 10° để lỗi rất thấp (~3%), tia sáng vẫn bị tối bớt nên nhìn vào độ sáng là phát hiện ra.",
 }
 
-# Cau chuyen nhap mon 5 chuong (Single Source of Truth cho StoryIntroDialog va Mini-Lab)
+# Cau chuyen nhap mon 4 chuong (Single Source of Truth cho StoryIntroDialog va Mini-Lab)
 STORY_CHAPTERS: List[Dict[str, str]] = [
     {
-        "id": "quantum_world",
-        "pill": "1. Lượng tử",
-        "title": "1. Thế giới lượng tử khác gì quanh ta?",
+        "id": "story_hook",
+        "pill": "1. Bức thư mật",
+        "title": "Bức thư mật trong phòng học",
+        "accent": "#B00E37",
         "body": (
-            "Ở đời thường, bạn nhìn một quả bóng hay chép một tin nhắn Wi-Fi thì nó vẫn nằm yên như cũ. "
-            "Nhưng ở cỡ siêu nhỏ của từng hạt ánh sáng (photon), hễ ai chạm vào để đo lén là chính hạt sáng đó bị biến đổi ngay, "
-            "không thể nhìn trộm mà giữ nguyên vẹn được."
+            "Tưởng tượng bạn (Alice) và bạn thân (Bob) muốn gửi một mật khẩu bí mật qua Wi-Fi chung của lớp. "
+            "Ngồi ngay bàn bên là Eve - kẻ rình bắt toàn bộ tin nhắn bay qua mạng. "
+            "Với cách gửi bình thường, Eve chép trộm một bản y hệt mà cả hai bạn không hề hay biết."
         ),
-        "takeaway": "Điểm mấu chốt: Trong thế giới lượng tử, hễ nhìn trộm là để lại dấu vết.",
+        "takeaway": "Câu hỏi mở đầu: Làm sao gửi chìa khóa mật ngay trước mặt Eve mà biết chắc nó có bị nhìn trộm không?",
     },
     {
-        "id": "why_qkd_story",
-        "pill": "2. QKD",
-        "title": "2. Tại sao ta cần khóa lượng tử (QKD)?",
+        "id": "quantum_twist",
+        "pill": "2. Lượng tử",
+        "title": "Bước ngoặt lượng tử: Nhìn trộm là để lại dấu vết",
+        "accent": "#2B2FE8",
         "body": (
-            "Mật khẩu mạng hiện nay giống những ổ khóa dựa vào bài toán rất khó, nhưng máy tính lượng tử tương lai có thể giải ra. "
-            "Khóa lượng tử QKD đổi hẳn luật chơi: hai người tạo mật khẩu chung bằng ánh sáng, "
-            "nên chỉ cần có ai rình xem trên đường truyền là biết ngay trước khi gửi tin quan trọng."
+            "Ở thế giới quen thuộc quanh ta (vật lý cổ điển), nhìn một quả bóng hay copy file thì vật gốc không đổi. "
+            "Nhưng khi phóng nhỏ xuống từng hạt ánh sáng (photon) của vật lý lượng tử, có một quy luật lạ lùng: "
+            "hễ ai chạm vào để đo lén, hướng dao động của chính hạt sáng đó sẽ bị biến đổi ngay lập tức."
         ),
-        "takeaway": "Điểm mấu chốt: Bảo vệ chìa khóa bằng quy luật tự nhiên, không chỉ bằng bài toán khó.",
+        "takeaway": "Đó là lý do khóa lượng tử (QKD) ra đời: không cần giấu đường dây, chỉ cần phát hiện ngay khi có ai đụng vào tia sáng.",
     },
     {
-        "id": "bb84_story",
-        "pill": "3. BB84",
-        "title": "3. Giao thức BB84 hoạt động thế nào?",
+        "id": "bb84_lens",
+        "pill": "3. Kính BB84",
+        "title": "Mẹo thông minh của BB84: Hai kiểu kính + và ×",
+        "accent": "#FFD43B",
         "body": (
-            "Alice (người gửi) và Bob (người nhận) thống nhất 2 kiểu kính lọc: Thẳng (+) và Chéo (×). "
-            "Alice bắn tia sáng để gửi từng số 0 hoặc 1, rồi hai người chỉ hỏi nhau qua Wi-Fi 'lượt này dùng kiểu kính nào?', "
-            "tuyệt đối không đọc giá trị bit. Lượt nào trùng kiểu thì giữ lại làm chìa khóa chung."
+            "Alice và Bob dùng hai kiểu kính lọc: Thẳng (+) và Chéo (×). Alice xoay kính gửi từng số 0/1 bằng ánh sáng, "
+            "Bob cũng xoay kính để đọc. Xong họ chỉ hỏi nhau qua Wi-Fi 'lượt này bạn dùng kiểu kính nào?' chứ tuyệt đối không đọc số 0 hay 1. "
+            "Lượt trùng kiểu thì giữ lại làm chìa khóa chung."
         ),
-        "takeaway": "Điểm mấu chốt: Chỉ công khai tên kiểu kính, không bao giờ gửi bit bí mật qua Wi-Fi.",
+        "takeaway": "Thử xoay kính Bob ngay phía trên: lệch kiểu thì sáng 50% (hên xui -> bỏ), khớp kiểu thì sáng 100% (giữ làm khóa).",
     },
     {
-        "id": "hermex_story",
-        "pill": "4. HERMEX",
-        "title": "4. Mô hình HERMEX trên bàn học",
+        "id": "hermex_launch",
+        "pill": "4. Bắt đầu",
+        "title": "Mang lượng tử lên bàn học với HERMEX",
+        "accent": "#00E5A8",
         "body": (
             "Tụi mình dựng lại BB84 ngay trên bàn học bằng 2 hộp ESP32, mô-tơ xoay phim phân cực, tia laser đỏ 650 nm và cảm biến sáng. "
-            "Dù dùng tia laser thường (nhiều hạt sáng đi cùng lúc) chứ chưa phải từng hạt đơn lẻ, "
-            "mô hình vẫn giúp bạn tự tay thấy quy luật ánh sáng và bắt gọn Eve kể cả khi xoay kính khéo ở góc 22,5°."
+            "Dù dùng chùm laser thường (nhiều hạt sáng đi cùng lúc) chứ chưa phải từng hạt đơn lẻ, "
+            "bạn vẫn tự tay thử được từ che tay, kính Eve 22,5° cho tới khóa tin nhắn thật."
         ),
-        "takeaway": "Điểm mấu chốt: Đơn giản, dễ tự tay thử nghiệm, nhưng vẫn giữ trung thực khoa học.",
-    },
-    {
-        "id": "app_journey",
-        "pill": "5. Bắt đầu",
-        "title": "5. Hành trình của bạn trong app",
-        "body": (
-            "Bạn sẽ đi qua 3 chặng ngắn gọn: tự bắn tia tạo khóa và thử che tay hay đặt kính Eve; "
-            "sang tab Chơi game để gác tia sáng và tự đóng vai Eve; "
-            "cuối cùng dùng chính chìa khóa ánh sáng vừa tạo để khóa tin nhắn và gửi ảnh bí mật."
-        ),
-        "takeaway": "Sẵn sàng rồi! Bạn có thể đọc lại câu chuyện này bất cứ lúc nào ở Cài đặt -> Câu chuyện lượng tử.",
+        "takeaway": "Chọn chặng bạn muốn bắt đầu bên trên rồi bấm Bắt đầu ngay!",
     },
 ]
 

@@ -897,23 +897,35 @@ class TestHermexV3(unittest.TestCase):
                 dlg._tour.btn_skip.click()
                 dlg.close()
 
-            # 8. Cau chuyen nhap mon 5 chuong (StoryIntroDialog) + kinh Eve 22.5 vs 45 + game mach that H1/H2
+            # 8. Cau chuyen nhap mon 4 chuong tuong tac (StoryIntroDialog) + kinh Eve 22.5 vs 45 + game mach that H1/H2
             from Hermex_app.ui.help_coach import StoryIntroDialog
             from Hermex_app.ui.quantum_cards import STORY_CHAPTERS
 
-            self.assertEqual(len(STORY_CHAPTERS), 5)
+            self.assertEqual(len(STORY_CHAPTERS), 4)
             for ch in STORY_CHAPTERS:
-                for key in ("title", "body", "takeaway"):
+                for key in ("title", "body", "takeaway", "accent"):
                     self.assertTrue(str(ch.get(key, "")).strip())
                     self.assertNotIn("\u2014", str(ch[key]))
                     self.assertNotIn("\u2013", str(ch[key]))
             sdlg = StoryIntroDialog(win)
             sdlg.show()
-            for i in range(5):
-                sdlg._go(i)
-                QCoreApplication.processEvents()
+            sdlg._go(0)
+            sdlg.btn_ch1_send.click()
+            sdlg._go(1)
+            sdlg.btn_ch2_peek.click()
+            self.assertTrue(sdlg.stage_ch2._eve_peek)
+            sdlg._go(2)
+            sdlg.btn_ch3_cross.click()
+            self.assertEqual(sdlg.stage_ch3._bob_deg, 45)
+            sdlg.btn_ch3_plus.click()
+            self.assertEqual(sdlg.stage_ch3._bob_deg, 0)
+            sdlg._go(3)
+            sdlg.stage_ch4._pick(1)
+            self.assertEqual(sdlg.selected_start_tab, 1)
             for b in sdlg.findChildren(QPushButton):
-                self.assertLessEqual(len(b.text().replace("&&", "&")), 18, f"Nut Story qua dai: {b.text()!r}")
+                txt = b.text().replace("&&", "&")
+                if "\n" not in txt:
+                    self.assertLessEqual(len(txt), 18, f"Nut Story qua dai: {txt!r}")
             sdlg.close()
 
             # Sa ban 2D ve duoc ca eve_22.5 va eve_45 khong loi

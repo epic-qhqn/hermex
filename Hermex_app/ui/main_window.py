@@ -1025,15 +1025,21 @@ class MainWindow(QMainWindow):
 
     def _maybe_first_story(self):
         if self.isVisible() and not self._story_seen:
-            self.open_story_intro()
+            picked = self.open_story_intro()
             self._story_seen = True
             self._save_current_role_settings()
-            if not self._tour_seen:
+            if picked == 0 and not self._tour_seen:
                 QTimer.singleShot(180, self._maybe_auto_tour)
 
-    def open_story_intro(self):
+    def open_story_intro(self) -> int:
         SFX.play("click")
-        StoryIntroDialog(self).exec()
+        dlg = StoryIntroDialog(self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            tab_idx = int(getattr(dlg, "selected_start_tab", 0))
+            if tab_idx in (0, 1, 2):
+                self.tabs.setCurrentIndex(tab_idx)
+            return tab_idx
+        return 0
 
     def _maybe_auto_tour(self):
         if self.isVisible() and not self._tour_seen:
