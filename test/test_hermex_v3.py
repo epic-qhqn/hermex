@@ -272,15 +272,20 @@ class TestHermexV3(unittest.TestCase):
         self.assertIn("checks", diag)
         self.assertIn("firewall_ps_command", diag)
 
-        diag_dir = os.path.join(ROOT_DIR, "Hermex_app", "assets", "diagrams")
-        expected_svgs = [
-            "hermex-so-do-khoi.svg",
-            "hermex-tram-alice-di-day.svg",
-            "hermex-tram-bob-di-day.svg",
-            "hermex-so-do-han-day-minh-hoa.svg",
-        ]
-        for fname in expected_svgs:
-            self.assertTrue(os.path.isfile(os.path.join(diag_dir, fname)), f"Missing SVG diagram: {fname}")
+        from Hermex_app.ui.circuit_schematics import (
+            DIAGRAM_SPECS,
+            build_bom_html,
+            render_schematic_pixmap,
+        )
+        self.assertEqual(len(DIAGRAM_SPECS), 4)
+        for key, _title, _desc in DIAGRAM_SPECS:
+            pm = render_schematic_pixmap(key, scale=0.6)
+            self.assertFalse(pm.isNull(), f"Null schematic pixmap: {key}")
+            self.assertGreater(pm.width(), 400)
+        bom_html = build_bom_html()
+        self.assertIn("10Ω", bom_html)
+        self.assertIn("MXD1230", bom_html)
+        self.assertNotIn("47Ω", bom_html)
 
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
             settings_tmp = tf.name
@@ -1011,6 +1016,29 @@ class TestHermexV3(unittest.TestCase):
         dlg.show()
         QCoreApplication.processEvents()
         dlg.close()
+
+        # Kiem tra chuan hoa R1 10 Ohm + MXD1230 + pinout ESP32-C3 Super Mini dung datasheet
+        from Hermex_app.ui.circuit_schematics import ESP32C3_LEFT_PINS, ESP32C3_RIGHT_PINS
+        self.assertEqual(
+            [p[0] for p in ESP32C3_LEFT_PINS],
+            ["GPIO5", "GPIO6", "GPIO7", "GPIO8", "GPIO9", "GPIO10", "GPIO20", "GPIO21"],
+        )
+        self.assertEqual(
+            [p[0] for p in ESP32C3_RIGHT_PINS],
+            ["5V", "GND", "3V3", "GPIO4", "GPIO3", "GPIO2", "GPIO1", "GPIO0"],
+        )
+        for rel in (
+            "AGENTS.md",
+            "firmware/hermex_alice_esp32c3/hermex_alice_esp32c3.ino",
+            "Hermex_app/ui/circuit_viewer.py",
+        ):
+            txt = pathlib.Path(ROOT_DIR, rel).read_text(encoding="utf-8")
+            self.assertNotIn("R1 47", txt, f"Old R1 47 found in {rel}")
+            self.assertNotIn("47Ω", txt, f"Old 47Ω found in {rel}")
+            self.assertNotIn("47 Ohm", txt, f"Old 47 Ohm found in {rel}")
+        self.assertIn("10Ω", pathlib.Path(ROOT_DIR, "AGENTS.md").read_text(encoding="utf-8"))
+        self.assertIn("MXD1230", pathlib.Path(ROOT_DIR, "AGENTS.md").read_text(encoding="utf-8"))
+        self.assertFalse(pathlib.Path(ROOT_DIR, "Hermex_app", "assets", "diagrams").exists())
 
 
 if __name__ == "__main__":
