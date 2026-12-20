@@ -472,6 +472,16 @@ class TestHermexV3(unittest.TestCase):
         self.assertEqual(ml.findChild(QTabWidget).count(), 5)
         ml.show()
         QCoreApplication.processEvents()
+        # Kiem tra 3 tuong tac moi trong Mini-Lab
+        ml.sifting_game._toggle(1)
+        ml.sifting_game._toggle(3)
+        self.assertTrue(ml.sifting_game.check_answers())
+        ml.superpos_canvas.shoot(20)
+        self.assertEqual(ml.superpos_canvas._passed + ml.superpos_canvas._blocked, 20)
+        c1 = ml.aes_scrambler.scramble()
+        ml.aes_scrambler.edit.setText("HERMEX doi 1 chu")
+        c2 = ml.aes_scrambler.scramble()
+        self.assertNotEqual(c1, c2)
         ml.close()
 
         fc = QuantumFactCard()
