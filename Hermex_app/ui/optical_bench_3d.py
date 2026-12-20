@@ -299,6 +299,7 @@ class OpenGLBenchWidget(QOpenGLWidget):
         preset_key = "live" if cutaway_default else "iso"
         _, y, p, z, pan = CAMERA_PRESETS[preset_key]
         self.yaw, self.pitch, self.zoom, self.pan = y, p, z, list(pan)
+        self._zoom_target = self.zoom  # dich zoom: banh xe chuot doi dich, khung hinh tien dan toi do (muot, khong nhay coc)
 
         self._gl_ready = False
         self._gl = None
@@ -360,6 +361,7 @@ class OpenGLBenchWidget(QOpenGLWidget):
     def apply_preset(self, key: str):
         _, y, p, z, pan = CAMERA_PRESETS.get(key, CAMERA_PRESETS["live"])
         self.yaw, self.pitch, self.zoom, self.pan = y, p, z, list(pan)
+        self._zoom_target = self.zoom
         self.update()
 
     def reset_view(self):
@@ -538,6 +540,13 @@ class OpenGLBenchWidget(QOpenGLWidget):
             if v > 0.0:
                 setattr(self, name, max(0.0, v - rate * dt))
                 changed = True
+        dz = self._zoom_target - self.zoom
+        if abs(dz) > 1e-4:
+            self.zoom += dz * (1.0 - math.exp(-14.0 * dt))
+            changed = True
+        elif dz != 0.0:
+            self.zoom = self._zoom_target
+            changed = True
         if changed:
             self.update()
 
@@ -947,9 +956,13 @@ class OpenGLBenchWidget(QOpenGLWidget):
             self.update()
 
     def wheelEvent(self, ev):
-        factor = 1.12 if ev.angleDelta().y() > 0 else 1.0 / 1.12
-        self.zoom = max(0.55, min(4.2, self.zoom * factor))
-        self.update()
+        dy = ev.angleDelta().y()
+        if dy == 0:
+            ev.ignore()
+            return
+        # Ti le theo quang lan: 1 nac chuot (120) ~ x1.2, touchpad lan nhe thi zoom nhe
+        self._zoom_target = max(0.55, min(4.2, self._zoom_target * (1.0015 ** dy)))
+        ev.accept()
 
 
 _STRIP_COLORS = {
