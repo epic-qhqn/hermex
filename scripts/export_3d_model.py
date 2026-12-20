@@ -5,7 +5,7 @@ Chay:
 
 Xuat dong thoi 2 tep tu cung 1 nguon:
   1. web/js/mo-hinh-data.js                  (mesh chat luong cao cho WebGL + metadata)
-  2. Hermex_app/assets/hermex_model_3d.json  (mesh gon nhe cho trinh xem 3D trong App Python)
+  2. src/hermex/assets/hermex_model_3d.json  (mesh gon nhe cho trinh xem 3D trong App Python)
 """
 import base64
 import json
@@ -22,7 +22,7 @@ import MeshPart
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 FREECAD_SCRIPT = os.path.join(ROOT_DIR, "code_python_freecad.py")
 WEB_OUT_JS = os.path.join(ROOT_DIR, "web", "js", "mo-hinh-data.js")
-APP_OUT_JSON = os.path.join(ROOT_DIR, "Hermex_app", "assets", "hermex_model_3d.json")
+APP_OUT_JSON = os.path.join(ROOT_DIR, "src", "hermex", "assets", "hermex_model_3d.json")
 
 
 # Nhom & thong so ky thuat dong bo voi code_python_freecad.py va Phu luc IIIa.docx

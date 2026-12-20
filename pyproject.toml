@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hermex"
+version = "7.0.0"
+description = "HERMEX - Optical BB84 Quantum Key Distribution STEM demonstrator (PyQt6 + ESP32-C3)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "PyQt6>=6.6",
+    "PyOpenGL>=3.1.7",
+    "numpy>=1.26",
+    "pyserial>=3.5",
+    "cryptography>=42.0",
+    "Pillow>=10.0",
+    "opencv-python>=4.8",
+    "matplotlib>=3.8",
+]
+
+[project.scripts]
+hermex = "hermex.app:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]

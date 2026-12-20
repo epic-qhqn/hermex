@@ -1,7 +1,7 @@
-"""Hermex Studio v3 - Ung dung PyQt6 mo phong QKD BB84 (2 may LAN, ESP32-C3 & Gia lap STEM).
+"""Hermex Studio v7 - Ung dung PyQt6 mo phong QKD BB84 (2 may LAN, ESP32-C3 & Gia lap STEM).
 
 Chay:
-    py -3.14 Hermex_app/Hermex_app.py [--role alice|bob] [--mode learn|lab] [--settings path.json]
+    py -3.14 main.py [--role alice|bob] [--mode learn|lab] [--settings path.json]
 """
 import argparse
 import os
@@ -48,17 +48,18 @@ def _ensure_qt_environment() -> None:
 
 _ensure_qt_environment()
 
-# Ho tro chay truc tiep 'python Hermex_app/Hermex_app.py' tu thu muc goc hoac trong Hermex_app/
+# Ho tro chay truc tiep tu thu muc goc hoac duoi dang module `python -m hermex`
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
-_ROOT_DIR = os.path.dirname(_THIS_DIR)
-if _ROOT_DIR not in sys.path:
-    sys.path.insert(0, _ROOT_DIR)
+_SRC_DIR = os.path.dirname(_THIS_DIR)
+_ROOT_DIR = os.path.dirname(_SRC_DIR)
+if _SRC_DIR not in sys.path:
+    sys.path.insert(0, _SRC_DIR)
 
 from PyQt6.QtGui import QColor, QFont, QPalette
 from PyQt6.QtWidgets import QApplication
 
-from Hermex_app.core.calibration import SETTINGS_PATH
-from Hermex_app.ui.main_window import MainWindow
+from hermex.core.calibration import SETTINGS_PATH
+from hermex.ui.main_window import MainWindow
 
 
 def _apply_light_palette(app: QApplication) -> None:

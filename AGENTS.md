@@ -10,15 +10,80 @@
   3. **Mật mã khép kín**: Sifting -> Kiểm tra mẫu -> Sửa lỗi Parity -> Băm **SHA-256** -> Mã hóa **AES-256-GCM** cho tin nhắn và tệp tin.
   4. **Trải nghiệm STEM & Tiện ích 1 chạm**: Game Pixel Art 3 chế độ độc lập, Mini-Lab lượng tử 5 tab, Trình diễn AES-256-GCM 3 chặng (kèm thử ảnh mẫu), âm thanh 8-bit offline, phát Wi-Fi nội bộ 1 chạm (WinRT), và Nạp Firmware + Driver ESP32-C3 trực tiếp từ app.
 
-## 2. Cấu trúc thư mục & Nguồn sự thật duy nhất (Single Source of Truth)
-- `Hermex_app/`: Ứng dụng PyQt6 trung tâm:
-  - `Hermex_app.py`: Điểm khởi chạy (`--role alice|bob`, `--mode learn|lab`, tự tìm Python 3.14-3.11 nếu thiếu PyQt6).
-  - `core/`: `qkd_engine.py` (BB84, Parity, AES-256-GCM), `calibration.py` (hiệu chuẩn 2D thật, `compute_adaptive_thresholds`, `servo_trim`), `hardware.py` (Serial ESP32-C3 thật + Sa bàn ảo Malus), `esp32_flasher.py` (đọc trực tiếp `firmware/firmware_manifest.json` + tự kiểm tra SHA-256 `.ino`, nạp qua `arduino-cli`/`esptool`, quét & cài Driver CH340/CP2102), `lan_transport.py` (UDP `5051`, TCP `5050`, Heartbeat & Firewall), `wifi_hotspot.py`, `sound_fx.py`, `protocol_session.py`.
-  - `ui/`: `main_window.py` (bố cục Đảo gương + Responsive), `theme.py` (QSS chuẩn), `optical_bench_2d.py` (Sa bàn 2D có HUD Malus, sóng phân cực & dải Sifting), `pixel_game.py` (Pixel Lab Game 3 chế độ), `chat_panel.py` & `aes_visualizer.py` (Nhắn tin + AES 3 chặng), `quantum_cards.py` (**nguồn tri thức lượng tử duy nhất**), `help_coach.py` (nút `?` & Mini-Lab 5 tab), `calibration_wizard.py` (2 tab Cảm biến & Servo/Laser), `firmware_dialog.py`, `circuit_schematics.py` (4 sơ đồ vector PyQt6 chuẩn datasheet ESP32-C3 Super Mini) & `circuit_viewer.py`, `optical_bench_3d.py`, `pixel_sprites.py`.
-  - `assets/`: `hermex_model_3d.json`, `sprites/` (26 sprite Pixel Art `16×16` CC0), `sfx/` (8 WAV 8-bit).
-- `firmware/`: **Nguồn duy nhất cho code ESP32-C3** (`firmware_manifest.json`, `hermex_alice_esp32c3/`, `hermex_bob_esp32c3/`, Serial `115200` baud).
-- `web/`, `experiments/`, `data/`, `hardware/`, `scripts/`, `test/`: WebGL 3D, thực nghiệm TN0-TN5, bản vẽ FreeCAD/STL, và bộ test (`test_hermex_v3.py`).
-- `PyQt6/`, `src/`, `QThread/`, `TCP/`, `ESP32/`: Mã nguồn đời trước giữ lại tham khảo; không sửa hoặc phát triển mới tại đây.
+## 2. Cấu trúc thư mục chuẩn công nghiệp & Nguồn sự thật duy nhất (Single Source of Truth)
+Repo áp dụng chuẩn **Python `src`-layout** kết hợp phân tách rõ Embedded / Hardware / Experiments / Web / Legacy. Khi thêm file mới, bắt buộc đặt đúng vị trí quy định:
+```text
+hermex/
+├── main.py                              # Điểm khởi chạy gốc (`py -3.14 main.py [--role alice|bob]`)
+├── pyproject.toml                       # Metadata gói Python (PEP 621, src-layout)
+├── requirements.txt                     # Phụ thuộc runtime Python
+├── run.bat                              # Khởi chạy nhanh trên Windows
+├── README.md                            # Tài liệu song ngữ Việt - Anh mới nhất
+├── AGENTS.md                            # Quy chuẩn phát triển cho Dev & AI Agents
+├── src/hermex/                          # Ứng dụng desktop PyQt6 chính (Single Active Package)
+│   ├── __init__.py
+│   ├── __main__.py                      # Hỗ trợ `python -m hermex`
+│   ├── app.py                           # Bootstrap Qt, light palette, crash guard
+│   ├── core/                            # Logic thuần, BB84, hiệu chuẩn, phần cứng, LAN, flasher
+│   │   ├── calibration.py               # Hiệu chuẩn 2D thật, compute_adaptive_thresholds, servo_trim
+│   │   ├── esp32_flasher.py             # Đọc firmware/firmware_manifest.json + SHA-256 + cài driver
+│   │   ├── hardware.py                  # Serial ESP32-C3 thật + Sa bàn ảo Malus
+│   │   ├── lan_transport.py             # UDP 5051, TCP 5050, Heartbeat & Firewall
+│   │   ├── protocol_session.py          # Phiên BB84 đầy đủ, Sifting, Parity, AES-256-GCM
+│   │   ├── qkd_engine.py                # Động cơ QKD BB84, Parity, Toeplitz, SHA-256, AES-256-GCM
+│   │   ├── sound_fx.py                  # Âm thanh 8-bit WAV offline
+│   │   └── wifi_hotspot.py              # Phát Wi-Fi nội bộ 1 chạm (WinRT)
+│   ├── ui/                              # Giao diện PyQt6 (vuông 0px, đảo gương Alice/Bob)
+│   │   ├── main_window.py               # Cửa sổ chính responsive 4 tỷ lệ màn hình
+│   │   ├── theme.py                     # QSS chuẩn
+│   │   ├── optical_bench_2d.py          # Sa bàn 2D (HUD Malus, sóng phân cực, dải Sifting)
+│   │   ├── optical_bench_3d.py          # Trình xem 3D OpenGL GPU 1-pass VBO + click picking an toàn
+│   │   ├── teardown/                    # Module tháo lắp 3D độc lập (dễ thay model JSON)
+│   │   │   ├── model_registry.py        # Nạp model JSON + config, tự tính bbox/camera dự phòng
+│   │   │   ├── teardown_engine.py       # StagedExplodeSolver, SmoothCameraRig, AutoTourDirector, PerfTierGuard
+│   │   │   ├── callout_overlay.py       # Nhãn chú thích 3D-to-2D, bước tháo lắp & gợi ý phím tắt
+│   │   │   └── teardown_controls.py     # Thanh điều khiển 1 hàng gọn (<= 44px)
+│   │   ├── pixel_game.py                # Pixel Lab Game 3 chế độ
+│   │   ├── chat_panel.py                # Nhắn tin mã hóa AES-256-GCM
+│   │   ├── aes_visualizer.py            # Trình diễn AES-256-GCM 3 chặng
+│   │   ├── quantum_cards.py             # Nguồn tri thức lượng tử duy nhất
+│   │   ├── help_coach.py                # Nút `?`, Story 4 chương & Mini-Lab 5 tab
+│   │   ├── calibration_wizard.py        # Hiệu chuẩn 2 tab (Cảm biến & Servo/Laser)
+│   │   ├── firmware_dialog.py           # Nạp Firmware & Driver ESP32-C3 trực tiếp
+│   │   ├── circuit_schematics.py        # 4 sơ đồ vector PyQt6 chuẩn datasheet ESP32-C3 Super Mini
+│   │   ├── circuit_viewer.py            # Trình xem sơ đồ có zoom/pan
+│   │   ├── pixel_sprites.py             # Trình nạp sprite 16x16 CC0
+│   │   ├── click_guard.py               # Chống bấm lặp tạo nhiều phiên
+│   │   └── ux_tour.py                   # Hướng dẫn từng bước tại chỗ
+│   └── assets/                          # Tài nguyên đóng gói kèm app
+│       ├── hermex_model_3d.json         # Mesh 3D 32 bộ phận
+│       ├── hermex_teardown_config.json  # Tầng tháo, explode_overrides (0 va chạm), tour_steps
+│       ├── sprites/                     # 26 sprite Pixel Art 16x16 CC0
+│       └── sfx/                         # 8 WAV 8-bit
+├── firmware/                            # Nguồn duy nhất cho ESP32-C3 (v2.0 Zero-Heap, 115200 baud)
+│   ├── firmware_manifest.json
+│   ├── hermex_alice_esp32c3/
+│   └── hermex_bob_esp32c3/
+├── hardware/                            # Tài liệu cơ khí & điện tử
+│   ├── cad/                             # FreeCAD .FCStd + ảnh sơ đồ hàn
+│   ├── stl/                             # 11 chi tiết in 3D STL
+│   └── schematics/                      # Bản vẽ SVG tham khảo
+├── experiments/                         # Kịch bản đo thực nghiệm TN0-TN5 & vẽ đồ thị
+├── data/                                # Dữ liệu CSV/JSON thu từ phần cứng thật
+├── scripts/                             # Công cụ dev (export_3d_model.py, test_board_bench.py)
+├── tests/                               # Bộ kiểm thử tự động (`tests/test_hermex.py`)
+├── web/                                 # Web thuyết trình & WebGL 3D (GitHub Pages)
+├── logs/                                # Nhật ký runtime (.gitkeep)
+└── legacy/                              # Mã nguồn đời trước lưu trữ tham khảo (không phát triển mới)
+    ├── cli_src/                         # Bản src/ cũ
+    ├── esp32/                           # Firmware đời cũ
+    ├── pyqt6/                           # Bản PyQt6 đời trước
+    ├── qthread/                         # Worker đời đầu
+    ├── tcp/                             # Kiểm thử TCP đời đầu
+    ├── tests/                           # check_step1.py, test_pipeline.py cũ
+    ├── config.py
+    └── config_local.example.py
+```
 
 ## 3. Quy chuẩn Style Thiết kế UI/UX (Bắt buộc tuân thủ)
 1. **Vuông vức 100% (`border-radius: 0px`)**: Tuyệt đối không bo góc ở mọi khung, nút bấm, tab, thanh trượt `QSlider`, thanh tiến trình hay hộp thoại. Dùng viền sắc nét (`1.5px-2px solid #080B33`).
@@ -40,14 +105,14 @@
 5. **Trung thực khoa học**: Luôn nêu rõ HERMEX mô phỏng BB84 bằng laser cổ điển (chưa phải nguồn photon đơn lẻ).
 
 ## 5. Kiến trúc Teardown 3D (đúc kết từ `elvarofficial/teardown`)
-Hệ thống tháo lắp 3D được tách module độc lập tại `Hermex_app/ui/teardown/` + `Hermex_app/assets/hermex_teardown_config.json`, giữ nguyên pipeline **1-pass VBO trên VRAM** của `optical_bench_3d.py` (không FBO, không bloom/GTAO, không cấp phát lại VBO mỗi khung hình):
+Hệ thống tháo lắp 3D được tách module độc lập tại `src/hermex/ui/teardown/` + `src/hermex/assets/hermex_teardown_config.json`, giữ nguyên pipeline **1-pass VBO trên VRAM** của `optical_bench_3d.py` (không FBO, không bloom/GTAO, không cấp phát lại VBO mỗi khung hình):
 - **Tách 4 lớp rõ ràng**:
   1. `model_registry.py` + `hermex_teardown_config.json`: nguồn dữ liệu duy nhất về tầng tháo (`layer: 1..4`), `explode_overrides` (31 chi tiết cơ khí **0 va chạm**, khoảng hở an toàn `>= 4 mm`, Alice/Bob đối xứng), danh sách ẩn `cutaway` / mờ `xray`, mô tả `layer_descriptions`, camera từng cụm, nhãn chỉ dẫn và kịch bản `tour_steps`. Tự tính `bbox`, tâm cụm và camera dự phòng nếu thiếu config.
   2. `teardown_engine.py` (toán thuần, không phụ thuộc PyQt/OpenGL): `StagedExplodeSolver` (`smootherstep` bóc tách tầng ngoài trước, lõi sau), `SmoothCameraRig` (nội suy `dt` thực + hủy glide ngay khi kéo chuột), `AutoTourDirector` (chạy vòng kịch bản, nhả quyền tức thì khi chạm chuột/phím hoặc bắt đầu phiên BB84), và `PerfTierGuard` (chạy ngầm 3 bậc: `60 FPS` 16ms -> `30 FPS` 33ms -> `Nhẹ` tắt nhãn khi kéo).
   3. `callout_overlay.py`: chiếu 3D-to-2D (`MVP`), tối đa 5 nhãn tiêu điểm vuông `0px` kèm đường dẫn (mặc định tắt để mô hình thoáng), thanh bước tháo lắp (`Bước 1/4..4/4`) và gợi ý phím tắt nhẹ ở cạnh dưới.
   4. `teardown_controls.py`: thanh điều khiển **1 hàng gọn duy nhất** (`<= 44px`), tiếng Việt tự nhiên: chọn góc nhìn, xem riêng từng cụm (`Toàn bộ máy` + các cụm tự sinh từ JSON), 3 chế độ vỏ (`Vỏ kín` / `Mở vỏ` / `Xuyên thấu`), thanh `Tách` nội suy mượt (`Tách hết`/`Lắp lại`), `Chú thích`, `Tự xoay` (bàn quay 360°), `Giới thiệu` (Auto-Tour), `Lưu ảnh` (PNG cho báo cáo STEM), và `Đặt lại`.
 - **Tương tác nhanh & An toàn OpenGL**: Đúp chuột vào chi tiết để phóng vào cụm (đúp nền trống để về toàn cảnh); phím tắt `Space` (tách/lắp), `R` (đặt lại), `X` (xuyên thấu), `T` (tự xoay); click picking dùng `_read_gl_pixel_rgba` (`ctypes.windll.opengl32.glReadPixels` trên Windows) để tránh lỗi chữ ký PyQt6.
-- **Đổi model 3D mới không cần sửa code Python**: chỉ cần thay `Hermex_app/assets/hermex_model_3d.json` và (tùy chọn) cập nhật `hermex_teardown_config.json`; mọi cụm/chi tiết mới sẽ tự động sinh danh sách cụm, tầng tháo mặc định, camera theo `bbox` và chú thích.
+- **Đổi model 3D mới không cần sửa code Python**: chỉ cần thay `src/hermex/assets/hermex_model_3d.json` và (tùy chọn) cập nhật `hermex_teardown_config.json`; mọi cụm/chi tiết mới sẽ tự động sinh danh sách cụm, tầng tháo mặc định, camera theo `bbox` và chú thích.
 - **Nguyên tắc giữ nguyên từ `teardown`**: một nguồn số liệu thật điều khiển cả hình học lẫn nhãn; luôn cô lập và mở vỏ phần đang hoạt động; camera mượt & rõ cơ cấu; 1 màu nhấn duy nhất (`#00E5A8` khi cô lập, `#FFD43B` khi tổng thể); dừng toàn bộ `QTimer` trong `hideEvent()`/`closeEvent()`.
 
 ## 6. Gợi mở phát triển thêm cho Dev & AI Agents kế nhiệm
@@ -58,6 +123,6 @@ Các hướng mở rộng an toàn có thể phát triển tiếp mà không ph�
 - **Tối ưu phần cứng ESP32-C3**: Bổ sung lệnh kiểm tra phiên bản firmware (`VER\n`) nếu cập nhật đồng bộ cả `firmware/*.ino` và `firmware_manifest.json`.
 
 ## 7. Lệnh chạy nhanh & Checklist trước khi kết thúc
-- **Chạy ứng dụng**: `py -3.14 Hermex_app/Hermex_app.py --role alice` và `--role bob`
-- **Kiểm thử bắt buộc sau mọi thay đổi**: `py -3.14 test/test_hermex_v3.py` (phải đạt 100% OK, bao gồm test 0 dấu gạch dài, hiệu chuẩn 3 môi trường x 5 kịch bản và Responsive 4 tỷ lệ màn hình).
-- **Dọn dẹp**: Xóa toàn bộ `__pycache__`, `.pyc`, file tạm trước khi commit & push.
+- **Chạy ứng dụng**: `py -3.14 main.py --role alice` và `--role bob` (hoặc `python -m hermex --role alice`, `run.bat`).
+- **Kiểm thử bắt buộc sau mọi thay đổi**: `py -3.14 tests/test_hermex.py` (phải đạt 100% OK, bao gồm test 0 dấu gạch dài, hiệu chuẩn 3 môi trường x 5 kịch bản, Teardown 3D 0 va chạm và Responsive 4 tỷ lệ màn hình).
+- **Dọn dẹp**: Xóa toàn bộ `__pycache__`, `.pyc`, `data/crash.log`, file tạm trước khi commit & push.

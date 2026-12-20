@@ -25,8 +25,8 @@ ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_CALIB_PATH = os.path.join(ROOT_DIR, "calib_2d.json")
 DEFAULT_DATA_DIR = os.path.join(ROOT_DIR, "data")
 
-# Cho phep import module noi bo trong PyQt6/ khi kiem thu TN5 (Parity + SHA-256 + AES)
-PYQT_DIR = os.path.join(ROOT_DIR, "PyQt6")
+# Cho phep import module noi bo trong legacy/pyqt6/ khi kiem thu TN5 (Parity + SHA-256 + AES)
+PYQT_DIR = os.path.join(ROOT_DIR, "legacy", "pyqt6")
 if PYQT_DIR not in sys.path:
     sys.path.insert(0, PYQT_DIR)
 

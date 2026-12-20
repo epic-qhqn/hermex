@@ -8,6 +8,9 @@ import time
 import unittest
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+SRC_DIR = os.path.join(ROOT_DIR, "src")
+if SRC_DIR not in sys.path:
+    sys.path.insert(0, SRC_DIR)
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
@@ -16,15 +19,15 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtCore import QCoreApplication, QEventLoop, QTimer
 from PyQt6.QtWidgets import QApplication
 
-from Hermex_app.core.calibration import analyze_environment, compute_quick_calib_2d, decode_bob_2d
-from Hermex_app.core.hardware import VirtualBenchConfig
-from Hermex_app.core.lan_transport import (
+from hermex.core.calibration import analyze_environment, compute_quick_calib_2d, decode_bob_2d
+from hermex.core.hardware import VirtualBenchConfig
+from hermex.core.lan_transport import (
     LanDiscoveryBroadcaster,
     LanDiscoveryListener,
     run_lan_diagnostics,
 )
-from Hermex_app.core.protocol_session import HermexSessionController
-from Hermex_app.core.qkd_engine import (
+from hermex.core.protocol_session import HermexSessionController
+from hermex.core.qkd_engine import (
     ALICE_ANGLE_MAP,
     BOB_ANGLE_MAP,
     calculate_qber_and_L,
@@ -34,10 +37,10 @@ from Hermex_app.core.qkd_engine import (
     identify_channel_case,
     sift_keys,
 )
-from Hermex_app.ui.circuit_viewer import CircuitDiagramsDialog
-from Hermex_app.ui.help_coach import StemMiniLabDialog
-from Hermex_app.ui.main_window import MainWindow
-from Hermex_app.ui.optical_bench_3d import Model3DInspectorDialog
+from hermex.ui.circuit_viewer import CircuitDiagramsDialog
+from hermex.ui.help_coach import StemMiniLabDialog
+from hermex.ui.main_window import MainWindow
+from hermex.ui.optical_bench_3d import Model3DInspectorDialog
 
 
 def _pump_until(pred, timeout_s: float = 12.0):
@@ -56,7 +59,7 @@ class TestHermexV3(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication(sys.argv)
 
     def test_01_3d_exports_integrity(self):
-        app_json = os.path.join(ROOT_DIR, "Hermex_app", "assets", "hermex_model_3d.json")
+        app_json = os.path.join(ROOT_DIR, "src", "hermex", "assets", "hermex_model_3d.json")
         web_js = os.path.join(ROOT_DIR, "web", "js", "mo-hinh-data.js")
         web_html = os.path.join(ROOT_DIR, "web", "mo-hinh-3d.html")
         self.assertTrue(os.path.isfile(app_json))
@@ -272,7 +275,7 @@ class TestHermexV3(unittest.TestCase):
         self.assertIn("checks", diag)
         self.assertIn("firewall_ps_command", diag)
 
-        from Hermex_app.ui.circuit_schematics import (
+        from hermex.ui.circuit_schematics import (
             DIAGRAM_SPECS,
             build_bom_html,
             render_schematic_pixmap,
@@ -311,11 +314,11 @@ class TestHermexV3(unittest.TestCase):
             self.assertEqual(win.ws_lay.indexOf(win.sidebar_card), 1)
 
             # Kiem tra bo Sprite Pixel Art offline (CC0), 8 file SFX & Anh nhieu tuyet AES
-            from Hermex_app.ui.pixel_sprites import list_installed_sprites
-            from Hermex_app.ui.aes_visualizer import ciphertext_to_noise_pixmap
-            from Hermex_app.core.sound_fx import SFX
-            from Hermex_app.core.calibration import apply_servo_trim, update_calib_tuning, get_servo_trim
-            from Hermex_app.ui.calibration_wizard import CalibrationWizardDialog
+            from hermex.ui.pixel_sprites import list_installed_sprites
+            from hermex.ui.aes_visualizer import ciphertext_to_noise_pixmap
+            from hermex.core.sound_fx import SFX
+            from hermex.core.calibration import apply_servo_trim, update_calib_tuning, get_servo_trim
+            from hermex.ui.calibration_wizard import CalibrationWizardDialog
 
             self.assertGreaterEqual(len(list_installed_sprites()), 20)
             self.assertGreaterEqual(len(SFX.list_sfx()), 8)
@@ -363,7 +366,7 @@ class TestHermexV3(unittest.TestCase):
                 os.remove(settings_tmp)
 
     def test_06_game_campaign_and_solo_demo(self):
-        from Hermex_app.core.wifi_hotspot import get_hotspot_status
+        from hermex.core.wifi_hotspot import get_hotspot_status
         hs = get_hotspot_status()
         self.assertIsInstance(hs.ssid, str)
 
@@ -420,15 +423,15 @@ class TestHermexV3(unittest.TestCase):
 
     def test_07_no_long_dashes_and_single_source_truth(self):
         import pathlib
-        from Hermex_app.core.esp32_flasher import (
+        from hermex.core.esp32_flasher import (
             get_target_source_info,
             inspect_flash_toolchain,
             load_firmware_manifest,
             scan_usb_serial_devices,
         )
-        from Hermex_app.ui.firmware_dialog import Esp32FlasherDialog
-        from Hermex_app.ui.help_coach import StemMiniLabDialog
-        from Hermex_app.ui.quantum_cards import (
+        from hermex.ui.firmware_dialog import Esp32FlasherDialog
+        from hermex.ui.help_coach import StemMiniLabDialog
+        from hermex.ui.quantum_cards import (
             CHANNEL_CURIOSITY_PROMPTS,
             CURIOSITY_QUIZZES,
             CURRICULUM_BRIDGE,
@@ -437,9 +440,9 @@ class TestHermexV3(unittest.TestCase):
             QuantumFactCard,
         )
 
-        # 1. Khoa cung 0 dau gach dai (U+2014 / U+2013) trong Hermex_app/ va AGENTS.md
+        # 1. Khoa cung 0 dau gach dai (U+2014 / U+2013) trong src/hermex/ va AGENTS.md
         bad_files = []
-        for p in list(pathlib.Path(ROOT_DIR, "Hermex_app").rglob("*.py")) + [pathlib.Path(ROOT_DIR, "AGENTS.md")]:
+        for p in list(pathlib.Path(ROOT_DIR, "src", "hermex").rglob("*.py")) + [pathlib.Path(ROOT_DIR, "AGENTS.md")]:
             txt = p.read_text(encoding="utf-8")
             if "\u2014" in txt or "\u2013" in txt:
                 bad_files.append(str(p))
@@ -502,7 +505,7 @@ class TestHermexV3(unittest.TestCase):
         self.assertTrue(fc.count_lbl.text().startswith(f"2/{len(QUANTUM_CONCEPTS)}"))
 
     def test_08_real_adaptive_calib_and_multi_aspect_ui(self):
-        from Hermex_app.core.calibration import compute_adaptive_thresholds, measure_virtual_calib_2d
+        from hermex.core.calibration import compute_adaptive_thresholds, measure_virtual_calib_2d
 
         # 1. Hieu chuan that tren 3 moi truong ao -> nguong thich nghi thay doi hop ly + 5 kich ban dat 100%
         vcfg = VirtualBenchConfig()
@@ -674,7 +677,7 @@ class TestHermexV3(unittest.TestCase):
             win.btn_auto_calib.click()
             self.assertTrue(_pump_until(lambda: win.ctrl.env_calibrated and not win.ctrl.is_busy(), timeout_s=6.0))
             self.assertIn("Mới chốt:", str(win.ctrl.env_calib_info.get("comparison", "")))
-            from Hermex_app.ui.click_guard import reset_guards
+            from hermex.ui.click_guard import reset_guards
             reset_guards()
             win.btn_auto_calib.click()
             self.assertTrue(_pump_until(lambda: not win.ctrl.is_busy(), timeout_s=6.0))
@@ -699,11 +702,11 @@ class TestHermexV3(unittest.TestCase):
             for msg in bad:
                 ctrl._on_message_received(msg, 10)
         import pathlib
-        src = pathlib.Path(ROOT_DIR, "Hermex_app", "core", "protocol_session.py").read_text(encoding="utf-8")
+        src = pathlib.Path(ROOT_DIR, "src", "hermex", "core", "protocol_session.py").read_text(encoding="utf-8")
         self.assertNotIn("TN5_AUDIT", src)
 
     def test_11_pin_hmac_channel(self):
-        from Hermex_app.core.lan_transport import generate_pin
+        from hermex.core.lan_transport import generate_pin
 
         pin = generate_pin()
         self.assertEqual(len(pin), 6)
@@ -751,7 +754,7 @@ class TestHermexV3(unittest.TestCase):
             alice.disconnect_lan()
             bob.disconnect_lan()
     def test_12_privacy_amplification_and_key_pool(self):
-        from Hermex_app.core.qkd_engine import key_confirm_tag, privacy_amplify, secure_key_length
+        from hermex.core.qkd_engine import key_confirm_tag, privacy_amplify, secure_key_length
 
         # Tru bit lo qua Parity, uoc luong Eve tu QBER va bien an toan
         self.assertEqual(secure_key_length(90, 24, 0.0), 90 - 24 - 2 - 8)
@@ -803,7 +806,7 @@ class TestHermexV3(unittest.TestCase):
 
     def test_13_eve_angle_estimation(self):
         import math
-        from Hermex_app.core.qkd_engine import estimate_eve_angle
+        from hermex.core.qkd_engine import estimate_eve_angle
 
         # Kiem tra o 0, 22.5, 45 deg voi nhieu nho
         rng = random.Random(42)
@@ -825,8 +828,8 @@ class TestHermexV3(unittest.TestCase):
         """The kien thuc co cau noi don gian, bam lap khong tao nhieu phien, ten nut ngan, goi y thu tiep."""
         from PyQt6.QtWidgets import QPushButton
 
-        from Hermex_app.ui.click_guard import reset_guards
-        from Hermex_app.ui.quantum_cards import QUANTUM_CONCEPTS, TRY_TARGETS
+        from hermex.ui.click_guard import reset_guards
+        from hermex.ui.quantum_cards import QUANTUM_CONCEPTS, TRY_TARGETS
 
         # 1. Moi the kien thuc co hook, plain, science va tinh huong de thu (khong dung gach dai)
         for c in QUANTUM_CONCEPTS:
@@ -898,8 +901,8 @@ class TestHermexV3(unittest.TestCase):
                 win._tour.btn_skip.click()
 
             # 7. Hop thoai Chinh cam bien & Cai mach ESP32 deu co nut Huong dan & ten nut gon
-            from Hermex_app.ui.calibration_wizard import CalibrationWizardDialog
-            from Hermex_app.ui.firmware_dialog import Esp32FlasherDialog
+            from hermex.ui.calibration_wizard import CalibrationWizardDialog
+            from hermex.ui.firmware_dialog import Esp32FlasherDialog
 
             for dlg in (CalibrationWizardDialog(win.ctrl, win), Esp32FlasherDialog("Alice", "", win)):
                 dlg.show()
@@ -916,8 +919,8 @@ class TestHermexV3(unittest.TestCase):
                 dlg.close()
 
             # 8. Cau chuyen nhap mon 4 chuong tuong tac (StoryIntroDialog) + kinh Eve 22.5 vs 45 + game mach that H1/H2
-            from Hermex_app.ui.help_coach import StoryIntroDialog
-            from Hermex_app.ui.quantum_cards import STORY_CHAPTERS
+            from hermex.ui.help_coach import StoryIntroDialog
+            from hermex.ui.quantum_cards import STORY_CHAPTERS
 
             self.assertEqual(len(STORY_CHAPTERS), 4)
             for ch in STORY_CHAPTERS:
@@ -978,7 +981,7 @@ class TestHermexV3(unittest.TestCase):
         import pathlib
         import py_compile
         import re
-        from Hermex_app.ui.firmware_dialog import Esp32FlasherDialog
+        from hermex.ui.firmware_dialog import Esp32FlasherDialog
 
         def strip_comments(src: str) -> str:
             src = re.sub(r"/\*.*?\*/", "", src, flags=re.DOTALL)
@@ -1021,7 +1024,7 @@ class TestHermexV3(unittest.TestCase):
         dlg.close()
 
         # Kiem tra chuan hoa R1 10 Ohm + MXD1230 + pinout ESP32-C3 Super Mini dung datasheet
-        from Hermex_app.ui.circuit_schematics import ESP32C3_LEFT_PINS, ESP32C3_RIGHT_PINS
+        from hermex.ui.circuit_schematics import ESP32C3_LEFT_PINS, ESP32C3_RIGHT_PINS
         self.assertEqual(
             [p[0] for p in ESP32C3_LEFT_PINS],
             ["GPIO5", "GPIO6", "GPIO7", "GPIO8", "GPIO9", "GPIO10", "GPIO20", "GPIO21"],
@@ -1033,11 +1036,11 @@ class TestHermexV3(unittest.TestCase):
         for rel in (
             "AGENTS.md",
             "firmware/hermex_alice_esp32c3/hermex_alice_esp32c3.ino",
-            "Hermex_app/core/hardware.py",
-            "Hermex_app/core/protocol_session.py",
-            "Hermex_app/ui/circuit_schematics.py",
-            "Hermex_app/ui/circuit_viewer.py",
-            "Hermex_app/ui/optical_bench_2d.py",
+            "src/hermex/core/hardware.py",
+            "src/hermex/core/protocol_session.py",
+            "src/hermex/ui/circuit_schematics.py",
+            "src/hermex/ui/circuit_viewer.py",
+            "src/hermex/ui/optical_bench_2d.py",
             "scripts/test_board_bench.py",
         ):
             txt = pathlib.Path(ROOT_DIR, rel).read_text(encoding="utf-8")
@@ -1050,31 +1053,31 @@ class TestHermexV3(unittest.TestCase):
         self.assertIn("10Ω", agents_txt)
         self.assertIn("MXD1230", agents_txt)
         self.assertIn("2N2222", agents_txt)
-        self.assertFalse(pathlib.Path(ROOT_DIR, "Hermex_app", "assets", "diagrams").exists())
+        self.assertFalse(pathlib.Path(ROOT_DIR, "src", "hermex", "assets", "diagrams").exists())
 
     def test_16_teardown_3d_module_and_low_end_perf(self):
         import base64
         import json
         import pathlib
         import numpy as np
-        from Hermex_app.ui.teardown import (
+        from hermex.ui.teardown import (
             AutoTourDirector,
             PerfTierGuard,
             SmoothCameraRig,
             StagedExplodeSolver,
             load_model_package,
         )
-        from Hermex_app.ui.teardown.callout_overlay import project_3d_to_2d
+        from hermex.ui.teardown.callout_overlay import project_3d_to_2d
 
         # 0. Khong co dau gach dai trong cac file teardown moi
         new_files = [
-            "Hermex_app/assets/hermex_teardown_config.json",
-            "Hermex_app/ui/teardown/__init__.py",
-            "Hermex_app/ui/teardown/model_registry.py",
-            "Hermex_app/ui/teardown/teardown_engine.py",
-            "Hermex_app/ui/teardown/callout_overlay.py",
-            "Hermex_app/ui/teardown/teardown_controls.py",
-            "Hermex_app/ui/optical_bench_3d.py",
+            "src/hermex/assets/hermex_teardown_config.json",
+            "src/hermex/ui/teardown/__init__.py",
+            "src/hermex/ui/teardown/model_registry.py",
+            "src/hermex/ui/teardown/teardown_engine.py",
+            "src/hermex/ui/teardown/callout_overlay.py",
+            "src/hermex/ui/teardown/teardown_controls.py",
+            "src/hermex/ui/optical_bench_3d.py",
         ]
         for rel in new_files:
             txt = pathlib.Path(ROOT_DIR, rel).read_text(encoding="utf-8")
@@ -1213,7 +1216,7 @@ class TestHermexV3(unittest.TestCase):
                 self.assertFalse(overlap, f"Collision at explode=100%: {mech[i].ten} <-> {mech[j].ten}")
 
         # 8. Kiem tra _read_gl_pixel_rgba an toan (khong crash TypeError)
-        from Hermex_app.ui.optical_bench_3d import _read_gl_pixel_rgba
+        from hermex.ui.optical_bench_3d import _read_gl_pixel_rgba
         _ = _read_gl_pixel_rgba(0, 0)
 
         # 9. Thanh cong cu 1 hang gon gang + nhan mac dinh tat + tu xoay + dat lai + 4 buoc + 4 ty le man hinh

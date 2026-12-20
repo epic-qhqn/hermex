@@ -6,11 +6,12 @@ import time
 from typing import Optional
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if ROOT_DIR not in sys.path:
-    sys.path.insert(0, ROOT_DIR)
+SRC_DIR = os.path.join(ROOT_DIR, "src")
+if SRC_DIR not in sys.path:
+    sys.path.insert(0, SRC_DIR)
 
 import serial  # noqa: E402
-from Hermex_app.core.hardware import list_available_ports, probe_esp32_port  # noqa: E402
+from hermex.core.hardware import list_available_ports, probe_esp32_port  # noqa: E402
 
 
 def _read_lines(ser: serial.Serial, stop_prefixes: tuple, timeout_s: float) -> list:

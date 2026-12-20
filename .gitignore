@@ -223,6 +223,10 @@ config_local.py
 # Du lieu sinh ra khi chay ung dung
 received_files/
 app/hermex_settings.json
+src/hermex/hermex_settings.json
+src/hermex/Hermex_settings.json
+firmware/*/build/
+data/crash.log
 calib_2d.json
 logs/*.log
 .hermex_tools/

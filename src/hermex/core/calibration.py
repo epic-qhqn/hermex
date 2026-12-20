@@ -16,7 +16,8 @@ from .qkd_engine import (
 
 CORE_DIR = os.path.dirname(os.path.abspath(__file__))
 APP_DIR = os.path.dirname(CORE_DIR)
-ROOT_DIR = os.path.dirname(APP_DIR)
+SRC_DIR = os.path.dirname(APP_DIR)
+ROOT_DIR = os.path.dirname(SRC_DIR)
 
 _SETTINGS_NAME = (
     "Hermex_settings.json"
@@ -56,7 +57,7 @@ def find_calib_2d_path() -> Optional[str]:
     for candidate in (
         os.path.join(ROOT_DIR, "calib_2d.json"),
         os.path.join(APP_DIR, "calib_2d.json"),
-        os.path.join(ROOT_DIR, "PyQt6", "calib_2d.json"),
+        os.path.join(ROOT_DIR, "legacy", "pyqt6", "calib_2d.json"),
     ):
         if os.path.isfile(candidate):
             return candidate
