@@ -28,7 +28,7 @@ class _ZoomableSchematicPane(QWidget):
     def __init__(self, key: str, desc: str, parent=None):
         super().__init__(parent)
         self._key = key
-        self._scale = 0.72
+        self._scale = 0.64
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(6)
@@ -89,7 +89,7 @@ class CircuitDiagramsDialog(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Sơ đồ Mạch điện tử (R1 10Ω · MXD1230) & Bảng BOM")
+        self.setWindowTitle("Sơ đồ Mạch điện tử (R1 10Ω · MXD1230 · 2N2222) & Bảng BOM")
         self.resize(1120, 720)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 10, 10, 10)

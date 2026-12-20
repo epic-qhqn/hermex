@@ -1,4 +1,4 @@
-"""Giao tiep phan cung ESP32-C3 that (Servo + Laser PWM 2SC1815) & Sa ban ao Malus."""
+"""Giao tiep phan cung ESP32-C3 that (Servo + Laser PWM 2N2222) & Sa ban ao Malus."""
 import math
 import queue
 import random
@@ -122,7 +122,7 @@ def auto_detect_esp32_ports(baudrate: int = 115200) -> Dict[str, object]:
 
 
 class SyncESP32Board:
-    """Giao tiep Serial dong bo voi ESP32-C3 Alice (Servo GPIO4 + Laser C1815 GPIO3) va Bob (Servo GPIO4 + LM393 GPIO1)."""
+    """Giao tiep Serial dong bo voi ESP32-C3 Alice (Servo GPIO4 + Laser 2N2222 GPIO3) va Bob (Servo GPIO4 + LM393 GPIO1)."""
 
     def __init__(self, port: str, baudrate: int = 115200, timeout: float = 2.0, servo_trim: int = 0):
         self.port = port
@@ -299,7 +299,7 @@ class SyncESP32Board:
         return int(line.split(":", 1)[1])
 
     def set_alice_laser(self, pwm: int) -> int:
-        """Bat/tat/chinh PWM Laser qua 2SC1815 (GPIO3, 0..255). Tuong thich an toan firmware cu."""
+        """Bat/tat/chinh PWM Laser qua 2N2222 (GPIO3, 0..255). Tuong thich an toan firmware cu."""
         val = max(0, min(255, int(pwm)))
         if not self.supports_laser_pwm:
             return val
@@ -530,7 +530,7 @@ class LiveLdrMonitorWorker(QThread):
 
 
 class HardwareSessionWorker(QThread):
-    """Worker dieu khien phan cung suot phien (ho tro Servo mem + Laser PWM C1815 + do ADC_dark/ADC_light)."""
+    """Worker dieu khien phan cung suot phien (ho tro Servo mem + Laser PWM 2N2222 + do ADC_dark/ADC_light)."""
 
     board_ready = pyqtSignal(bool)
     alice_angle_done = pyqtSignal(int)

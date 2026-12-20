@@ -6,9 +6,9 @@
   Phan cung chot:
     - Adapter 5V 2A -> Jack J1 -> C1A 1000uF + C2A 104
     - Servo MG996R: GPIO4 (qua tro R2A 220 Ohm) -> LEDC Timer 0, 50 Hz, 550..2400 us
-    - Laser MXD1230 (650nm, 5mW, DC 3-5V, <40mA) qua NPN 2SC1815 (E-C-B):
-      GPIO3 -> R3 1k (R4 10k keo GND) -> Base Q1
-      5V -> R1 10 Ohm -> Laser(+) | Laser(-) -> Collector Q1
+    - Laser MXD1230 (650nm, 5mW, DC 3-5V, <40mA) qua NPN 2N2222 (TO-92: E-B-C):
+      GPIO3 -> R3 1k (R4 10k keo GND) -> Base (B, chan giua) Q1
+      5V -> R1 10 Ohm -> Laser(+) | Laser(-) -> Collector (C, chan phai) Q1 | E (chan trai) -> GND
       -> LEDC Timer 1 (channel 2), 2500 Hz, 8-bit (0..255)
 
   Giao thuc Serial (115200 baud, tuong thich nguoc v1 100%):

@@ -1118,7 +1118,7 @@ class OpticalBench2DWidget(QWidget):
     def _draw_part_tooltip(self, p: QPainter, w: float, h: float, part: str, rect: QRectF):
         if part == "laser":
             title = "Laser đỏ MXD1230 (650 nm)"
-            desc = f"Điều khiển NPN 2SC1815 · GPIO3\nPWM hiện tại: {self._laser_pwm}/255"
+            desc = f"Điều khiển NPN 2N2222 (E-B-C) · GPIO3\nPWM hiện tại: {self._laser_pwm}/255"
         elif part == "alice":
             deg_s = f"{int(round(self._target_alice_deg))}°" if self._target_alice_deg is not None else "Chờ"
             title = "Kính phân cực Alice"

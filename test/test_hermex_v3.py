@@ -285,7 +285,10 @@ class TestHermexV3(unittest.TestCase):
         bom_html = build_bom_html()
         self.assertIn("10Ω", bom_html)
         self.assertIn("MXD1230", bom_html)
+        self.assertIn("2N2222", bom_html)
+        self.assertIn("E - B - C", bom_html)
         self.assertNotIn("47Ω", bom_html)
+        self.assertNotIn("2SC1815", bom_html)
 
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
             settings_tmp = tf.name
@@ -1030,14 +1033,23 @@ class TestHermexV3(unittest.TestCase):
         for rel in (
             "AGENTS.md",
             "firmware/hermex_alice_esp32c3/hermex_alice_esp32c3.ino",
+            "Hermex_app/core/hardware.py",
+            "Hermex_app/core/protocol_session.py",
+            "Hermex_app/ui/circuit_schematics.py",
             "Hermex_app/ui/circuit_viewer.py",
+            "Hermex_app/ui/optical_bench_2d.py",
+            "scripts/test_board_bench.py",
         ):
             txt = pathlib.Path(ROOT_DIR, rel).read_text(encoding="utf-8")
             self.assertNotIn("R1 47", txt, f"Old R1 47 found in {rel}")
             self.assertNotIn("47Ω", txt, f"Old 47Ω found in {rel}")
             self.assertNotIn("47 Ohm", txt, f"Old 47 Ohm found in {rel}")
-        self.assertIn("10Ω", pathlib.Path(ROOT_DIR, "AGENTS.md").read_text(encoding="utf-8"))
-        self.assertIn("MXD1230", pathlib.Path(ROOT_DIR, "AGENTS.md").read_text(encoding="utf-8"))
+            self.assertNotIn("2SC1815", txt, f"Old 2SC1815 found in {rel}")
+            self.assertNotIn("C1815", txt, f"Old C1815 found in {rel}")
+        agents_txt = pathlib.Path(ROOT_DIR, "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("10Ω", agents_txt)
+        self.assertIn("MXD1230", agents_txt)
+        self.assertIn("2N2222", agents_txt)
         self.assertFalse(pathlib.Path(ROOT_DIR, "Hermex_app", "assets", "diagrams").exists())
 
 

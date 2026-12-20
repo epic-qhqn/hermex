@@ -65,7 +65,7 @@ def run_selftest(ser: serial.Serial, role: str) -> int:
 
 
 def interactive_alice(ser: serial.Serial) -> None:
-    print("\n--- CHE DO TEST BAN HAN ALICE (GPIO4 Servo, GPIO3 Laser 2SC1815) ---")
+    print("\n--- CHE DO TEST BAN HAN ALICE (GPIO4 Servo, GPIO3 Laser 2N2222 E-B-C) ---")
     print("Lenh nhanh:")
     print("  [0/45/90/135] Xoay Servo den goc BB84 (VD: 45)")
     print("  [l0/l64/l128/l255] Dat PWM Laser (VD: l128)")
