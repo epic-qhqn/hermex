@@ -82,7 +82,7 @@ DIAGRAM_SPECS: List[Tuple[str, str, str]] = [
 ]
 
 CANVAS_W = 1680
-CANVAS_H = 1040
+CANVAS_H = 940
 
 # Bang mau trang sach de nhin nhu ban ve ky thuat
 C_BG = QColor("#FFFFFF")
@@ -159,10 +159,13 @@ def build_bom_html() -> str:
 
 # ----------------- CONG CU VE VECTOR SAC NET -----------------
 
+FONT_BOOST = 1.28  # phong to chu toan bo so do de de doc khi 'Vua khung'
+
+
 def _font(size: float, bold: bool = False, mono: bool = False) -> QFont:
     fam = "JetBrains Mono" if mono else "Be Vietnam Pro"
     f = QFont(fam)
-    f.setPixelSize(int(round(size)))
+    f.setPixelSize(int(round(size * FONT_BOOST)))
     f.setBold(bold)
     return f
 
@@ -211,17 +214,53 @@ def _draw_box(
     subtitle: str = "",
     title_color: QColor = C_NAVY,
     border_w: float = 2.0,
-    title_size: float = 14,
-    sub_size: float = 11.5,
+    title_size: float = 16,
+    sub_size: float = 13,
 ) -> None:
+    """Ve hop vuong, khoi chu (tieu de + phu de) duoc canh giua theo so dong that su."""
     p.setPen(QPen(border, border_w))
     p.setBrush(fill)
     p.drawRect(QRectF(x, y, w, h))
-    if title and subtitle:
-        _draw_text(p, QRectF(x + 6, y + 6, w - 12, h * 0.48), title, title_size, title_color, bold=True, wrap=True)
-        _draw_text(p, QRectF(x + 6, y + h * 0.48, w - 12, h * 0.48), subtitle, sub_size, C_MUTED, wrap=True)
-    elif title:
-        _draw_text(p, QRectF(x + 6, y + 4, w - 12, h - 8), title, title_size, title_color, bold=True, wrap=True)
+    t_h = (title.count("\n") + 1) * title_size * FONT_BOOST * 1.3 if title else 0.0
+    s_h = (subtitle.count("\n") + 1) * sub_size * FONT_BOOST * 1.34 if subtitle else 0.0
+    gap = 4.0 if (t_h and s_h) else 0.0
+    top = y + (h - (t_h + s_h + gap)) / 2
+    if t_h:
+        _draw_text(p, QRectF(x + 4, top, w - 8, t_h), title, title_size, title_color, bold=True)
+    if s_h:
+        _draw_text(p, QRectF(x + 4, top + t_h + gap, w - 8, s_h), subtitle, sub_size, C_MUTED)
+
+
+def _draw_chip(p: QPainter, cx: float, cy: float, text: str, color: QColor, w: float = 0.0, h: float = 24.0, size: float = 12.5) -> None:
+    """Nhan nho nam tren day (nen trang, vien mau day) de ghi gia tri tro / ten tin hieu."""
+    if w <= 0:
+        w = max(48.0, len(text) * size * 0.62 + 16.0)
+    r = QRectF(cx - w / 2, cy - h / 2, w, h)
+    p.setPen(QPen(color, 1.8))
+    p.setBrush(QColor("#FFFFFF"))
+    p.drawRect(r)
+    _draw_text(p, r, text, size, color, bold=True)
+
+
+def _draw_port(p: QPainter, x: float, y: float, color: QColor, r: float = 5.0) -> None:
+    p.setPen(QPen(QColor("#FFFFFF"), 1.6))
+    p.setBrush(color)
+    p.drawEllipse(QPointF(x, y), r, r)
+
+
+def _draw_ground(p: QPainter, x: float, y: float, label: str = "Mass sao", label_side: str = "right") -> None:
+    """Ky hieu mass (3 vach nho) tai (x, y); (x, y) la diem dau day di xuong."""
+    p.setPen(QPen(C_GND, 3.0))
+    p.drawLine(QPointF(x - 14, y), QPointF(x + 14, y))
+    p.drawLine(QPointF(x - 9, y + 6), QPointF(x + 9, y + 6))
+    p.drawLine(QPointF(x - 4, y + 12), QPointF(x + 4, y + 12))
+    if label:
+        if label_side == "right":
+            _draw_text(p, QRectF(x + 18, y - 6, 90, 22), label, 12.5, C_GND, bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        elif label_side == "left":
+            _draw_text(p, QRectF(x - 108, y - 6, 90, 22), label, 12.5, C_GND, bold=True, align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        else:
+            _draw_text(p, QRectF(x - 45, y + 16, 90, 20), label, 12.5, C_GND, bold=True)
 
 
 def _draw_pill_tag(
@@ -384,17 +423,17 @@ def _draw_resistor(
 
     if label:
         if label_pos == "bottom":
-            _draw_text(p, QRectF(cx - 72, rect.bottom() + 4, 144, 34), label, 11.5, label_color, bold=True)
+            _draw_text(p, QRectF(cx - 72, rect.bottom() + 4, 144, 34), label, 13, label_color, bold=True)
         elif label_pos == "top":
-            _draw_text(p, QRectF(cx - 72, rect.top() - 26, 144, 24), label, 11.5, label_color, bold=True)
+            _draw_text(p, QRectF(cx - 72, rect.top() - 26, 144, 24), label, 13, label_color, bold=True)
         elif label_pos == "right":
             _draw_text(
-                p, QRectF(rect.right() + 9, cy - 22, 138, 44), label, 11.5, label_color,
+                p, QRectF(rect.right() + 9, cy - 22, 175, 44), label, 13, label_color,
                 bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
             )
         elif label_pos == "left":
             _draw_text(
-                p, QRectF(rect.left() - 147, cy - 22, 138, 44), label, 11.5, label_color,
+                p, QRectF(rect.left() - 184, cy - 22, 175, 44), label, 13, label_color,
                 bold=True, align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
             )
 
@@ -405,9 +444,9 @@ def _draw_electrolytic_cap(p: QPainter, cx: float, cy: float, label: str, side: 
     p.drawArc(QRectF(cx - 20, cy + 5, 40, 18), 25 * 16, 130 * 16)
     _draw_text(p, QRectF(cx - 34, cy - 22, 16, 16), "+", 15, C_RED_5V, bold=True)
     if side == "right":
-        _draw_text(p, QRectF(cx + 25, cy - 18, 96, 38), label, 11.5, C_NAVY, bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        _draw_text(p, QRectF(cx + 25, cy - 18, 96, 38), label, 13, C_NAVY, bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
     else:
-        _draw_text(p, QRectF(cx - 121, cy - 18, 96, 38), label, 11.5, C_NAVY, bold=True, align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        _draw_text(p, QRectF(cx - 121, cy - 18, 96, 38), label, 13, C_NAVY, bold=True, align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
 
 def _draw_ceramic_cap(p: QPainter, cx: float, cy: float, label: str, side: str = "right") -> None:
@@ -415,9 +454,9 @@ def _draw_ceramic_cap(p: QPainter, cx: float, cy: float, label: str, side: str =
     p.drawLine(QPointF(cx - 17, cy - 5), QPointF(cx + 17, cy - 5))
     p.drawLine(QPointF(cx - 17, cy + 5), QPointF(cx + 17, cy + 5))
     if side == "right":
-        _draw_text(p, QRectF(cx + 22, cy - 18, 96, 36), label, 11.5, C_NAVY, bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        _draw_text(p, QRectF(cx + 22, cy - 18, 96, 36), label, 13, C_NAVY, bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
     else:
-        _draw_text(p, QRectF(cx - 118, cy - 18, 96, 36), label, 11.5, C_NAVY, bold=True, align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        _draw_text(p, QRectF(cx - 118, cy - 18, 96, 36), label, 13, C_NAVY, bold=True, align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
 
 def _draw_npn_2n2222_symbol(p: QPainter, cx: float, cy: float) -> Tuple[QPointF, QPointF, QPointF]:
@@ -462,7 +501,7 @@ def _draw_to92_2n2222_card(p: QPainter, x: float, y: float, w: float, h: float) 
     """The nhan dien chan transistor vo nhua TO-92 2N2222 (E - B - C)."""
     _draw_box(p, x, y, w, h, QColor("#FAFAFC"), C_NAVY, "", "", C_NAVY, 1.8)
     p.fillRect(QRectF(x, y, w, 28), C_3V3)
-    _draw_text(p, QRectF(x + 6, y + 3, w - 12, 22), "NHẬN CHÂN 2N2222 (TO-92)", 11.5, QColor("#FFFFFF"), bold=True)
+    _draw_text(p, QRectF(x + 6, y + 3, w - 12, 22), "NHẬN CHÂN 2N2222 (TO-92)", 10.2, QColor("#FFFFFF"), bold=True)
 
     # Than nhua mat phang huong vao mat
     bw, bh = 86.0, 48.0
@@ -472,7 +511,7 @@ def _draw_to92_2n2222_card(p: QPainter, x: float, y: float, w: float, h: float) 
     p.setBrush(QColor("#1F2937"))
     p.drawRect(QRectF(bx, by, bw, bh))
     _draw_text(p, QRectF(bx, by + 6, bw, 20), "2N2222", 12, QColor("#FFFFFF"), bold=True, mono=True)
-    _draw_text(p, QRectF(bx, by + 26, bw, 16), "mặt phẳng có chữ", 8.5, QColor("#CBD5E1"))
+    _draw_text(p, QRectF(bx, by + 26, bw, 16), "mặt phẳng có chữ", 7, QColor("#CBD5E1"))
 
     legs = [
         (bx + 16, "E", C_GND),
@@ -485,13 +524,13 @@ def _draw_to92_2n2222_card(p: QPainter, x: float, y: float, w: float, h: float) 
         _draw_text(p, QRectF(lx - 10, by + bh + 36, 20, 18), nm, 13, C_3V3, bold=True)
 
     _draw_text(
-        p, QRectF(x + 12, by + bh + 60, w - 24, 96),
+        p, QRectF(x + 8, by + bh + 60, w - 12, 110),
         "Chân chĩa xuống, trái -> phải:\n"
         "• Trái (E) = GND (mass sao)\n"
         "• Giữa (B) = R3 1kΩ -> GPIO3\n"
         "• Phải (C) = dây Đen (-) Laser\n"
         "(Thứ tự chuẩn E - B - C)",
-        11, C_INK, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
+        9.4, C_INK, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
     )
 
 
@@ -541,7 +580,7 @@ def _draw_esp32c3_supermini_vertical(
     p.setBrush(QColor("#252D40"))
     p.drawRect(QRectF(-chip_r, -chip_r, chip_r * 2, chip_r * 2))
     p.restore()
-    _draw_text(p, QRectF(x + 28, y + h * 0.71, w - 56, 40), title, 11, QColor("#FFD43B"), bold=True, wrap=True)
+    _draw_text(p, QRectF(x + 24, y + h * 0.69, w - 48, 56), title, 8.6, QColor("#FFD43B"), bold=True, wrap=True)
 
     # Ang-ten gom do o day
     ant_w = w * 0.48
@@ -628,12 +667,49 @@ def _draw_legend_bar(p: QPainter, items: Sequence[Tuple[QColor, str, bool]], not
             bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
         )
     _draw_text(
-        p, QRectF(48, CANVAS_H - 48, CANVAS_W - 96, 20), note, 11.5, C_RED_5V,
+        p, QRectF(48, CANVAS_H - 48, CANVAS_W - 96, 20), note, 12, C_RED_5V,
         bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
     )
 
 
 # ----------------- 4 BAN VE KY THUAT CHINH -----------------
+
+def _block_panel(p: QPainter, x: float, color: QColor, fill: QColor, title: str) -> None:
+    p.setPen(QPen(color, 2.6))
+    p.setBrush(fill)
+    p.drawRect(QRectF(x, 100, 700, 600))
+    p.fillRect(QRectF(x, 100, 700, 38), color)
+    _draw_text(
+        p, QRectF(x + 16, 104, 668, 30), title, 16, QColor("#FFFFFF"),
+        bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+    )
+
+
+def _block_esp(p: QPainter, x: float, title: str) -> None:
+    """Khung ESP32-C3 dung chung cho so do khoi (y 316-640, rong 160)."""
+    _draw_box(p, x, 316, 160, 324, QColor("#ECFDF5"), C_LS_CTRL, "", "", C_LS_CTRL, 2.6)
+    _draw_text(p, QRectF(x + 2, 326, 156, 48), title, 14.5, C_LS_CTRL, bold=True)
+
+
+def _block_power_chain(p: QPainter, mirror: bool, psu: str, psu_sub: str, jack: str, filt: str, filt_sub: str) -> float:
+    """Chuoi nguon PSU -> Jack DC -> Cum loc o hang tren. Tra ve toa do x tam cua Cum loc."""
+    def bx(x: float, w: float) -> float:
+        return CANVAS_W - x - w if mirror else x
+
+    y, h = 160.0, 64.0
+    fill, col = QColor("#FFEBEE"), C_RED_5V
+    _draw_box(p, bx(52, 120), y, 120, h, fill, col, psu, psu_sub, col, 2.0, 16, 13)
+    _draw_box(p, bx(202, 120), y, 120, h, fill, col, jack, "5,5×2,1 mm", col, 2.0, 16, 13)
+    _draw_box(p, bx(352, 160), y, 160, h + 22, fill, col, filt, filt_sub, col, 2.0, 16, 13)
+    cy = y + h / 2
+    if mirror:
+        _draw_wire_with_hops(p, [(bx(52, 120), cy), (bx(202, 120) + 120, cy)], col, 3.8, arrow_end=True, halo=False)
+        _draw_wire_with_hops(p, [(bx(202, 120), cy), (bx(352, 160) + 160, cy)], col, 3.8, arrow_end=True, halo=False)
+    else:
+        _draw_wire_with_hops(p, [(172, cy), (202, cy)], col, 3.8, arrow_end=True, halo=False)
+        _draw_wire_with_hops(p, [(322, cy), (352, cy)], col, 3.8, arrow_end=True, halo=False)
+    return bx(352, 160) + 80
+
 
 def _render_block(p: QPainter) -> None:
     _draw_sheet_header(
@@ -642,100 +718,140 @@ def _render_block(p: QPainter) -> None:
         f"Hai trạm độc lập DT-7009C · Laser {HARDWARE_SPEC['laser_model']} + R1 {HARDWARE_SPEC['r1_value']} + NPN {HARDWARE_SPEC['transistor_model']} (E-B-C) · KHÔNG nối điện giữa 2 hộp",
         C_NAVY,
     )
+    _block_panel(p, 30, C_ALICE, QColor("#FFF9FA"), "TRẠM ALICE · Hộp DTech DT-7009C #1 (Adapter 5V 2A)")
+    _block_panel(p, 950, C_BOB, QColor("#F6F8FF"), "TRẠM BOB · Hộp DTech DT-7009C #2 (Adapter 5V 1A + 2000µF)")
 
-    # PC trung tam
+    y_rail = 268.0
+    y_lane = 442.0  # Servo (hai tram) va tia Laser cung mot do cao
+
+    # ================= TRAM ALICE =================
+    filt_x = _block_power_chain(p, False, "PSU-A", "5V 2A", "Jack J1", "Cụm lọc", "C1A 1000µF\n|| C2A 104")
+    servo_x, chain_x = 127.0, 642.0
+    _draw_wire_with_hops(p, [(filt_x, 246), (filt_x, y_rail)], C_RED_5V, 3.8, halo=False)
+    _draw_wire_with_hops(p, [(servo_x, y_rail), (chain_x, y_rail)], C_RED_5V, 5.0, halo=False)
+    _draw_dot(p, filt_x, y_rail, C_RED_5V)
+    _draw_text(p, QRectF(60, y_rail - 28, 260, 22), "5V công suất", 13, C_RED_5V, bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+    # Servo Alice (trai) - 5V tu thanh ray xuong, GND xuong mass
+    _draw_wire_with_hops(p, [(servo_x, y_rail), (servo_x, 392)], C_RED_5V, 3.8, arrow_end=True, halo=False)
+    _draw_box(p, 52, 384, 150, 116, QColor("#FFF3E0"), C_SERVO_PWM, "Servo Alice\nMG996R", "xoay mềm\n5°/18 ms", C_SERVO_PWM)
+    _draw_wire_with_hops(p, [(servo_x, 492), (servo_x, 520)], C_GND, 3.8, halo=False)
+    _draw_ground(p, servo_x, 520, "Mass sao", "bottom")
+
+    # Nhanh Laser (phai): R1 -> Laser -> Q1 -> GND
+    _draw_wire_with_hops(p, [(chain_x, y_rail), (chain_x, 306)], C_RED_5V, 3.8, arrow_end=True, halo=False)
+    _draw_box(p, 564, 306, 156, 56, QColor("#FCE4EC"), C_LS_POS, f"R1 {HARDWARE_SPEC['r1_value']}", "hạn dòng Laser", C_LS_POS)
+    _draw_wire_with_hops(p, [(chain_x, 362), (chain_x, 392)], C_LS_POS, 3.8, arrow_end=True, halo=False)
+    _draw_box(p, 564, 392, 156, 100, QColor("#FCE4EC"), C_LS_POS, f"LASER\n{HARDWARE_SPEC['laser_model']}", "650 nm · 5 mW\nDC 3-5V · <40 mA", C_LS_POS, 2.0, 15, 12)
+    _draw_wire_with_hops(p, [(chain_x, 492), (chain_x, 522)], C_LS_NEG, 3.8, arrow_end=True, halo=False)
+    _draw_box(p, 564, 522, 156, 100, QColor("#F3E5F5"), C_3V3, f"Q1 · {HARDWARE_SPEC['transistor_model']}", "NPN (E - B - C)\nB: R3 1k / R4 10k", C_3V3, 2.0, 15, 12)
+    _draw_wire_with_hops(p, [(chain_x, 622), (chain_x, 646)], C_GND, 3.8, halo=False)
+    _draw_ground(p, chain_x, 646, "Mass sao", "left")
+
+    # ESP32-C3 Alice (giua)
+    ex = 306.0
+    _block_esp(p, ex, "ESP32-C3 Alice\nSuper Mini")
+    _draw_text(p, QRectF(ex + 4, 384, 152, 22), "5V ✕ · 3V3 ✕", 12, C_RED_5V, bold=True, mono=True)
+    _draw_text(p, QRectF(ex + 10, y_lane - 12, 120, 24), "GPIO4", 13, C_SERVO_PWM, bold=True, mono=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    _draw_text(p, QRectF(ex + 4, 490, 152, 20), "LEDC 2500 Hz (8-bit)", 11.5, C_MUTED, mono=True)
+    _draw_text(p, QRectF(ex + 10, 548, 120, 24), "GND", 13, C_GND, bold=True, mono=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    _draw_text(p, QRectF(ex + 30, 560, 120, 24), "GPIO3", 13, C_LS_CTRL, bold=True, mono=True, align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+    _draw_text(p, QRectF(ex + 4, 612, 152, 22), "USB-C ▼", 13, C_USB, bold=True, mono=True)
+
+    # GPIO4 -> R2A -> Servo
+    _draw_wire_with_hops(p, [(ex, y_lane), (202, y_lane)], C_SERVO_PWM, 3.8, arrow_end=True, halo=False)
+    _draw_chip(p, 254, y_lane - 22, "R2A 220Ω", C_SERVO_PWM, 84)
+    _draw_port(p, ex, y_lane, C_SERVO_PWM)
+    # GPIO3 -> R3 -> Q1 (B)
+    _draw_wire_with_hops(p, [(ex + 160, 572), (564, 572)], C_LS_CTRL, 3.8, arrow_end=True, halo=False)
+    _draw_chip(p, 515, 572 - 22, "R3 1kΩ", C_LS_CTRL, 74)
+    _draw_port(p, ex + 160, 572, C_LS_CTRL)
+    # GND ESP -> mass sao
+    _draw_wire_with_hops(p, [(ex, 560), (262, 560), (262, 590)], C_GND, 3.8, halo=False)
+    _draw_port(p, ex, 560, C_GND)
+    _draw_ground(p, 262, 590, "Mass sao", "left")
+
+    # Ghi chu mass hinh sao
+    _draw_box(p, 52, 636, 200, 52, QColor("#ECEFF1"), C_GND, "MASS HÌNH SAO", "tại cực (-) tụ C1A", C_GND, 1.8, 14, 12.5)
+
+    # USB-C tu may tinh
+    usb_x = ex + 80
+    _draw_wire_with_hops(p, [(usb_x, 740), (usb_x, 640)], C_USB, 4.0, arrow_end=True, arrow_start=True, halo=False)
+    _draw_text(p, QRectF(usb_x + 12, 706, 330, 22), "Cáp USB-C (5V MCU + dữ liệu Serial)", 13, C_USB, bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+    # ================= KENH QUANG (giua 2 hop) =================
+    _draw_wire_with_hops(p, [(710, y_lane), (970, y_lane)], C_RED_5V, 4.0, dashed=True, arrow_end=True, halo=False)
+    _draw_box(p, 768, y_lane - 40, 60, 80, QColor("#FFFFFF"), C_ALICE, "Phim\nAlice", "", C_ALICE, 2.4, 14)
+    _draw_box(p, 852, y_lane - 40, 60, 80, QColor("#FFFFFF"), C_BOB, "Phim\nBob", "", C_BOB, 2.4, 14)
+    _draw_text(p, QRectF(742, 336, 196, 48), "KÊNH QUANG\nKHÔNG nối điện!", 13, C_RED_5V, bold=True)
+
+    # ================= TRAM BOB (doi guong) =================
+    def mx(x: float, w: float = 0.0) -> float:
+        return CANVAS_W - x - w
+
+    filt_x = _block_power_chain(p, True, "PSU-B", "5V 1A", "Jack J2", "Cụm lọc bù", "2×1000µF\n|| C2B 104")
+    servo_x = mx(127)
+    _draw_wire_with_hops(p, [(filt_x, 246), (filt_x, y_rail)], C_RED_5V, 3.8, halo=False)
+    _draw_wire_with_hops(p, [(filt_x, y_rail), (servo_x, y_rail)], C_RED_5V, 5.0, halo=False)
+    _draw_dot(p, filt_x, y_rail, C_RED_5V)
+    _draw_text(p, QRectF(mx(60, 260), y_rail - 28, 260, 22), "5V công suất", 13, C_RED_5V, bold=True, align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+    # Servo Bob (phai)
+    _draw_wire_with_hops(p, [(servo_x, y_rail), (servo_x, 392)], C_RED_5V, 3.8, arrow_end=True, halo=False)
+    _draw_box(p, mx(52, 150), 384, 150, 116, QColor("#FFF3E0"), C_SERVO_PWM, "Servo Bob\nMG996R", "xoay mềm\n4°/20 ms", C_SERVO_PWM)
+    _draw_wire_with_hops(p, [(servo_x, 492), (servo_x, 520)], C_GND, 3.8, halo=False)
+    _draw_ground(p, servo_x, 520, "Mass sao", "bottom")
+
+    # Buong toi + LM393 (trai, doi dien Laser)
+    lm_x = mx(564, 156)
+    lm_y, lm_h = 410.0, 160.0
+    _draw_box(p, lm_x, lm_y, 156, lm_h, QColor("#E1F5FE"), C_ADC, "Buồng tối\n+ LM393", "VCC · AO · GND", C_ADC, 2.0, 15, 12)
+    _draw_wire_with_hops(p, [(lm_x + 78, lm_y + lm_h), (lm_x + 78, 596)], C_GND, 3.8, halo=False)
+    _draw_ground(p, lm_x + 78, 596, "Mass sao", "bottom")
+    _draw_wire_with_hops(p, [(lm_x + 110, lm_y), (lm_x + 110, lm_y - 22)], C_RED_5V, 2.6, halo=False)
+    _draw_x_mark(p, lm_x + 110, lm_y - 22, 6.0)
+    _draw_text(p, QRectF(lm_x + 124, lm_y - 34, 120, 22), "DO: để trống", 12, C_RED_5V, bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+    # ESP32-C3 Bob (giua)
+    bx = mx(306, 160)
+    _block_esp(p, bx, "ESP32-C3 Bob\nSuper Mini")
+    _draw_text(p, QRectF(bx + 4, 384, 152, 22), "5V ✕ · 3V3 → LDR", 11.5, C_3V3, bold=True, mono=True)
+    _draw_text(p, QRectF(bx + 30, y_lane - 12, 120, 24), "GPIO4", 13, C_SERVO_PWM, bold=True, mono=True, align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+    _draw_text(p, QRectF(bx + 10, 468, 120, 24), "3V3", 13, C_3V3, bold=True, mono=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    _draw_text(p, QRectF(bx + 10, 528, 120, 24), "GPIO1", 13, C_ADC, bold=True, mono=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    _draw_text(p, QRectF(bx + 4, 592, 152, 18), "ADC 12-bit (11db)", 11.5, C_MUTED, mono=True)
+    _draw_text(p, QRectF(bx + 30, 548, 120, 24), "GND", 13, C_GND, bold=True, mono=True, align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+    _draw_text(p, QRectF(bx + 4, 614, 152, 22), "USB-C ▼", 13, C_USB, bold=True, mono=True)
+
+    # GPIO4 -> R2B -> Servo
+    _draw_wire_with_hops(p, [(bx + 160, y_lane), (mx(52, 150), y_lane)], C_SERVO_PWM, 3.8, arrow_end=True, halo=False)
+    _draw_chip(p, (bx + 160 + mx(52, 150)) / 2, y_lane - 22, "R2B 220Ω", C_SERVO_PWM, 84)
+    _draw_port(p, bx + 160, y_lane, C_SERVO_PWM)
+    # 3V3 -> VCC LM393 ; AO -> GPIO1
+    _draw_wire_with_hops(p, [(bx, 480), (lm_x + 156, 480)], C_3V3, 3.8, arrow_end=True, halo=False)
+    _draw_chip(p, (bx + lm_x + 156) / 2, 480 - 22, "3V3", C_3V3, 56)
+    _draw_port(p, bx, 480, C_3V3)
+    _draw_wire_with_hops(p, [(lm_x + 156, 540), (bx, 540)], C_ADC, 3.8, arrow_end=True, halo=False)
+    _draw_chip(p, (bx + lm_x + 156) / 2, 540 + 22, "AO", C_ADC, 56)
+    _draw_port(p, bx, 540, C_ADC)
+    # GND ESP -> mass sao
+    _draw_wire_with_hops(p, [(bx + 160, 560), (mx(262), 560), (mx(262), 590)], C_GND, 3.8, halo=False)
+    _draw_port(p, bx + 160, 560, C_GND)
+    _draw_ground(p, mx(262), 590, "Mass sao", "right")
+
+    _draw_box(p, mx(52, 200), 636, 200, 52, QColor("#ECEFF1"), C_GND, "MASS HÌNH SAO", "tại cực (-) cụm C1B", C_GND, 1.8, 14, 12.5)
+
+    usb_x = bx + 80
+    _draw_wire_with_hops(p, [(usb_x, 740), (usb_x, 640)], C_USB, 4.0, arrow_end=True, arrow_start=True, halo=False)
+    _draw_text(p, QRectF(usb_x - 342, 706, 330, 22), "Cáp USB-C (5V MCU + dữ liệu Serial)", 13, C_USB, bold=True, align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+    # ================= MAY TINH =================
     _draw_box(
-        p, 580, 96, 520, 74, QColor("#EEF2FF"), C_USB,
+        p, 250, 740, 1180, 72, QColor("#EEF2FF"), C_USB,
         "MÁY TÍNH / LAPTOP (HERMEX Studio)",
-        "2 cổng USB-C Serial 115200 baud (1 cho Alice, 1 cho Bob)",
-        C_USB, 2.2, 15, 12,
+        "2 cổng USB-C · Serial 115200 baud (1 cho Alice, 1 cho Bob)",
+        C_USB, 2.4, 17, 13,
     )
-    _draw_wire_with_hops(p, [(710, 170), (710, 202), (390, 202), (390, 240)], C_USB, 3.8, arrow_end=True, arrow_start=True)
-    _draw_wire_with_hops(p, [(970, 170), (970, 202), (1290, 202), (1290, 240)], C_USB, 3.8, arrow_end=True, arrow_start=True)
-    _draw_text(p, QRectF(412, 178, 280, 20), "Cáp USB-C (5V MCU + dữ liệu Serial)", 11.5, C_USB, bold=True)
-    _draw_text(p, QRectF(988, 178, 280, 20), "Cáp USB-C (5V MCU + dữ liệu Serial)", 11.5, C_USB, bold=True)
-
-    # Khung Tram Alice
-    p.setPen(QPen(C_ALICE, 2.6))
-    p.setBrush(QColor("#FFF9FA"))
-    p.drawRect(QRectF(32, 240, 700, 678))
-    p.fillRect(QRectF(32, 240, 700, 38), C_ALICE)
-    _draw_text(p, QRectF(48, 245, 668, 28), "TRẠM ALICE · Hộp DTech DT-7009C #1 (Adapter 5V 2A)", 15, QColor("#FFFFFF"), bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-
-    _draw_box(p, 58, 314, 166, 66, QColor("#FFEBEE"), C_RED_5V, "PSU-A", "Adapter 5V 2A", C_RED_5V)
-    _draw_box(p, 58, 412, 166, 66, QColor("#FFEBEE"), C_RED_5V, "Jack DC J1", "5,5x2,1 mm", C_RED_5V)
-    _draw_box(p, 58, 510, 166, 82, QColor("#FFEBEE"), C_RED_5V, "Cụm lọc", "C1A 1000µF\n|| C2A 104", C_RED_5V)
-    _draw_box(p, 58, 650, 166, 76, QColor("#FFF3E0"), C_SERVO_PWM, "Servo Alice", "MG996R (5°/18 ms)", C_SERVO_PWM)
-    _draw_wire_with_hops(p, [(141, 380), (141, 412)], C_RED_5V, 3.8, arrow_end=True)
-    _draw_wire_with_hops(p, [(141, 478), (141, 510)], C_RED_5V, 3.8, arrow_end=True)
-    _draw_wire_with_hops(p, [(141, 592), (141, 650)], C_RED_5V, 3.8, arrow_end=True)
-
-    _draw_box(p, 294, 466, 192, 270, QColor("#ECFDF5"), C_LS_CTRL, "", "", C_LS_CTRL, 2.4)
-    _draw_text(p, QRectF(302, 480, 176, 46), "ESP32-C3 Alice\nSuper Mini", 15, C_LS_CTRL, bold=True)
-    _draw_text(p, QRectF(302, 536, 176, 22), "5V [X] · 3V3 [X]", 11.5, C_RED_5V, bold=True, mono=True)
-    _draw_text(p, QRectF(302, 578, 176, 22), "GPIO4 -> Servo PWM", 11.5, C_SERVO_PWM, bold=True, mono=True)
-    _draw_text(p, QRectF(302, 616, 176, 22), "GPIO3 -> Laser PWM", 11.5, C_LS_CTRL, bold=True, mono=True)
-    _draw_text(p, QRectF(302, 646, 176, 20), "LEDC 2500 Hz (8-bit)", 10.5, C_MUTED, mono=True)
-    _draw_text(p, QRectF(302, 692, 176, 22), "GND -> Mass sao", 11.5, C_GND, bold=True, mono=True)
-    _draw_wire_with_hops(p, [(390, 278), (390, 466)], C_USB, 3.2, dashed=True, halo=False)
-
-    _draw_wire_with_hops(p, [(294, 688), (224, 688)], C_SERVO_PWM, 3.8, arrow_end=True)
-    _draw_text(p, QRectF(226, 662, 66, 20), "R2A 220Ω", 10, C_SERVO_PWM, bold=True)
-
-    _draw_wire_with_hops(p, [(224, 550), (266, 550), (266, 366), (534, 366)], C_RED_5V, 3.8, arrow_end=True)
-    _draw_box(p, 534, 332, 172, 68, QColor("#FCE4EC"), C_LS_POS, f"R1 {HARDWARE_SPEC['r1_value']}", "Hạn dòng Laser", C_LS_POS)
-    _draw_box(p, 534, 444, 172, 84, QColor("#FCE4EC"), C_LS_POS, f"Laser {HARDWARE_SPEC['laser_model']}", "650 nm · 5 mW\nDC 3-5V (< 40 mA)", C_LS_POS)
-    _draw_box(p, 534, 578, 172, 88, QColor("#F3E5F5"), C_3V3, f"Q1 · {HARDWARE_SPEC['transistor_model']}", "NPN (E - B - C)\nB: R3 1k / R4 10k", C_3V3)
-    _draw_wire_with_hops(p, [(620, 400), (620, 444)], C_LS_POS, 3.8, arrow_end=True)
-    _draw_wire_with_hops(p, [(620, 528), (620, 578)], C_LS_NEG, 3.8, arrow_end=True)
-    _draw_wire_with_hops(p, [(486, 626), (534, 626)], C_LS_CTRL, 3.8, arrow_end=True)
-    _draw_text(p, QRectF(484, 600, 50, 18), "R3 1k", 10, C_LS_CTRL, bold=True)
-
-    _draw_box(p, 118, 810, 524, 62, QColor("#ECEFF1"), C_GND, "MASS HÌNH SAO (GND ALICE)", "Tập trung tại cực (-) tụ C1A 1000µF", C_GND)
-    _draw_wire_with_hops(p, [(141, 726), (141, 810)], C_GND, 3.8)
-    _draw_wire_with_hops(p, [(390, 736), (390, 810)], C_GND, 3.8)
-    _draw_wire_with_hops(p, [(620, 666), (620, 810)], C_GND, 3.8)
-
-    # Kenh quang giua 2 hop
-    _draw_wire_with_hops(p, [(706, 486), (974, 486)], C_RED_5V, 3.8, dashed=True, arrow_end=True, halo=False)
-    _draw_box(p, 766, 434, 66, 104, QColor("#FFFFFF"), C_ALICE, "Phim\nAlice", "", C_ALICE, 2.2)
-    _draw_box(p, 848, 434, 66, 104, QColor("#FFFFFF"), C_BOB, "Phim\nBob", "", C_BOB, 2.2)
-    _draw_text(p, QRectF(746, 378, 188, 44), "KÊNH QUANG\nKHÔNG nối điện!", 12.5, C_RED_5V, bold=True)
-
-    # Khung Tram Bob
-    p.setPen(QPen(C_BOB, 2.6))
-    p.setBrush(QColor("#F6F8FF"))
-    p.drawRect(QRectF(948, 240, 700, 678))
-    p.fillRect(QRectF(948, 240, 700, 38), C_BOB)
-    _draw_text(p, QRectF(964, 245, 668, 28), "TRẠM BOB · Hộp DTech DT-7009C #2 (Adapter 5V 1A + 2000µF)", 15, QColor("#FFFFFF"), bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-
-    _draw_box(p, 974, 434, 174, 104, QColor("#E1F5FE"), C_ADC, "Buồng tối\n+ LM393", "VCC · AO · GND\n(DO để trống)", C_ADC)
-    _draw_box(p, 1194, 466, 192, 270, QColor("#ECFDF5"), C_LS_CTRL, "", "", C_LS_CTRL, 2.4)
-    _draw_text(p, QRectF(1202, 480, 176, 46), "ESP32-C3 Bob\nSuper Mini", 15, C_LS_CTRL, bold=True)
-    _draw_text(p, QRectF(1202, 536, 176, 22), "5V [X] · 3V3 -> LDR", 11.5, C_3V3, bold=True, mono=True)
-    _draw_text(p, QRectF(1202, 578, 176, 22), "GPIO1 <- AO (ADC1_1)", 11.5, C_ADC, bold=True, mono=True)
-    _draw_text(p, QRectF(1202, 616, 176, 22), "GPIO4 -> Servo PWM", 11.5, C_SERVO_PWM, bold=True, mono=True)
-    _draw_text(p, QRectF(1202, 646, 176, 20), "ADC 12-bit (ADC_11db)", 10.5, C_MUTED, mono=True)
-    _draw_text(p, QRectF(1202, 692, 176, 22), "GND -> Mass sao", 11.5, C_GND, bold=True, mono=True)
-    _draw_wire_with_hops(p, [(1290, 278), (1290, 466)], C_USB, 3.2, dashed=True, halo=False)
-
-    _draw_wire_with_hops(p, [(1194, 474), (1148, 474)], C_3V3, 3.8, arrow_end=True)
-    _draw_wire_with_hops(p, [(1148, 512), (1194, 512)], C_ADC, 3.8, arrow_end=True)
-
-    _draw_box(p, 1456, 314, 166, 66, QColor("#FFEBEE"), C_RED_5V, "PSU-B", "Adapter 5V 1A", C_RED_5V)
-    _draw_box(p, 1456, 412, 166, 66, QColor("#FFEBEE"), C_RED_5V, "Jack DC J2", "5,5x2,1 mm", C_RED_5V)
-    _draw_box(p, 1456, 510, 166, 82, QColor("#FFEBEE"), C_RED_5V, "Cụm lọc bù", "2x1000µF\n|| C2B 104", C_RED_5V)
-    _draw_box(p, 1456, 650, 166, 76, QColor("#FFF3E0"), C_SERVO_PWM, "Servo Bob", "MG996R (4°/20 ms)", C_SERVO_PWM)
-    _draw_wire_with_hops(p, [(1539, 380), (1539, 412)], C_RED_5V, 3.8, arrow_end=True)
-    _draw_wire_with_hops(p, [(1539, 478), (1539, 510)], C_RED_5V, 3.8, arrow_end=True)
-    _draw_wire_with_hops(p, [(1539, 592), (1539, 650)], C_RED_5V, 3.8, arrow_end=True)
-    _draw_wire_with_hops(p, [(1386, 688), (1456, 688)], C_SERVO_PWM, 3.8, arrow_end=True)
-    _draw_text(p, QRectF(1388, 662, 66, 20), "R2B 220Ω", 10, C_SERVO_PWM, bold=True)
-
-    _draw_box(p, 1038, 810, 524, 62, QColor("#ECEFF1"), C_GND, "MASS HÌNH SAO (GND BOB)", "Tập trung tại cực (-) cụm tụ C1B (2000µF)", C_GND)
-    _draw_wire_with_hops(p, [(1061, 538), (1061, 810)], C_GND, 3.8)
-    _draw_wire_with_hops(p, [(1290, 736), (1290, 810)], C_GND, 3.8)
-    _draw_wire_with_hops(p, [(1539, 726), (1539, 810)], C_GND, 3.8)
 
     _draw_legend_bar(
         p,
@@ -752,6 +868,37 @@ def _render_block(p: QPainter) -> None:
     )
 
 
+def _label(p: QPainter, x: float, y: float, w: float, text: str, color: QColor, size: float = 12.5, align: str = "left", bold: bool = True) -> None:
+    flag = {
+        "left": Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+        "right": Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+        "center": Qt.AlignmentFlag.AlignCenter,
+    }[align]
+    lines = text.count("\n") + 1
+    h = lines * size * 1.32
+    _draw_text(p, QRectF(x, y - h / 2, w, h), text, size, color, bold=bold, align=flag)
+
+
+def _note_card(p: QPainter, x: float, y: float, w: float, h: float, title: str, body: str, accent: QColor, fill: QColor = QColor("#FFF9DB")) -> None:
+    p.setPen(QPen(C_NAVY, 1.8))
+    p.setBrush(fill)
+    p.drawRect(QRectF(x, y, w, h))
+    p.fillRect(QRectF(x, y, w, 7), accent)
+    _draw_text(p, QRectF(x + 10, y + 14, w - 16, 22), title, 10.5, C_NAVY, bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    _draw_text(p, QRectF(x + 10, y + 42, w - 16, h - 52), body, 10.5, C_INK, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, wrap=True)
+
+
+def _jack_block(p: QPainter, name: str) -> None:
+    """Jack DC ben trai: cuc (+) len thanh 5V, cuc (-) xuong thanh GND, chan cong tac phu de trong."""
+    _draw_box(p, 44, 330, 100, 120, QColor("#FFEBEE"), C_RED_5V, f"{name}\nJack DC", "5,5×2,1 mm", C_RED_5V, 2.0, 15, 12)
+    _draw_wire_with_hops(p, [(94, 330), (94, 150)], C_RED_5V, 3.8, halo=False)
+    _draw_dot(p, 94, 150, C_RED_5V)
+    _draw_wire_with_hops(p, [(94, 450), (94, 800)], C_GND, 3.8, halo=False)
+    _draw_dot(p, 94, 800, C_GND)
+    _draw_wire_with_hops(p, [(44, 390), (24, 390)], C_RED_5V, 2.4, halo=False)
+    _draw_x_mark(p, 24, 390, 5.5)
+
+
 def _render_alice(p: QPainter) -> None:
     _draw_sheet_header(
         p,
@@ -759,130 +906,92 @@ def _render_alice(p: QPainter) -> None:
         f"Adapter 5V 2A · ESP32-C3 Super Mini chuẩn datasheet · Servo MG996R · Laser {HARDWARE_SPEC['laser_model']} + R1 {HARDWARE_SPEC['r1_value']} + NPN {HARDWARE_SPEC['transistor_model']} (E-B-C)",
         C_ALICE,
     )
+    y_5v, y_gnd = 150.0, 800.0
+    _draw_wire_with_hops(p, [(94, y_5v), (1320, y_5v)], C_RED_5V, 5.2, halo=False)
+    _label(p, 104, y_5v - 20, 300, "ALICE_5V", C_RED_5V, 14)
+    _draw_wire_with_hops(p, [(94, y_gnd), (1340, y_gnd)], C_GND, 5.2, halo=False)
+    _label(p, 1000, y_gnd + 20, 340, "ALICE_GND (mass hình sao)", C_GND, 14, "right")
 
-    y_5v = 132.0
-    y_gnd = 858.0
-    _draw_wire_with_hops(p, [(94, y_5v), (1302, y_5v)], C_RED_5V, 5.2, halo=False)
-    _draw_text(p, QRectF(104, y_5v - 26, 260, 22), "ALICE_5V (đỏ đậm)", 13, C_RED_5V, bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-    _draw_wire_with_hops(p, [(94, y_gnd), (1322, y_gnd)], C_GND, 5.2, halo=False)
-    _draw_text(p, QRectF(560, y_gnd - 26, 360, 22), "ALICE_GND (đen - mass hình sao)", 13, C_GND, bold=True)
+    # ---- Nguon + tu loc (ben trai) ----
+    _jack_block(p, "J1")
+    for cx in (240.0, 400.0):
+        _draw_wire_with_hops(p, [(cx, y_5v), (cx, 394)], C_RED_5V, 3.8, halo=False)
+        _draw_dot(p, cx, y_5v, C_RED_5V)
+    _draw_electrolytic_cap(p, 240, 400, "C1A\n1000µF 16V")
+    _draw_wire_with_hops(p, [(240, 412), (240, y_gnd)], C_GND, 3.8, halo=False)
+    _draw_star_dot(p, 240, y_gnd)
+    _label(p, 150, y_gnd + 30, 180, "ĐIỂM SAO tại (-) C1A", C_GND, 12.5, "center")
+    _draw_ceramic_cap(p, 400, 400, "C2A 104\n(100nF)")
+    _draw_wire_with_hops(p, [(400, 405), (400, y_gnd)], C_GND, 3.8, halo=False)
+    _draw_dot(p, 400, y_gnd, C_GND)
 
-    # 1. Jack DC J1
-    _draw_box(p, 44, 368, 100, 146, QColor("#FFEBEE"), C_RED_5V, "J1\nJack DC", "5,5x2,1 mm", C_RED_5V)
-    _draw_wire_with_hops(p, [(94, 368), (94, y_5v)], C_RED_5V, 3.8, halo=False)
-    _draw_dot(p, 94, y_5v, C_RED_5V)
-    _draw_wire_with_hops(p, [(94, 514), (94, y_gnd)], C_GND, 3.8, halo=False)
-    _draw_dot(p, 94, y_gnd, C_GND)
-    _draw_wire_with_hops(p, [(44, 441), (28, 441)], C_RED_5V, 2.4, halo=False)
-    _draw_x_mark(p, 28, 441, 5.5)
-
-    # 2. C1A 1000uF (diem sao)
-    _draw_wire_with_hops(p, [(216, y_5v), (216, 434)], C_RED_5V, 3.8, halo=False)
-    _draw_dot(p, 216, y_5v, C_RED_5V)
-    _draw_electrolytic_cap(p, 216, 440, "C1A\n1000µF 16V")
-    _draw_wire_with_hops(p, [(216, 452), (216, y_gnd)], C_GND, 3.8, halo=False)
-    _draw_star_dot(p, 216, y_gnd)
-    _draw_text(p, QRectF(140, y_gnd + 14, 152, 22), "ĐIỂM SAO tại (-) C1A", 11.5, C_GND, bold=True)
-
-    # 3. C2A 104
-    _draw_wire_with_hops(p, [(358, y_5v), (358, 435)], C_RED_5V, 3.8, halo=False)
-    _draw_dot(p, 358, y_5v, C_RED_5V)
-    _draw_ceramic_cap(p, 358, 440, "C2A 104\n(100nF)")
-    _draw_wire_with_hops(p, [(358, 445), (358, y_gnd)], C_GND, 3.8, halo=False)
-    _draw_dot(p, 358, y_gnd, C_GND)
-
-    # 4. ESP32-C3 Alice Super Mini (cot phai: 5V, GND, 3V3, GPIO4, GPIO3, 2, 1, 0)
-    esp_pins = _draw_esp32c3_supermini_vertical(
-        p, 470, 240, 176, 412,
-        "ESP32-C3\nAlice\n(USB-C trên)",
-        pin_colors={
-            "GND": QColor("#94A3B8"),
-            "GPIO4": C_SERVO_PWM,
-            "GPIO3": C_LS_CTRL,
-        },
+    # ---- ESP32-C3 Alice ----
+    esp = _draw_esp32c3_supermini_vertical(
+        p, 500, 230, 176, 412, "ESP32-C3\nAlice\n(USB-C trên)",
+        pin_colors={"GND": QColor("#94A3B8"), "GPIO4": C_SERVO_PWM, "GPIO3": C_LS_CTRL},
         unused_pins=("5V", "3V3"),
     )
-
-    gnd_pt = esp_pins["GND"]
-    g4 = esp_pins["GPIO4"]
-    g3 = esp_pins["GPIO3"]
-
-    # Day GND tu cot phai ESP32 xuong bus mass sao (ve truoc de day tin hieu nhay cau cong qua)
-    gnd_x = 688.0
-    _draw_wire_with_hops(p, [(gnd_pt.x(), gnd_pt.y()), (gnd_x, gnd_pt.y()), (gnd_x, y_gnd)], C_GND, 3.6, halo=False)
+    gnd_pt, g4, g3 = esp["GND"], esp["GPIO4"], esp["GPIO3"]
+    gnd_x = 716.0
+    _draw_wire_with_hops(p, [(gnd_pt.x(), gnd_pt.y()), (gnd_x, gnd_pt.y()), (gnd_x, y_gnd)], C_GND, 3.8, halo=False)
     _draw_dot(p, gnd_x, y_gnd, C_GND)
 
-    # 5. Servo Alice MG996R (phai ESP32 -> day GPIO4 di thang ngang cuc sach!)
-    sv_x, sv_y, sv_w, sv_h = 874.0, 360.0, 152.0, 140.0
-    sv_mid_y = g4.y()
-    _draw_box(p, sv_x, sv_y, sv_w, sv_h, QColor("#FFF3E0"), C_SERVO_PWM, "Servo Alice\nMG996R", "Xoay mềm\n5° / 18 ms", C_SERVO_PWM)
-    # 5V Servo len bus ALICE_5V
-    _draw_wire_with_hops(p, [(sv_x + 76, sv_y), (sv_x + 76, y_5v)], C_RED_5V, 3.8, halo=False)
-    _draw_dot(p, sv_x + 76, y_5v, C_RED_5V)
-    _draw_text(p, QRectF(sv_x + 82, sv_y - 26, 90, 20), "Đỏ (+5V)", 10.5, C_RED_5V, bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-    # GND Servo xuong bus ALICE_GND (khong ve hop kep - chi day ngang GPIO3 nhay cau cong)
-    _draw_wire_with_hops(
-        p, [(sv_x + 76, sv_y + sv_h), (sv_x + 76, y_gnd)], C_GND, 3.8, halo=False,
-    )
-    _draw_dot(p, sv_x + 76, y_gnd, C_GND)
-    _draw_text(p, QRectF(sv_x + 84, sv_y + sv_h + 6, 90, 20), "Nâu (GND)", 10.5, C_GND, bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    # ---- Servo (tren) ----
+    sv_x, sv_y, sv_w, sv_h = 880.0, 320.0, 160.0, 132.0
+    sv_cx = sv_x + sv_w / 2
+    _draw_wire_with_hops(p, [(sv_cx, sv_y + sv_h), (sv_cx, y_gnd)], C_GND, 3.8, halo=False)
+    _draw_dot(p, sv_cx, y_gnd, C_GND)
+    _draw_wire_with_hops(p, [(sv_cx, sv_y), (sv_cx, y_5v)], C_RED_5V, 3.8, halo=False)
+    _draw_dot(p, sv_cx, y_5v, C_RED_5V)
+    _draw_box(p, sv_x, sv_y, sv_w, sv_h, QColor("#FFF3E0"), C_SERVO_PWM, "Servo Alice\nMG996R", "xoay mềm\n5° / 18 ms", C_SERVO_PWM)
+    _label(p, sv_cx + 10, sv_y - 22, 90, "Đỏ (+5V)", C_RED_5V, 12)
+    _label(p, sv_cx + 10, sv_y + sv_h + 46, 100, "Nâu (GND)", C_GND, 12)
 
-    # GPIO4 -> R2A 220 -> Servo PWM (co cau cong nhay qua day GND ESP32)
-    _draw_wire_with_hops(
-        p, [(g4.x(), g4.y()), (sv_x, g4.y())], C_SERVO_PWM, 3.8,
-        arrow_end=True, hops=[(gnd_x, g4.y(), "h")],
-    )
-    _draw_resistor(p, 780, sv_mid_y, 70, 22, True, HARDWARE_SPEC["r2_bands"], "R2A 220Ω", "top")
+    # GPIO4 -> R2A 220 -> Servo (day Cam)
+    _draw_wire_with_hops(p, [(g4.x(), g4.y()), (sv_x, g4.y())], C_SERVO_PWM, 3.8, arrow_end=True, hops=[(gnd_x, g4.y(), "h")])
+    _draw_resistor(p, 790, g4.y(), 70, 22, True, HARDWARE_SPEC["r2_bands"], "R2A 220Ω", "top")
+    _label(p, sv_x - 56, g4.y() + 16, 50, "Cam", C_SERVO_PWM, 12, "right")
 
-    # 6. GPIO3 -> R4 10k keo GND + R3 1k -> Base (B) cua Q1 2N2222
-    r4_x = 1076.0
+    # GPIO3 -> (R4 keo GND) -> R3 -> B cua Q1
+    r4_x = 1100.0
+    r3_cx = 1190.0
+    qx = 1300.0
     _draw_wire_with_hops(
-        p, [(g3.x(), g3.y()), (1266, g3.y())], C_LS_CTRL, 3.8,
-        hops=[(gnd_x, g3.y(), "h"), (sv_x + 76, g3.y(), "h")],
+        p, [(g3.x(), g3.y()), (r3_cx - 35, g3.y())], C_LS_CTRL, 3.8,
+        hops=[(gnd_x, g3.y(), "h"), (sv_cx, g3.y(), "h")],
     )
+    _label(p, 736, g3.y() + 22, 170, "ALICE_LS_CTRL", C_LS_CTRL, 12)
     _draw_dot(p, r4_x, g3.y(), C_LS_CTRL)
-    _draw_text(p, QRectF(726, g3.y() - 24, 150, 20), "ALICE_LS_CTRL", 10.5, C_LS_CTRL, bold=True)
-
     _draw_wire_with_hops(p, [(r4_x, g3.y()), (r4_x, 608)], C_LS_CTRL, 3.6, halo=False)
     _draw_resistor(p, r4_x, 646, 74, 22, False, HARDWARE_SPEC["r4_bands"], "R4 10kΩ\nkéo xuống GND", "right")
     _draw_wire_with_hops(p, [(r4_x, 684), (r4_x, y_gnd)], C_GND, 3.6, halo=False)
     _draw_dot(p, r4_x, y_gnd, C_GND)
+    _draw_resistor(p, r3_cx, g3.y(), 70, 22, True, HARDWARE_SPEC["r3_bands"], "R3 1kΩ", "top")
+    _draw_wire_with_hops(p, [(r3_cx + 35, g3.y()), (qx - 36, g3.y())], C_Q1_BASE, 4.0, halo=False)
 
-    _draw_resistor(p, 1170, g3.y(), 70, 22, True, HARDWARE_SPEC["r3_bands"], "R3 1kΩ", "top")
-    _draw_wire_with_hops(p, [(1205, g3.y()), (1266, g3.y())], C_Q1_BASE, 4.0, halo=False)
-
-    # 7. Transistor NPN Q1 2N2222 (E-B-C)
-    qx, qy = 1302.0, g3.y()
-    _b_pt, c_pt, e_pt = _draw_npn_2n2222_symbol(p, qx, qy)
-    _draw_text(p, QRectF(qx - 118, qy + 38, 120, 34), f"Q1 · {HARDWARE_SPEC['transistor_model']}\n(E - B - C)", 11, C_3V3, bold=True)
-
-    # E -> GND
+    # ---- Q1 2N2222 ----
+    _b, c_pt, e_pt = _draw_npn_2n2222_symbol(p, qx, g3.y())
+    _draw_text(p, QRectF(qx - 150, g3.y() + 42, 160, 40), f"Q1 · {HARDWARE_SPEC['transistor_model']}\n(E - B - C)", 13, C_3V3, bold=True)
     _draw_wire_with_hops(p, [(e_pt.x(), e_pt.y()), (e_pt.x(), y_gnd)], C_GND, 3.8, halo=False)
     _draw_dot(p, e_pt.x(), y_gnd, C_GND)
 
-    # 8. Nhanh Laser: 5V -> R1 10 Ohm -> MXD1230 -> Collector (C) Q1
+    # ---- Nhanh Laser: 5V -> R1 -> MXD1230 -> C cua Q1 ----
     lx = c_pt.x()
-    _draw_wire_with_hops(p, [(lx, y_5v), (lx, 178)], C_RED_5V, 3.8, halo=False)
+    _draw_wire_with_hops(p, [(lx, y_5v), (lx, 180)], C_RED_5V, 3.8, halo=False)
     _draw_dot(p, lx, y_5v, C_RED_5V)
-    _draw_resistor(p, lx, 214, 72, 24, False, HARDWARE_SPEC["r1_bands"], f"R1 {HARDWARE_SPEC['r1_value']}\n(Nâu-Đen-Đen-Vàng)", "right")
-    _draw_wire_with_hops(p, [(lx, 250), (lx, 290)], C_LS_POS, 3.8, halo=False)
-    _draw_box(p, lx - 72, 290, 144, 108, QColor("#FCE4EC"), C_LS_POS, f"LASER\n{HARDWARE_SPEC['laser_model']}", "650 nm · 5 mW\nDC 3-5V <40mA", C_LS_POS, 2.2)
-    _draw_text(p, QRectF(lx + 8, 266, 72, 18), "Đỏ (+)", 10.5, C_RED_5V, bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-    _draw_text(p, QRectF(lx + 8, 402, 72, 18), "Đen (-)", 10.5, C_GND, bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-    _draw_wire_with_hops(p, [(lx, 398), (lx, c_pt.y())], C_LS_NEG, 3.8, halo=False)
+    _draw_resistor(p, lx, 216, 72, 24, False, HARDWARE_SPEC["r1_bands"], f"R1 {HARDWARE_SPEC['r1_value']}\n(Nâu-Đen-Đen-Vàng)", "left")
+    _draw_wire_with_hops(p, [(lx, 252), (lx, 300)], C_LS_POS, 3.8, halo=False)
+    _draw_box(p, lx - 72, 300, 144, 100, QColor("#FCE4EC"), C_LS_POS, f"LASER\n{HARDWARE_SPEC['laser_model']}", "650 nm · 5 mW\nDC 3-5V <40mA", C_LS_POS, 2.2, 15, 12)
+    _label(p, lx + 10, 276, 70, "Đỏ (+)", C_RED_5V, 12)
+    _label(p, lx + 10, 424, 70, "Đen (-)", C_GND, 12)
+    _draw_wire_with_hops(p, [(lx, 400), (lx, c_pt.y())], C_LS_NEG, 3.8, halo=False)
 
-    # 9. The nhan dien 2N2222 + the an toan ben phai
-    _draw_to92_2n2222_card(p, 1438, 456, 214, 268)
-    _draw_box(p, 1438, 740, 214, 134, QColor("#FFF9DB"), C_NAVY, "", "", C_NAVY, 1.8)
-    _draw_text(
-        p, QRectF(1450, 750, 190, 114),
-        "LƯU Ý AN TOÀN:\n"
-        "• Quấn băng keo điện kín vỏ nhôm\n"
-        "  MXD1230 (vỏ nối cực +).\n"
-        "• KHÔNG hàn tụ song song Laser.\n"
-        "• Kéo dây GND Servo riêng về\n"
-        "  cực (-) tụ C1A.",
-        11, C_INK, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
+    # ---- The ben phai ----
+    _draw_to92_2n2222_card(p, 1410, 170, 244, 282)
+    _note_card(
+        p, 1410, 470, 244, 180, "LƯU Ý AN TOÀN",
+        "• Quấn băng keo điện kín vỏ nhôm MXD1230 (nối cực +).\n• KHÔNG hàn tụ song song Laser.\n• Kéo dây GND Servo riêng về cực (-) tụ C1A.",
+        C_RED_5V,
     )
 
     _draw_legend_bar(
@@ -907,150 +1016,99 @@ def _render_bob(p: QPainter) -> None:
         "Adapter 5V 1A + cụm tụ 2000µF (2x1000µF) · ESP32-C3 Super Mini chuẩn datasheet · Servo MG996R (4°/20 ms) · LM393 (3V3 + AO -> GPIO1)",
         C_BOB,
     )
+    y_5v, y_gnd = 150.0, 800.0
+    _draw_wire_with_hops(p, [(94, y_5v), (980, y_5v)], C_RED_5V, 5.2, halo=False)
+    _label(p, 104, y_5v - 20, 300, "BOB_5V", C_RED_5V, 14)
+    _draw_wire_with_hops(p, [(94, y_gnd), (1450, y_gnd)], C_GND, 5.2, halo=False)
+    _label(p, 1100, y_gnd + 20, 340, "BOB_GND (mass hình sao)", C_GND, 14, "right")
 
-    y_5v = 132.0
-    y_gnd = 858.0
-    _draw_wire_with_hops(p, [(94, y_5v), (1046, y_5v)], C_RED_5V, 5.2, halo=False)
-    _draw_text(p, QRectF(104, y_5v - 26, 260, 22), "BOB_5V (đỏ đậm)", 13, C_RED_5V, bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-    _draw_wire_with_hops(p, [(94, y_gnd), (1446, y_gnd)], C_GND, 5.2, halo=False)
-    _draw_text(p, QRectF(620, y_gnd - 26, 360, 22), "BOB_GND (đen - mass hình sao)", 13, C_GND, bold=True)
+    # ---- Nguon + cum tu 2000uF ----
+    _jack_block(p, "J2")
+    for cx in (220.0, 340.0, 460.0):
+        _draw_wire_with_hops(p, [(cx, y_5v), (cx, 394)], C_RED_5V, 3.8, halo=False)
+        _draw_dot(p, cx, y_5v, C_RED_5V)
+    _draw_electrolytic_cap(p, 220, 400, "C1B_1\n1000µF")
+    _draw_wire_with_hops(p, [(220, 412), (220, y_gnd)], C_GND, 3.8, halo=False)
+    _draw_star_dot(p, 220, y_gnd)
+    _draw_electrolytic_cap(p, 340, 400, "C1B_2\n1000µF")
+    _draw_wire_with_hops(p, [(340, 412), (340, y_gnd)], C_GND, 3.8, halo=False)
+    _draw_star_dot(p, 340, y_gnd)
+    _label(p, 130, y_gnd + 30, 320, "ĐIỂM SAO tại (-) cụm C1B (2000µF)", C_GND, 12.5, "center")
+    _draw_ceramic_cap(p, 460, 400, "C2B 104\n(100nF)")
+    _draw_wire_with_hops(p, [(460, 405), (460, y_gnd)], C_GND, 3.8, halo=False)
+    _draw_dot(p, 460, y_gnd, C_GND)
 
-    # 1. Jack DC J2
-    _draw_box(p, 44, 368, 100, 146, QColor("#FFEBEE"), C_RED_5V, "J2\nJack DC", "5,5x2,1 mm", C_RED_5V)
-    _draw_wire_with_hops(p, [(94, 368), (94, y_5v)], C_RED_5V, 3.8, halo=False)
-    _draw_dot(p, 94, y_5v, C_RED_5V)
-    _draw_wire_with_hops(p, [(94, 514), (94, y_gnd)], C_GND, 3.8, halo=False)
-    _draw_dot(p, 94, y_gnd, C_GND)
-    _draw_wire_with_hops(p, [(44, 441), (28, 441)], C_RED_5V, 2.4, halo=False)
-    _draw_x_mark(p, 28, 441, 5.5)
-
-    # 2. Cum tu 2000uF (2x1000uF)
-    _draw_wire_with_hops(p, [(212, y_5v), (212, 434)], C_RED_5V, 3.8, halo=False)
-    _draw_dot(p, 212, y_5v, C_RED_5V)
-    _draw_electrolytic_cap(p, 212, 440, "C1B_1\n1000µF")
-    _draw_wire_with_hops(p, [(212, 452), (212, y_gnd)], C_GND, 3.8, halo=False)
-    _draw_star_dot(p, 212, y_gnd)
-
-    _draw_wire_with_hops(p, [(346, y_5v), (346, 434)], C_RED_5V, 3.8, halo=False)
-    _draw_dot(p, 346, y_5v, C_RED_5V)
-    _draw_electrolytic_cap(p, 346, 440, "C1B_2\n1000µF")
-    _draw_wire_with_hops(p, [(346, 452), (346, y_gnd)], C_GND, 3.8, halo=False)
-    _draw_star_dot(p, 346, y_gnd)
-    _draw_text(p, QRectF(170, y_gnd + 14, 216, 22), "ĐIỂM SAO tại (-) cụm C1B (2000µF)", 11.5, C_GND, bold=True)
-
-    # 3. C2B 104
-    _draw_wire_with_hops(p, [(482, y_5v), (482, 435)], C_RED_5V, 3.8, halo=False)
-    _draw_dot(p, 482, y_5v, C_RED_5V)
-    _draw_ceramic_cap(p, 482, 440, "C2B 104\n(100nF)")
-    _draw_wire_with_hops(p, [(482, 445), (482, y_gnd)], C_GND, 3.8, halo=False)
-    _draw_dot(p, 482, y_gnd, C_GND)
-
-    # 4. ESP32-C3 Bob Super Mini
-    esp_pins = _draw_esp32c3_supermini_vertical(
-        p, 594, 240, 176, 412,
-        "ESP32-C3\nBob\n(USB-C trên)",
-        pin_colors={
-            "GND": QColor("#94A3B8"),
-            "3V3": C_3V3,
-            "GPIO4": C_SERVO_PWM,
-            "GPIO1": C_ADC,
-        },
+    # ---- ESP32-C3 Bob ----
+    esp = _draw_esp32c3_supermini_vertical(
+        p, 560, 230, 176, 412, "ESP32-C3\nBob\n(USB-C trên)",
+        pin_colors={"GND": QColor("#94A3B8"), "3V3": C_3V3, "GPIO4": C_SERVO_PWM, "GPIO1": C_ADC},
         unused_pins=("5V",),
     )
-
-    gnd_pt = esp_pins["GND"]
-    p3v3 = esp_pins["3V3"]
-    g4 = esp_pins["GPIO4"]
-    g1 = esp_pins["GPIO1"]
-
-    # GND ESP32 xuong mass sao
-    gnd_x = 812.0
-    _draw_wire_with_hops(p, [(gnd_pt.x(), gnd_pt.y()), (gnd_x, gnd_pt.y()), (gnd_x, y_gnd)], C_GND, 3.6, halo=False)
+    gnd_pt, p3v3, g4, g1 = esp["GND"], esp["3V3"], esp["GPIO4"], esp["GPIO1"]
+    gnd_x = 776.0
+    _draw_wire_with_hops(p, [(gnd_pt.x(), gnd_pt.y()), (gnd_x, gnd_pt.y()), (gnd_x, y_gnd)], C_GND, 3.8, halo=False)
     _draw_dot(p, gnd_x, y_gnd, C_GND)
 
-    # 5. Servo Bob MG996R
-    sv_x, sv_y, sv_w, sv_h = 970.0, 360.0, 152.0, 140.0
-    _draw_box(p, sv_x, sv_y, sv_w, sv_h, QColor("#FFF3E0"), C_SERVO_PWM, "Servo Bob\nMG996R", "Xoay mềm\n4° / 20 ms", C_SERVO_PWM)
+    # ---- Servo Bob ----
+    sv_x, sv_y, sv_w, sv_h = 900.0, 320.0, 150.0, 132.0
+    sv_cx = sv_x + sv_w / 2
+    _draw_wire_with_hops(p, [(sv_cx, sv_y + sv_h), (sv_cx, y_gnd)], C_GND, 3.8, halo=False)
+    _draw_dot(p, sv_cx, y_gnd, C_GND)
+    _draw_wire_with_hops(p, [(sv_cx, sv_y), (sv_cx, y_5v)], C_RED_5V, 3.8, halo=False)
+    _draw_dot(p, sv_cx, y_5v, C_RED_5V)
+    _draw_box(p, sv_x, sv_y, sv_w, sv_h, QColor("#FFF3E0"), C_SERVO_PWM, "Servo Bob\nMG996R", "xoay mềm\n4° / 20 ms", C_SERVO_PWM)
+    _label(p, sv_cx + 10, sv_y - 22, 90, "Đỏ (+5V)", C_RED_5V, 12)
+    _label(p, sv_cx + 10, sv_y + sv_h + 26, 100, "Nâu (GND)", C_GND, 12)
 
-    # 3V3 di vong LEN TREN Servo Bob -> LM393 VCC + C4B 104
-    y_3v3 = 216.0
-    lm_x, lm_y, lm_w, lm_h = 1230.0, 360.0, 150.0, 212.0
+    _draw_wire_with_hops(p, [(g4.x(), g4.y()), (sv_x, g4.y())], C_SERVO_PWM, 3.8, arrow_end=True, hops=[(gnd_x, g4.y(), "h")])
+    _draw_resistor(p, 840, g4.y(), 70, 22, True, HARDWARE_SPEC["r2_bands"], "R2B 220Ω", "top")
+    _label(p, sv_x - 56, g4.y() + 16, 50, "Cam", C_SERVO_PWM, 12, "right")
+
+    # ---- Module LM393 ----
+    lm_x, lm_y, lm_w, lm_h = 1230.0, 330.0, 150.0, 270.0
+    lm_cx = lm_x + lm_w / 2
+    y_3v3 = 214.0
+    # 3V3: ESP -> len cao -> VCC LM393 (nhay cau cong qua day 5V cua Servo)
     _draw_wire_with_hops(
-        p,
-        [(p3v3.x(), p3v3.y()), (846, p3v3.y()), (846, y_3v3), (1305, y_3v3), (1305, lm_y)],
-        C_3V3, 3.8, hops=[(gnd_x, p3v3.y(), "h"), (sv_x + 76, y_3v3, "h")],
+        p, [(p3v3.x(), p3v3.y()), (850, p3v3.y()), (850, y_3v3), (lm_cx, y_3v3), (lm_cx, lm_y)], C_3V3, 3.8,
+        arrow_end=True, hops=[(gnd_x, p3v3.y(), "h"), (sv_cx, y_3v3, "h")],
     )
-    _draw_dot(p, 1305, y_3v3, C_3V3)
-    _draw_text(p, QRectF(860, y_3v3 - 24, 210, 20), "BOB_3V3 (cấp LM393)", 11, C_3V3, bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-    # C4B 104 song song VCC - GND ngay sat LM393
-    _draw_wire_with_hops(p, [(1305, y_3v3), (1446, y_3v3), (1446, 650)], C_3V3, 3.2, halo=False)
-    _draw_ceramic_cap(p, 1446, 656, "C4B 104\nVCC-GND", side="left")
-    _draw_wire_with_hops(p, [(1446, 661), (1446, y_gnd)], C_GND, 3.2, halo=False)
-    _draw_dot(p, 1446, y_gnd, C_GND)
+    _draw_dot(p, lm_cx, y_3v3, C_3V3)
+    _label(p, 992, y_3v3 + 18, 210, "BOB_3V3 (cấp LM393)", C_3V3, 12.5)
+    # C4B 104 song song VCC - GND sat LM393
+    c4_x = 1440.0
+    _draw_wire_with_hops(p, [(lm_cx, y_3v3), (c4_x, y_3v3), (c4_x, 650)], C_3V3, 3.4, halo=False)
+    _draw_ceramic_cap(p, c4_x, 656, "C4B 104\nVCC-GND", side="left")
+    _draw_wire_with_hops(p, [(c4_x, 661), (c4_x, y_gnd)], C_GND, 3.4, halo=False)
+    _draw_dot(p, c4_x, y_gnd, C_GND)
 
-    # 5V Servo len bus BOB_5V (khong ve hop kep - chi day ngang 3V3 nhay cau cong)
+    _draw_box(p, lm_x, lm_y, lm_w, lm_h, QColor("#E1F5FE"), C_ADC, "Module LDR\nLM393", "VCC · GND\nDO ✕ · AO", C_ADC, 2.2, 15, 12.5)
+    _label(p, lm_cx - 30, lm_y + 16, 60, "VCC", C_3V3, 12, "center")
+    _label(p, lm_cx - 30, lm_y + lm_h - 16, 60, "GND", C_GND, 12, "center")
+    _label(p, lm_x + 8, 559.4 - 18, 44, "AO", C_ADC, 12)
+    _draw_wire_with_hops(p, [(lm_x + lm_w, 410), (lm_x + lm_w + 24, 410)], C_RED_5V, 2.6, halo=False)
+    _draw_x_mark(p, lm_x + lm_w + 24, 410, 6.0)
+    _label(p, lm_x + lm_w - 118, 402, 100, "DO: để trống", C_RED_5V, 11, "right")
+    _draw_wire_with_hops(p, [(lm_cx, lm_y + lm_h), (lm_cx, y_gnd)], C_GND, 3.8, halo=False)
+    _draw_dot(p, lm_cx, y_gnd, C_GND)
+
+    # AO -> GPIO1 (+ C3B 104 song song xuong GND)
+    c3_x = 1120.0
     _draw_wire_with_hops(
-        p, [(sv_x + 76, sv_y), (sv_x + 76, y_5v)], C_RED_5V, 3.8, halo=False,
+        p, [(lm_x, g1.y()), (g1.x(), g1.y())], C_ADC, 3.8, arrow_end=True,
+        hops=[(sv_cx, g1.y(), "h"), (gnd_x, g1.y(), "h")],
     )
-    _draw_dot(p, sv_x + 76, y_5v, C_RED_5V)
-    _draw_text(p, QRectF(sv_x + 84, sv_y - 26, 90, 20), "Đỏ (+5V)", 10.5, C_RED_5V, bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    _draw_dot(p, c3_x, g1.y(), C_ADC)
+    _draw_wire_with_hops(p, [(c3_x, g1.y()), (c3_x, 650)], C_ADC, 3.4, halo=False)
+    _draw_ceramic_cap(p, c3_x, 656, "C3B 104\nAO-GND", side="right")
+    _draw_wire_with_hops(p, [(c3_x, 661), (c3_x, y_gnd)], C_GND, 3.4, halo=False)
+    _draw_dot(p, c3_x, y_gnd, C_GND)
+    _label(p, 788, g1.y() + 22, 180, "BOB_ADC (GPIO1)", C_ADC, 12)
 
-    # GND Servo xuong bus BOB_GND (chi day ngang GPIO1 nhay cau cong)
-    _draw_wire_with_hops(
-        p, [(sv_x + 76, sv_y + sv_h), (sv_x + 76, y_gnd)], C_GND, 3.8, halo=False,
-    )
-    _draw_dot(p, sv_x + 76, y_gnd, C_GND)
-    _draw_text(p, QRectF(sv_x + 84, sv_y + sv_h + 6, 90, 20), "Nâu (GND)", 10.5, C_GND, bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-
-    # GPIO4 -> R2B 220 -> Servo Bob PWM
-    _draw_wire_with_hops(
-        p, [(g4.x(), g4.y()), (sv_x, g4.y())], C_SERVO_PWM, 3.8,
-        arrow_end=True, hops=[(gnd_x, g4.y(), "h")],
-    )
-    _draw_resistor(p, 886, g4.y(), 70, 22, True, HARDWARE_SPEC["r2_bands"], "R2B 220Ω", "top")
-
-    # 6. Module LM393 (VCC tren, AO trai, DO phai [X], GND duoi)
-    _draw_box(p, lm_x, lm_y, lm_w, lm_h, QColor("#E1F5FE"), C_ADC, "Module LDR\nLM393", "4 chân:\nVCC · GND\nDO [X] · AO", C_ADC, 2.2)
-    _draw_text(p, QRectF(lm_x + 50, lm_y + 4, 50, 16), "VCC", 10, C_3V3, bold=True)
-    _draw_text(p, QRectF(lm_x + 50, lm_y + lm_h - 20, 50, 16), "GND", 10, C_GND, bold=True)
-    _draw_text(p, QRectF(lm_x + 6, lm_y + 150, 32, 16), "AO", 10, C_ADC, bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-    _draw_text(p, QRectF(lm_x + lm_w - 38, lm_y + 82, 32, 16), "DO", 10, C_RED_5V, bold=True, align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-    _draw_wire_with_hops(p, [(lm_x + lm_w, lm_y + 90), (lm_x + lm_w + 22, lm_y + 90)], C_RED_5V, 2.4, halo=False)
-    _draw_x_mark(p, lm_x + lm_w + 22, lm_y + 90, 5.5)
-
-    # LM393 GND -> bus BOB_GND
-    _draw_wire_with_hops(p, [(lm_x + 75, lm_y + lm_h), (lm_x + 75, y_gnd)], C_GND, 3.8, halo=False)
-    _draw_dot(p, lm_x + 75, y_gnd, C_GND)
-
-    # AO -> GPIO1 + C3B 104 song song xuong GND
-    c3b_x = 1172.0
-    _draw_wire_with_hops(
-        p, [(lm_x, g1.y()), (g1.x(), g1.y())], C_ADC, 3.8,
-        arrow_end=True, hops=[(sv_x + 76, g1.y(), "h"), (gnd_x, g1.y(), "h")],
-    )
-    _draw_dot(p, c3b_x, g1.y(), C_ADC)
-    _draw_wire_with_hops(p, [(c3b_x, g1.y()), (c3b_x, 650)], C_ADC, 3.2, halo=False)
-    _draw_ceramic_cap(p, c3b_x, 656, "C3B 104\nAO-GND", side="right")
-    _draw_wire_with_hops(p, [(c3b_x, 661), (c3b_x, y_gnd)], C_GND, 3.2, halo=False)
-    _draw_dot(p, c3b_x, y_gnd, C_GND)
-    _draw_text(p, QRectF(836, g1.y() - 24, 150, 20), "BOB_ADC (GPIO1)", 10.5, C_ADC, bold=True)
-
-    # 7. The luu y an toan nguon 5V 1A (tach rieng ben phai, khong che day nao!)
-    _draw_box(p, 1482, 216, 174, 340, QColor("#FFF9DB"), C_NAVY, "", "", C_NAVY, 1.8)
-    _draw_text(
-        p, QRectF(1494, 228, 150, 316),
-        "LƯU Ý NGUỒN 1A:\n\n"
-        "• 2 tụ 1000µF song\n"
-        "  song = 2000µF.\n\n"
-        "• Nếu adapter 1A\n"
-        "  kêu 'tích... tích...':\n"
-        "  cắt bớt C1B_2.\n\n"
-        "• Xoay mềm 4°/20ms\n"
-        "  & tự detach 2,5s.\n\n"
-        "• C3B mắc song song\n"
-        "  AO-GND (bọc co\n"
-        "  nhiệt né chân DO).",
-        11, C_INK, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
+    _note_card(
+        p, 1476, 170, 180, 340, "LƯU Ý NGUỒN 1A",
+        "• 2 tụ 1000µF song song = 2000µF.\n\n• Nếu adapter 1A kêu 'tích... tích...': cắt bớt C1B_2.\n\n• Xoay mềm 4°/20 ms và tự detach 2,5 s.\n\n• C3B mắc song song AO-GND (bọc co nhiệt né chân DO).",
+        C_BOB,
     )
 
     _draw_legend_bar(
@@ -1066,6 +1124,200 @@ def _render_bob(p: QPainter) -> None:
     )
 
 
+def _perfboard(p: QPainter, x: float, y: float, w: float, h: float) -> None:
+    p.setPen(QPen(QColor("#14532D"), 1.8))
+    p.setBrush(QColor("#1E6B3A"))
+    p.drawRect(QRectF(x, y, w, h))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor("#2F8F52"))
+    gx = x + 12
+    while gx < x + w - 6:
+        gy = y + 12
+        while gy < y + h - 6:
+            p.drawEllipse(QPointF(gx, gy), 1.7, 1.7)
+            gy += 16
+        gx += 16
+
+
+def _board_part(p: QPainter, x: float, y: float, w: float, h: float, fill: QColor, text: str, fg: QColor = QColor("#FFFFFF"), size: float = 11.5) -> None:
+    p.setPen(QPen(QColor("#FFFFFF"), 1.4))
+    p.setBrush(fill)
+    p.drawRect(QRectF(x, y, w, h))
+    _draw_text(p, QRectF(x, y, w, h), text, size, fg, bold=True)
+
+
+def _board_wire(p: QPainter, pts: Sequence[Tuple[float, float]], color: QColor, w: float = 3.2) -> None:
+    _draw_wire_with_hops(p, pts, color, w, halo=False)
+
+
+def _pin_row_label(p: QPainter, x: float, y_top: float) -> None:
+    """Hang chan ESP32-C3 nam ngang (USB-C ben trai): 5V, GND, 3V3, 4, 3, 2, 1, 0."""
+    names = ["5V", "GND", "3V3", "4", "3", "2", "1", "0"]
+    for i, nm in enumerate(names):
+        px = x + 18 + i * 32
+        _draw_dot(p, px, y_top, QColor("#EAB308"), 4.4)
+        _draw_text(p, QRectF(px - 16, y_top + 5, 32, 14), nm, 9.5, QColor("#FFFFFF"), bold=True, mono=True)
+
+
+def _board_alice(p: QPainter, bt: float) -> None:
+    _perfboard(p, 772, bt, 580, 258)
+    y5, yg = bt + 58, bt + 124
+    W = QColor("#FFFFFF")
+    # thanh cai 5V / GND
+    _board_wire(p, [(786, y5), (1334, y5)], C_RED_5V, 5.0)
+    _board_wire(p, [(786, yg), (1334, yg)], C_GND, 5.0)
+    _draw_pill_tag(p, 1040, y5, "BUS 5V", C_RED_5V, w=62, h=18, size=9.5)
+    _draw_pill_tag(p, 1150, yg, "BUS GND", C_GND, w=66, h=18, size=9.5)
+    _draw_pill_tag(p, 1284, y5, "Servo Đỏ", C_RED_5V, w=68, h=18, size=9.5)
+    _draw_pill_tag(p, 1284, yg, "Servo Nâu", C_GND, w=72, h=18, size=9.5)
+    _draw_solder_pad(p, 1334, y5, 4.8)
+    _draw_solder_pad(p, 1334, yg, 4.8)
+
+    # Hang linh kien giua 2 thanh cai: J1, C1A, C2A (+ len 5V, - xuong GND)
+    ry = bt + 70
+    parts = [
+        (782, 64, QColor("#262B33"), "J1\n5V 2A", 800, 830),
+        (862, 72, QColor("#1D4ED8"), "C1A\n1000µF", 876, 920),
+        (950, 54, QColor("#D97706"), "C2A\n104", 962, 992),
+    ]
+    for px, pw, col, txt, plus_x, minus_x in parts:
+        _board_part(p, px, ry, pw, 40, col, txt, W, 10.5)
+        _board_wire(p, [(plus_x, ry), (plus_x, y5)], C_RED_5V, 2.8)
+        _draw_solder_pad(p, plus_x, y5, 4.2)
+        _board_wire(p, [(minus_x, ry + 40), (minus_x, yg)], C_GND, 2.8)
+        _draw_solder_pad(p, minus_x, yg, 4.2)
+
+    # R1 10 Ohm: 5V -> R1 -> day Do Laser (+)
+    r1y = bt + 26
+    _board_wire(p, [(1104, y5), (1104, r1y), (1120, r1y)], C_RED_5V, 3.0)
+    _draw_solder_pad(p, 1104, y5, 4.2)
+    _draw_resistor(p, 1160, r1y, 80, 20, True, HARDWARE_SPEC["r1_bands"], "", "bottom")
+    _board_wire(p, [(1200, r1y), (1334, r1y)], C_LS_POS, 3.0)
+    _draw_solder_pad(p, 1334, r1y, 4.8)
+    _label(p, 1100, bt + 9, 120, f"R1 {HARDWARE_SPEC['r1_value']}", W, 12, "center")
+    _label(p, 1226, bt + 9, 106, "Laser + (Đỏ)", QColor("#FDE68A"), 11.5, "right")
+
+    # ESP32-C3 nam ngang
+    ey = bt + 214
+    _draw_box(p, 792, ey, 266, 42, QColor("#141926"), QColor("#E2E8F0"), "", "", QColor("#FFD43B"), 1.6)
+    _pin_row_label(p, 792, ey)
+    _draw_text(p, QRectF(792, ey + 20, 266, 20), "ESP32-C3 Alice (USB-C trái)", 11, QColor("#FFD43B"), bold=True)
+    _draw_x_mark(p, 810, ey - 14, 4.8)
+    _draw_x_mark(p, 874, ey - 14, 4.8)
+
+    # GND ESP -> thanh GND
+    _board_wire(p, [(842, ey), (842, yg)], C_GND, 3.0)
+    _draw_solder_pad(p, 842, yg, 4.2)
+    # GPIO4 -> R2A 220 -> day Cam Servo
+    l4 = bt + 148
+    _board_wire(p, [(906, ey), (906, ey - 8)], C_SERVO_PWM, 3.0)
+    _draw_resistor(p, 906, ey - 28, 38, 16, False, HARDWARE_SPEC["r2_bands"], "", "right")
+    _board_wire(p, [(906, ey - 47), (906, l4)], C_SERVO_PWM, 3.0)
+    _draw_solder_pad(p, 906, l4, 4.8)
+    _label(p, 918, l4, 130, "R2A 220Ω -> Cam", QColor("#FDBA74"), 11, "left")
+    # GPIO3 -> R4 keo GND + R3 -> B cua Q1
+    l3 = bt + 198
+    _board_wire(p, [(938, ey), (938, l3), (1124, l3)], C_LS_CTRL, 3.0)
+    _draw_dot(p, 1066, l3, QColor("#86EFAC"), 4.4)
+    _board_wire(p, [(1066, l3), (1066, l3 - 12)], C_LS_CTRL, 3.0)
+    _draw_resistor(p, 1066, l3 - 32, 36, 16, False, HARDWARE_SPEC["r4_bands"], "", "right")
+    _board_wire(p, [(1066, l3 - 51), (1066, yg)], C_GND, 3.0)
+    _draw_solder_pad(p, 1066, yg, 4.2)
+    _label(p, 1078, l3 - 32, 70, "R4 10k", W, 11.5, "left")
+    _draw_resistor(p, 1150, l3, 52, 16, True, HARDWARE_SPEC["r3_bands"], "", "bottom")
+    _label(p, 1150, l3 + 20, 80, "R3 1kΩ", W, 11.5, "center")
+
+    # Q1 2N2222: 3 chan E - B - C (nhan chu nam trong than linh kien)
+    qx, qy = 1222, bt + 136
+    _board_part(p, qx, qy, 104, 40, QColor("#111827"), "", QColor("#FACC15"), 11)
+    _draw_text(p, QRectF(qx, qy + 2, 104, 18), "Q1 · 2N2222", 11, QColor("#FACC15"), bold=True)
+    legs = [(qx + 14, "E"), (qx + 52, "B"), (qx + 90, "C")]
+    leg_end = qy + 50
+    for lx, nm in legs:
+        _board_wire(p, [(lx, qy + 40), (lx, leg_end)], QColor("#CBD5E1"), 2.6)
+        _draw_text(p, QRectF(lx - 8, qy + 21, 16, 16), nm, 11.5, QColor("#FFFFFF"), bold=True, mono=True)
+    # E -> GND
+    _board_wire(p, [(legs[0][0], leg_end), (1196, leg_end), (1196, yg)], C_GND, 3.0)
+    _draw_solder_pad(p, 1196, yg, 4.2)
+    # B <- R3
+    _board_wire(p, [(1176, l3), (legs[1][0], l3), (legs[1][0], leg_end)], C_Q1_BASE, 3.0)
+    # C -> Laser (-)
+    _board_wire(p, [(legs[2][0], leg_end), (legs[2][0], bt + 232), (1334, bt + 232)], C_LS_NEG, 3.0)
+    _draw_solder_pad(p, 1334, bt + 232, 4.8)
+    _label(p, 1226, bt + 246, 106, "Laser - (Đen)", QColor("#CBD5E1"), 11.5, "right")
+
+
+def _board_bob(p: QPainter, bt: float) -> None:
+    _perfboard(p, 772, bt, 580, 258)
+    y5, yg = bt + 58, bt + 124
+    W = QColor("#FFFFFF")
+    _board_wire(p, [(786, y5), (1334, y5)], C_RED_5V, 5.0)
+    _board_wire(p, [(786, yg), (1334, yg)], C_GND, 5.0)
+    _draw_pill_tag(p, 1130, y5, "BUS 5V", C_RED_5V, w=62, h=18, size=9.5)
+    _draw_pill_tag(p, 1130, yg, "BUS GND", C_GND, w=66, h=18, size=9.5)
+    _draw_pill_tag(p, 1284, y5, "Servo Đỏ", C_RED_5V, w=68, h=18, size=9.5)
+    _draw_pill_tag(p, 1284, yg, "Servo Nâu", C_GND, w=72, h=18, size=9.5)
+    _draw_solder_pad(p, 1334, y5, 4.8)
+    _draw_solder_pad(p, 1334, yg, 4.8)
+
+    ry = bt + 70
+    parts = [
+        (782, 64, QColor("#262B33"), "J2\n5V 1A", 800, 830),
+        (860, 70, QColor("#1D4ED8"), "C1B_1\n1000µF", 874, 918),
+        (944, 70, QColor("#1D4ED8"), "C1B_2\n1000µF", 958, 1002),
+        (1028, 54, QColor("#D97706"), "C2B\n104", 1040, 1070),
+    ]
+    for px, pw, col, txt, plus_x, minus_x in parts:
+        _board_part(p, px, ry, pw, 40, col, txt, W, 10.5)
+        _board_wire(p, [(plus_x, ry), (plus_x, y5)], C_RED_5V, 2.8)
+        _draw_solder_pad(p, plus_x, y5, 4.2)
+        _board_wire(p, [(minus_x, ry + 40), (minus_x, yg)], C_GND, 2.8)
+        _draw_solder_pad(p, minus_x, yg, 4.2)
+
+    ey = bt + 214
+    _draw_box(p, 792, ey, 266, 42, QColor("#141926"), QColor("#E2E8F0"), "", "", QColor("#FFD43B"), 1.6)
+    _pin_row_label(p, 792, ey)
+    _draw_text(p, QRectF(792, ey + 20, 266, 20), "ESP32-C3 Bob (USB-C trái)", 11, QColor("#FFD43B"), bold=True)
+    _draw_x_mark(p, 810, ey - 14, 4.8)
+
+    _board_wire(p, [(842, ey), (842, yg)], C_GND, 3.0)
+    _draw_solder_pad(p, 842, yg, 4.2)
+
+    # Module LM393: chan trai VCC/AO, chan tren GND, chan DO de trong
+    mx_, my_ = 1176, bt + 158
+    _board_part(p, mx_, my_, 154, 56, QColor("#0369A1"), "", W, 10.5)
+    vcc_y, ao_y = my_ + 14, my_ + 42
+    _draw_solder_pad(p, mx_, vcc_y, 4.2)
+    _draw_solder_pad(p, mx_, ao_y, 4.2)
+    _label(p, mx_ + 10, vcc_y, 40, "VCC", QColor("#E9D5FF"), 10.5, "left")
+    _label(p, mx_ + 10, ao_y, 40, "AO", QColor("#BAE6FD"), 10.5, "left")
+    _draw_text(p, QRectF(mx_ + 50, my_ + 8, 100, 40), "LM393\nDO ✕ để trống", 10.5, W, bold=True)
+    _board_wire(p, [(mx_ + 60, my_), (mx_ + 60, yg)], C_GND, 3.0)
+    _draw_solder_pad(p, mx_ + 60, yg, 4.2)
+    _board_wire(p, [(mx_ + 154, my_ + 28), (mx_ + 170, my_ + 28)], C_RED_5V, 2.4)
+    _draw_x_mark(p, mx_ + 170, my_ + 28, 5.0)
+
+    # 3V3 -> VCC (day cao nhat, di tren R2B)
+    l33 = bt + 146
+    _board_wire(p, [(874, ey), (874, l33), (1156, l33), (1156, vcc_y), (mx_, vcc_y)], C_3V3, 3.0)
+    _draw_pill_tag(p, 1040, l33, "3V3 -> VCC", C_3V3, w=88, h=18, size=10)
+    # GPIO4 -> R2B 220 -> day Cam Servo
+    l4 = bt + 170
+    _board_wire(p, [(906, ey), (906, ey - 8)], C_SERVO_PWM, 3.0)
+    _draw_resistor(p, 906, ey - 26, 30, 16, False, HARDWARE_SPEC["r2_bands"], "", "right")
+    _board_wire(p, [(906, ey - 41), (906, l4)], C_SERVO_PWM, 3.0)
+    _draw_solder_pad(p, 906, l4, 4.8)
+    _label(p, 918, l4 - 7, 80, "R2B 220Ω", QColor("#FDBA74"), 11, "left")
+    _label(p, 918, l4 + 9, 80, "-> Cam", QColor("#FDBA74"), 11, "left")
+    # GPIO1 <- AO
+    _board_wire(p, [(1002, ey), (1002, ao_y), (mx_, ao_y)], C_ADC, 3.0)
+
+    # Tu 104 hang song song ngay chan module
+    _board_part(p, mx_, bt + 220, 66, 24, QColor("#D97706"), "C3B 104", W, 10.5)
+    _board_part(p, mx_ + 76, bt + 220, 66, 24, QColor("#D97706"), "C4B 104", W, 10.5)
+    _label(p, mx_, bt + 252, 160, "C3B: AO-GND · C4B: VCC-GND", QColor("#FDE68A"), 9.5, "left", False)
+
+
 def _render_solder(p: QPainter) -> None:
     _draw_sheet_header(
         p,
@@ -1074,183 +1326,67 @@ def _render_solder(p: QPainter) -> None:
         C_LS_CTRL,
     )
 
-    # Panel TRAI: Datasheet mau sac giong anh chuan cua nguoi dung
+    # ---- Panel TRAI: datasheet chan ----
     p.setPen(QPen(C_BORDER, 2.0))
     p.setBrush(C_PANEL)
-    p.drawRect(QRectF(28, 96, 700, 824))
-    _draw_text(p, QRectF(42, 108, 672, 26), "1. DATASHEET CHÂN ESP32-C3 SUPER MINI (16 CHÂN)", 15, C_NAVY, bold=True)
-
+    p.drawRect(QRectF(28, 96, 700, 732))
+    _draw_text(p, QRectF(42, 106, 672, 26), "1. DATASHEET CHÂN ESP32-C3 SUPER MINI (16 CHÂN)", 15, C_NAVY, bold=True)
     _draw_esp32c3_supermini_vertical(
-        p, 272, 158, 212, 474,
-        "ESP32-C3\nSuper Mini\n(Chuẩn)",
-        pin_colors={
-            "GND": QColor("#94A3B8"),
-            "3V3": C_3V3,
-            "GPIO4": C_SERVO_PWM,
-            "GPIO3": C_LS_CTRL,
-            "GPIO1": C_ADC,
-        },
+        p, 272, 150, 212, 462, "ESP32-C3\nSuper Mini\n(Chuẩn)",
+        pin_colors={"GND": QColor("#94A3B8"), "3V3": C_3V3, "GPIO4": C_SERVO_PWM, "GPIO3": C_LS_CTRL, "GPIO1": C_ADC},
         unused_pins=("5V",),
         show_badges=True,
     )
-
-    _draw_box(p, 48, 658, 660, 240, QColor("#FFFFFF"), C_NAVY, "", "", C_NAVY, 1.6)
+    _draw_box(p, 48, 634, 660, 176, QColor("#FFFFFF"), C_NAVY, "", "", C_NAVY, 1.6)
     _draw_text(
-        p, QRectF(64, 670, 628, 218),
+        p, QRectF(62, 642, 632, 162),
         "CHÂN ĐANG DÙNG TRONG HERMEX (đọc đúng chữ in lụa trên bo thật):\n"
-        "• [5V]  (phải #1) : ĐỂ TRỐNG cả Alice & Bob (ESP32 lấy nguồn từ USB-C).\n"
-        "• [GND] (phải #2) : Nối mass hình sao về cực (-) tụ 1000µF của trạm đó.\n"
-        "• [3V3] (phải #3) : Alice ĐỂ TRỐNG · Bob cấp VCC cho LM393 (+ tụ C4B 104).\n"
-        "• [GPIO4] (ADC1_4): Servo MG996R PWM qua trở 220Ω (R2A / R2B).\n"
-        "• [GPIO3] (ADC1_3): Alice điều khiển Laser MXD1230 qua R3 1kΩ + R4 10kΩ + 2N2222 (E-B-C).\n"
-        "• [GPIO1] (ADC1_1): Bob đọc chân AO của module LM393 (+ tụ C3B 104 song song GND).\n"
-        "• Hàng trái (5,6,7,8,9,10,20,21): để trống hoàn toàn (không nối nhầm BOOT GPIO9!).",
+        "• [5V] (phải #1): ĐỂ TRỐNG cả Alice và Bob (ESP32 lấy nguồn từ USB-C).\n"
+        "• [GND] (phải #2): nối mass hình sao về cực (-) tụ 1000µF của trạm đó.\n"
+        "• [3V3] (phải #3): Alice ĐỂ TRỐNG · Bob cấp VCC cho LM393 (+ tụ C4B 104).\n"
+        "• [GPIO4]: Servo MG996R PWM qua trở 220Ω (R2A / R2B).\n"
+        "• [GPIO3]: Alice điều khiển Laser MXD1230 qua R3 1kΩ + R4 10kΩ + 2N2222 (E-B-C).\n"
+        "• [GPIO1]: Bob đọc chân AO của module LM393 (+ tụ C3B 104 song song GND).\n"
+        "• Hàng trái (5, 6, 7, 8, 9, 10, 20, 21): để trống hoàn toàn (không nối nhầm BOOT GPIO9!).",
         12, C_INK, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
     )
 
-    # Panel PHAI TREN: Board duc lo Alice co day & moi han that
+    # ---- Panel PHAI TREN: board Alice ----
     p.setPen(QPen(C_ALICE, 2.2))
     p.setBrush(QColor("#FFF9FA"))
-    p.drawRect(QRectF(750, 96, 902, 404))
+    p.drawRect(QRectF(750, 96, 902, 362))
     p.fillRect(QRectF(750, 96, 902, 34), C_ALICE)
-    _draw_text(p, QRectF(764, 100, 874, 26), "2. BOARD ĐỤC LỖ TRẠM ALICE (~38x30 mm · 5V 2A · R1 10Ω · Q1 2N2222 E-B-C)", 13.5, QColor("#FFFFFF"), bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-
-    p.setPen(QPen(QColor("#14532D"), 1.8))
-    p.setBrush(QColor("#1E6B3A"))
-    p.drawRect(QRectF(772, 148, 560, 268))
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor("#86EFAC"))
-    for gx in range(790, 1320, 22):
-        for gy in range(166, 404, 22):
-            p.drawEllipse(QPointF(gx, gy), 2.1, 2.1)
-
-    # Bus 5V & GND tren board Alice
-    _draw_wire_with_hops(p, [(792, 232), (1296, 232)], C_RED_5V, 5.0, halo=False)
-    _draw_wire_with_hops(p, [(792, 276), (1296, 276)], C_GND, 5.0, halo=False)
-    _draw_pill_tag(p, 818, 218, "BUS 5V", C_RED_5V, w=58, h=17, size=9)
-    _draw_pill_tag(p, 810, 294, "BUS GND", C_GND, w=54, h=17, size=8.5)
-
-    _draw_box(p, 782, 162, 62, 50, QColor("#262B33"), QColor("#FFFFFF"), "J1\n5V 2A", "", QColor("#FFFFFF"), 1.5, 11)
-    _draw_box(p, 862, 162, 70, 50, QColor("#1D4ED8"), QColor("#FFFFFF"), "C1A\n1000µF", "", QColor("#FFFFFF"), 1.5, 11)
-    _draw_box(p, 948, 166, 48, 42, QColor("#F59E0B"), C_NAVY, "104\nC2A", "", C_NAVY, 1.5, 10.5)
-    _draw_resistor(p, 1086, 184, 72, 20, True, HARDWARE_SPEC["r1_bands"], f"R1 {HARDWARE_SPEC['r1_value']} -> Laser (+)", "bottom", QColor("#FFFFFF"))
-    _draw_wire_with_hops(p, [(1050, 184), (1034, 184), (1034, 232)], C_RED_5V, 3.0, halo=False)
-    _draw_solder_pad(p, 1034, 232, 4.5)
-    _draw_wire_with_hops(p, [(897, 212), (897, 232)], C_RED_5V, 3.0, halo=False)
-    _draw_solder_pad(p, 897, 232, 4.5)
-    _draw_wire_with_hops(p, [(918, 212), (918, 276)], C_GND, 3.0, hops=[(918, 232, "v")])
-    _draw_solder_pad(p, 918, 276, 4.5)
-
-    # ESP32-C3 nam ngang o day board Alice (USB-C ben trai -> hang tren: 5V, GND, 3V3, 4, 3, 2, 1, 0)
-    _draw_box(p, 792, 344, 266, 56, QColor("#141926"), QColor("#E2E8F0"), "ESP32-C3 Alice (USB-C trái)", "", QColor("#FFD43B"), 1.6, 11)
-    alice_row = [("5V", 810), ("GND", 842), ("3V3", 874), ("4", 906), ("3", 938), ("2", 970), ("1", 1002), ("0", 1034)]
-    for lbl, px in alice_row:
-        _draw_dot(p, px, 344, QColor("#EAB308"), 4.2)
-        _draw_text(p, QRectF(px - 14, 349, 28, 14), lbl, 9, QColor("#FFFFFF"), bold=True, mono=True)
-    _draw_x_mark(p, 810, 326, 4.8)
-    _draw_x_mark(p, 874, 326, 4.8)
-    _draw_wire_with_hops(p, [(842, 344), (842, 276)], C_GND, 3.0, halo=False)
-    _draw_solder_pad(p, 842, 276, 4.5)
-    _draw_resistor(p, 906, 310, 34, 16, False, HARDWARE_SPEC["r2_bands"], "R2A\n220Ω", "left", QColor("#FFFFFF"))
-    _draw_wire_with_hops(p, [(906, 327), (906, 344)], C_SERVO_PWM, 2.8, halo=False)
-    _draw_wire_with_hops(p, [(938, 344), (938, 320), (1126, 320)], C_LS_CTRL, 3.0, halo=False)
-    _draw_resistor(p, 1152, 320, 52, 16, True, HARDWARE_SPEC["r3_bands"], "R3 1kΩ", "bottom", QColor("#FFFFFF"))
-    _draw_resistor(p, 1084, 298, 40, 14, False, HARDWARE_SPEC["r4_bands"], "R4 10k", "left", QColor("#FFFFFF"))
-    _draw_wire_with_hops(p, [(1084, 278), (1084, 276)], C_GND, 2.5, halo=False)
-
-    # 2N2222 (E-B-C) ben phai board Alice
-    _draw_box(p, 1200, 308, 112, 54, QColor("#111827"), QColor("#FACC15"), "Q1 · 2N2222\nE - B - C", "", QColor("#FACC15"), 1.6, 11)
-    _draw_wire_with_hops(p, [(1218, 308), (1218, 276)], C_GND, 3.2, halo=False)
-    _draw_solder_pad(p, 1218, 276, 4.5)
-    _draw_wire_with_hops(p, [(1178, 320), (1256, 320), (1256, 308)], C_Q1_BASE, 3.0, halo=False)
-    _draw_wire_with_hops(p, [(1294, 308), (1294, 184), (1122, 184)], C_LS_NEG, 2.6, dashed=True, halo=False)
-    _draw_text(p, QRectF(1204, 366, 112, 34), "E->GND · B->R3\nC->dây đen Laser", 9.5, QColor("#FFFFFF"), bold=True)
-
-    _draw_box(p, 1348, 148, 286, 268, QColor("#FFFFFF"), C_ALICE, "", "", C_ALICE, 1.6)
-    _draw_text(
-        p, QRectF(1362, 160, 258, 244),
-        "TEST RIÊNG LASER ALICE TRƯỚC:\n\n"
-        "• Để hở chân GPIO4 (chưa gắn Servo).\n"
-        "• Nhớ nối chung GND ESP32 về (-)\n"
-        "  tụ C1A 1000µF.\n"
-        "• Kiểm tra 2N2222 đúng E-B-C:\n"
-        "  Trái E (GND) · Giữa B (R3 1kΩ)\n"
-        "  Phải C (dây Đen Laser).\n"
-        "• Cắm 5V 2A trước (chưa cắm USB):\n"
-        "  Laser PHẢI TẮT hoàn toàn.\n"
-        "• Cắm USB -> chạy:\n"
-        "  py -3.14 scripts/test_board_bench.py\n"
-        "  --role alice",
-        11, C_INK, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
+    _draw_text(p, QRectF(764, 100, 874, 26), "2. BOARD ĐỤC LỖ TRẠM ALICE (5V 2A · R1 10Ω · Q1 2N2222 E-B-C)", 14, QColor("#FFFFFF"), bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    _board_alice(p, 144)
+    _note_card(
+        p, 1372, 144, 266, 258, "TEST RIÊNG LASER ALICE TRƯỚC",
+        "• Để hở chân GPIO4 (chưa gắn Servo).\n• Nối chung GND ESP32 về (-) tụ C1A.\n• Kiểm tra 2N2222 đúng E-B-C:\n  Trái E (GND) · Giữa B (R3 1kΩ)\n  Phải C (dây Đen Laser).\n• Cắm 5V 2A trước, chưa cắm USB:\n  Laser PHẢI TẮT hoàn toàn.\n• Cắm USB rồi chạy:\n  py -3.14 scripts/test_board_bench.py\n  --role alice",
+        C_ALICE,
     )
     _draw_text(
-        p, QRectF(772, 428, 860, 56),
-        "Mẹo lắp hộp DT-7009C: Bẻ nằm ngang tụ C1A sát mặt board (cao < 14 mm), lót 2 lớp băng keo điện đáy vỏ sắt & 1 lớp dưới mặt hàn. "
-        "Chụp zoom 3x-5x soi không có cầu thiếc chạm giữa bus 5V và GND trước khi cấp nguồn.",
-        11.5, C_MUTED, wrap=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
+        p, QRectF(772, 408, 862, 44),
+        "Bẻ nằm ngang tụ C1A sát mặt board (cao < 14 mm), lót 2 lớp băng keo điện đáy vỏ sắt và 1 lớp dưới mặt hàn. "
+        "Soi zoom 3x-5x không có cầu thiếc giữa bus 5V và GND trước khi cấp nguồn.",
+        12, C_MUTED, wrap=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
     )
 
-    # Panel PHAI DUOI: Board duc lo Bob
+    # ---- Panel PHAI DUOI: board Bob ----
     p.setPen(QPen(C_BOB, 2.2))
     p.setBrush(QColor("#F6F8FF"))
-    p.drawRect(QRectF(750, 518, 902, 402))
-    p.fillRect(QRectF(750, 518, 902, 34), C_BOB)
-    _draw_text(p, QRectF(764, 522, 874, 26), "3. BOARD ĐỤC LỖ TRẠM BOB (~38x30 mm · 5V 1A + 2000µF · LM393 3V3)", 13.5, QColor("#FFFFFF"), bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-
-    p.setPen(QPen(QColor("#14532D"), 1.8))
-    p.setBrush(QColor("#1E6B3A"))
-    p.drawRect(QRectF(772, 570, 560, 268))
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor("#86EFAC"))
-    for gx in range(790, 1320, 22):
-        for gy in range(588, 826, 22):
-            p.drawEllipse(QPointF(gx, gy), 2.1, 2.1)
-
-    _draw_wire_with_hops(p, [(792, 654), (1180, 654)], C_RED_5V, 5.0, halo=False)
-    _draw_wire_with_hops(p, [(792, 698), (1296, 698)], C_GND, 5.0, halo=False)
-    _draw_pill_tag(p, 818, 640, "BUS 5V", C_RED_5V, w=58, h=17, size=9)
-    _draw_pill_tag(p, 810, 716, "BUS GND", C_GND, w=54, h=17, size=8.5)
-
-    _draw_box(p, 782, 584, 62, 50, QColor("#262B33"), QColor("#FFFFFF"), "J2\n5V 1A", "", QColor("#FFFFFF"), 1.5, 11)
-    _draw_box(p, 862, 584, 70, 50, QColor("#1D4ED8"), QColor("#FFFFFF"), "C1B_1\n1000µF", "", QColor("#FFFFFF"), 1.5, 11)
-    _draw_box(p, 946, 584, 70, 50, QColor("#1D4ED8"), QColor("#FFFFFF"), "C1B_2\n1000µF", "", QColor("#FFFFFF"), 1.5, 11)
-    _draw_box(p, 1034, 588, 48, 42, QColor("#F59E0B"), C_NAVY, "104\nC2B", "", C_NAVY, 1.5, 10.5)
-    _draw_box(p, 1188, 584, 126, 64, QColor("#1D4ED8"), QColor("#FFFFFF"), "LM393\nVCC·GND·DO[X]·AO", "", QColor("#FFFFFF"), 1.5, 10.5)
-
-    _draw_box(p, 792, 766, 266, 56, QColor("#141926"), QColor("#E2E8F0"), "ESP32-C3 Bob (USB-C trái)", "", QColor("#FFD43B"), 1.6, 11)
-    for lbl, px in alice_row:
-        _draw_dot(p, px, 766, QColor("#EAB308"), 4.2)
-        _draw_text(p, QRectF(px - 14, 771, 28, 14), lbl, 9, QColor("#FFFFFF"), bold=True, mono=True)
-    _draw_x_mark(p, 810, 748, 4.8)
-    _draw_wire_with_hops(p, [(842, 766), (842, 698)], C_GND, 3.0, halo=False)
-    _draw_solder_pad(p, 842, 698, 4.5)
-    _draw_wire_with_hops(p, [(874, 766), (874, 734), (1210, 734), (1210, 648)], C_3V3, 2.8, halo=False)
-    _draw_resistor(p, 906, 732, 34, 16, False, HARDWARE_SPEC["r2_bands"], "R2B\n220Ω", "right", QColor("#FFFFFF"))
-    _draw_wire_with_hops(p, [(1002, 766), (1002, 720), (1292, 720), (1292, 648)], C_ADC, 2.8, halo=False)
-    _draw_box(p, 1126, 668, 44, 34, QColor("#F59E0B"), C_NAVY, "104\nC3B", "", C_NAVY, 1.4, 9)
-    _draw_box(p, 1188, 668, 44, 34, QColor("#F59E0B"), C_NAVY, "104\nC4B", "", C_NAVY, 1.4, 9)
-
-    _draw_box(p, 1348, 570, 286, 268, QColor("#FFFFFF"), C_BOB, "", "", C_BOB, 1.6)
-    _draw_text(
-        p, QRectF(1362, 582, 258, 244),
-        "KIỂM TRA TRẠM BOB SAU KHI HÀN:\n\n"
-        "• C4B 104 nối song song VCC-GND\n"
-        "  ngay sát bo LM393.\n"
-        "• C3B 104 nối song song AO-GND\n"
-        "  (lồng ống co nhiệt né chân DO).\n"
-        "• Cấp 5V 1A + 2000µF: không kêu\n"
-        "  'tích... tích...'.\n"
-        "• Firmware v2.0 xoay mềm 4°/20 ms.\n"
-        "• Chạy tự kiểm tra:\n"
-        "  py -3.14 scripts/test_board_bench.py\n"
-        "  --role bob --selftest",
-        11, C_INK, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
+    p.drawRect(QRectF(750, 468, 902, 360))
+    p.fillRect(QRectF(750, 468, 902, 34), C_BOB)
+    _draw_text(p, QRectF(764, 472, 874, 26), "3. BOARD ĐỤC LỖ TRẠM BOB (5V 1A + 2000µF · LM393 cấp 3V3)", 14, QColor("#FFFFFF"), bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    _board_bob(p, 514)
+    _note_card(
+        p, 1372, 514, 266, 258, "KIỂM TRA TRẠM BOB SAU KHI HÀN",
+        "• C4B 104 song song VCC-GND\n  ngay sát bo LM393.\n• C3B 104 song song AO-GND\n  (lồng ống co nhiệt né chân DO).\n• Cấp 5V 1A + 2000µF: không kêu\n  'tích... tích...'.\n• Firmware v2.0 xoay mềm 4°/20 ms.\n• Chạy tự kiểm tra:\n  py -3.14 scripts/test_board_bench.py\n  --role bob --selftest",
+        C_BOB,
     )
     _draw_text(
-        p, QRectF(772, 850, 860, 56),
-        "Khi đặt ESP32-C3 nằm ngang (USB-C bên trái, ăng-ten đỏ bên phải): hàng trên trái -> phải là 5V, GND, 3V3, 4, 3, 2, 1, 0; "
+        p, QRectF(772, 780, 862, 44),
+        "ESP32-C3 đặt ngang (USB-C bên trái, ăng-ten đỏ bên phải): hàng trên trái -> phải là 5V, GND, 3V3, 4, 3, 2, 1, 0; "
         "hàng dưới trái -> phải là 5, 6, 7, 8, 9, 10, 20, 21.",
-        11.5, C_MUTED, wrap=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
+        12, C_MUTED, wrap=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
     )
 
     _draw_legend_bar(
