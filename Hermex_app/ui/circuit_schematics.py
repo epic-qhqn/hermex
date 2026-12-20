@@ -1399,21 +1399,15 @@ def _render_solder(p: QPainter) -> None:
             (C_3V3, "3V3 LDR (Bob)", False),
             (C_ADC, "GPIO1 AO (Bob)", False),
         ],
-        "Cầu cong = dây bắc ngang KHÔNG nối · Chấm bạc = điểm hàn nối · Kiểm tra cực tụ 1000µF (vạch trắng = GND) và chân 2N2222 (E-B-C).",
+        "Chấm bạc = điểm hàn nối · Kiểm tra cực tụ 1000µF (vạch trắng = GND) và chân 2N2222 (E-B-C).",
     )
 
 
-def render_schematic_pixmap(key: str, scale: float = 1.0) -> QPixmap:
-    """Ve so do vector thanh QPixmap do phan giai cao, sac net o moi muc zoom."""
-    eff = max(0.5, min(2.5, float(scale)))
-    pm = QPixmap(int(CANVAS_W * eff), int(CANVAS_H * eff))
-    pm.fill(C_BG)
-
-    p = QPainter(pm)
+def paint_schematic(p: QPainter, key: str) -> None:
+    """Ve truc tiep so do vector vao QPainter (he toa do 1680 x 940). Dung cho khung xem zoom: luon sac net."""
+    p.fillRect(QRectF(0, 0, CANVAS_W, CANVAS_H), C_BG)
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
-    p.scale(eff, eff)
-
     if key == "block":
         _render_block(p)
     elif key == "alice":
@@ -1423,5 +1417,15 @@ def render_schematic_pixmap(key: str, scale: float = 1.0) -> QPixmap:
     else:
         _render_solder(p)
 
+
+def render_schematic_pixmap(key: str, scale: float = 1.0) -> QPixmap:
+    """Ve so do vector thanh QPixmap do phan giai cao (dung de xuat PNG)."""
+    eff = max(0.25, min(4.0, float(scale)))
+    pm = QPixmap(int(CANVAS_W * eff), int(CANVAS_H * eff))
+    pm.fill(C_BG)
+
+    p = QPainter(pm)
+    p.scale(eff, eff)
+    paint_schematic(p, key)
     p.end()
     return pm
