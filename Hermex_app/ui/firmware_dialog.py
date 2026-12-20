@@ -30,6 +30,7 @@ from ..core.esp32_flasher import (
 )
 from ..core.sound_fx import SFX
 from .pixel_sprites import get_icon
+from .ux_tour import SpotlightTourOverlay
 
 
 class Esp32FlasherDialog(QDialog):
@@ -43,8 +44,9 @@ class Esp32FlasherDialog(QDialog):
         self._flash_worker: Optional[FirmwareFlashWorker] = None
         self._drv_worker: Optional[DriverInstallWorker] = None
 
-        self.setWindowTitle("Nạp mạch & Driver ESP32-C3")
-        self.resize(780, 600)
+        self._tour: Optional[SpotlightTourOverlay] = None
+        self.setWindowTitle("Cài mạch ESP32")
+        self.resize(780, 620)
         self._build_ui()
         self._refresh_all()
 
@@ -53,18 +55,32 @@ class Esp32FlasherDialog(QDialog):
         root.setContentsMargins(12, 10, 12, 10)
         root.setSpacing(8)
 
-        tabs = QTabWidget()
-        tabs.setObjectName("WorkspaceTabs")
-        tabs.addTab(self._build_flash_tab(), get_icon("bolt"), "Nạp Firmware")
-        tabs.addTab(self._build_driver_tab(), get_icon("gear"), "Driver USB && Thiết bị")
-        root.addWidget(tabs, stretch=1)
+        intro = QLabel(
+            "Chỉ cần làm 1 lần khi mới lắp mạch ESP32 hoặc có bản cập nhật mới. "
+            "Cắm cáp USB vào máy, chọn Alice hoặc Bob rồi bấm Cài."
+        )
+        intro.setWordWrap(True)
+        intro.setStyleSheet(
+            "background: #FFF9DB; color: #080B33; border: 1.5px solid #080B33; "
+            "padding: 6px 8px; font-size: 11.5px; font-weight: 700;"
+        )
+        root.addWidget(intro)
+
+        self._tabs = QTabWidget()
+        self._tabs.setObjectName("WorkspaceTabs")
+        self._tabs.addTab(self._build_flash_tab(), get_icon("bolt"), "Cài chương trình")
+        self._tabs.addTab(self._build_driver_tab(), get_icon("gear"), "Cài Driver USB")
+        root.addWidget(self._tabs, stretch=1)
 
         foot = QHBoxLayout()
-        btn_refresh = QPushButton("Quét lại cổng && công cụ")
+        btn_refresh = QPushButton("Tìm lại mạch")
         btn_refresh.clicked.connect(self._refresh_all)
+        self.btn_help = QPushButton("Hướng dẫn")
+        self.btn_help.clicked.connect(self._start_tour)
         btn_close = QPushButton("Đóng")
         btn_close.clicked.connect(self.accept)
         foot.addWidget(btn_refresh)
+        foot.addWidget(self.btn_help)
         foot.addStretch(1)
         foot.addWidget(btn_close)
         root.addLayout(foot)
@@ -76,7 +92,8 @@ class Esp32FlasherDialog(QDialog):
         lay.setSpacing(8)
 
         # 1. Chon tram & thong tin ma nguon goc (Single Source of Truth)
-        c1 = QFrame()
+        self.c1_card = QFrame()
+        c1 = self.c1_card
         c1.setObjectName("LightCard")
         l1 = QVBoxLayout(c1)
         l1.setContentsMargins(10, 8, 10, 8)
@@ -112,8 +129,8 @@ class Esp32FlasherDialog(QDialog):
         row_com.addWidget(self.com_combo, stretch=1)
         row_com.addWidget(QLabel("Kiểu nạp:"))
         self.method_combo = QComboBox()
-        self.method_combo.addItem("Từ mã nguồn .ino (tự cập nhật khi sửa)", "arduino_cli")
-        self.method_combo.addItem("Nạp nhanh file .bin (esptool)", "esptool_bin")
+        self.method_combo.addItem("Cài trực tiếp từ mã nguồn (khuyên dùng)", "arduino_cli")
+        self.method_combo.addItem("Cài nhanh bằng file .bin", "esptool_bin")
         self.method_combo.currentIndexChanged.connect(self._on_method_changed)
         row_com.addWidget(self.method_combo, stretch=1)
         l1.addLayout(row_com)
@@ -133,7 +150,8 @@ class Esp32FlasherDialog(QDialog):
         lay.addWidget(c1)
 
         # 3. Trang thai cong cu + Nut thao tac chinh
-        c2 = QFrame()
+        self.c2_card = QFrame()
+        c2 = self.c2_card
         c2.setObjectName("SoftBox")
         l2 = QVBoxLayout(c2)
         l2.setContentsMargins(10, 8, 10, 8)
@@ -145,11 +163,11 @@ class Esp32FlasherDialog(QDialog):
         l2.addWidget(self.tool_status_lbl)
 
         act_row = QHBoxLayout()
-        self.btn_setup_tools = QPushButton("Tải công cụ nạp (Arduino CLI)")
+        self.btn_setup_tools = QPushButton("Tải công cụ cài")
         self.btn_setup_tools.setObjectName("SoftCobaltBtn")
         self.btn_setup_tools.clicked.connect(self._run_setup_tools)
 
-        self.btn_flash = QPushButton("Nạp vào ESP32-C3")
+        self.btn_flash = QPushButton("Cài vào mạch")
         self.btn_flash.setIcon(get_icon("bolt"))
         self.btn_flash.setObjectName("PrimaryBtn")
         self.btn_flash.clicked.connect(self._run_flash)
@@ -205,7 +223,7 @@ class Esp32FlasherDialog(QDialog):
         dl = QVBoxLayout(dev_card)
         dl.setContentsMargins(10, 8, 10, 8)
         dl.setSpacing(6)
-        hdr = QLabel("THIẾT BỊ USB-SERIAL ĐANG KẾT NỐI")
+        hdr = QLabel("Thiết bị USB đang cắm vào máy")
         hdr.setObjectName("SidebarHeading")
         dl.addWidget(hdr)
         self.dev_summary = QPlainTextEdit()
@@ -218,13 +236,13 @@ class Esp32FlasherDialog(QDialog):
         dl.addWidget(self.dev_summary)
 
         btn_row = QHBoxLayout()
-        btn_ch = QPushButton("Cài Driver CH340 / CH343")
+        btn_ch = QPushButton("Cài CH340 / CH343")
         btn_ch.setObjectName("SoftCobaltBtn")
         btn_ch.clicked.connect(lambda: self._run_driver_install("ch340"))
-        btn_cp = QPushButton("Cài Driver CP2102")
+        btn_cp = QPushButton("Cài CP2102")
         btn_cp.setObjectName("SoftCobaltBtn")
         btn_cp.clicked.connect(lambda: self._run_driver_install("cp2102"))
-        btn_esp = QPushButton("Cài esptool (Python)")
+        btn_esp = QPushButton("Cài esptool")
         btn_esp.clicked.connect(lambda: self._run_driver_install("esptool"))
         btn_row.addWidget(btn_ch, stretch=1)
         btn_row.addWidget(btn_cp, stretch=1)
@@ -282,7 +300,7 @@ class Esp32FlasherDialog(QDialog):
             f"Công cụ nạp: Arduino CLI [{cli_txt}] · Core ESP32 [{core_txt}] · ESP32Servo [{lib_txt}] · esptool [{esp_txt}]"
         )
         ready_cli = tc["arduino_cli_ok"] and tc["esp32_core_ok"] and tc["servo_lib_ok"]
-        self.btn_setup_tools.setText("Cập nhật công cụ nạp" if ready_cli else "Tải công cụ nạp (1 chạm)")
+        self.btn_setup_tools.setText("Cập nhật công cụ" if ready_cli else "Tải công cụ cài")
 
         scan = scan_usb_serial_devices()
         self.native_note_lbl.setText(scan["native_usb_note"])
@@ -372,6 +390,38 @@ class Esp32FlasherDialog(QDialog):
         self.drv_log.appendPlainText(f"\n=== {msg} ===")
         SFX.play("green_ok" if ok else "red_alarm")
         self._refresh_all()
+
+    def _start_tour(self):
+        SFX.play("click")
+        self._tabs.setCurrentIndex(0)
+        if self._tour is not None:
+            self._tour.hide()
+            self._tour.deleteLater()
+            self._tour = None
+        steps = [
+            (
+                lambda: self.c1_card,
+                "Bước 1: Chọn mạch và cổng USB",
+                "Chọn đúng Trạm Alice hoặc Trạm Bob, rồi chọn cổng COM vừa xuất hiện khi cắm dây USB.",
+            ),
+            (
+                lambda: self.c2_card,
+                "Bước 2: Bấm Cài vào mạch",
+                "Lần đầu có thể cần bấm Tải công cụ cài trước. Sau đó bấm Cài vào mạch rồi chờ thanh tiến độ chạy xong.",
+            ),
+            (
+                lambda: self.log_box,
+                "Nếu máy chưa nhận mạch",
+                "Xem thông báo ở khung này. Nếu không thấy cổng COM nào, hãy sang tab Cài Driver USB để cài thêm trình điều khiển.",
+            ),
+        ]
+        self._tour = SpotlightTourOverlay(self, steps)
+        self._tour.start()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self._tour is not None and self._tour.isVisible():
+            self._tour.sync_geometry()
 
     def closeEvent(self, event):
         for w in (self._setup_worker, self._flash_worker, self._drv_worker):

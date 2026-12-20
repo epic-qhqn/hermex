@@ -425,16 +425,16 @@ class StemMiniLabDialog(QDialog):
         grid = QGridLayout()
         grid.setSpacing(6)
         left_lbl = QLabel(
-            "Laser đỏ HERMEX (cổ điển)\n"
-            "- Chùm nhiều photon cùng lúc, dễ quan sát.\n"
-            "- Minh họa đúng quy tắc góc BB84 và Malus."
+            "Tia laser đỏ trên bàn\n"
+            "- Gồm rất nhiều hạt sáng đi cùng lúc nên dễ nhìn.\n"
+            "- Đủ để bạn hiểu đúng cách xoay kính và lọc khóa BB84."
         )
         left_lbl.setWordWrap(True)
         left_lbl.setStyleSheet("background: #EEF1FC; color: #080B33; border: 1.5px solid #080B33; padding: 6px; font-size: 11px;")
         right_lbl = QLabel(
-            "Nguồn photon đơn (QKD thực thụ)\n"
-            "- Phát từng hạt đơn lẻ, không thể tách bớt tia.\n"
-            "- Chặn đứng cả kiểu nghe lén rút rất ít ánh sáng."
+            "Nguồn photon đơn ngoài thực tế\n"
+            "- Phát từng hạt ánh sáng riêng lẻ, không chia đôi được.\n"
+            "- Ngăn luôn cách nghe lén tách một phần nhỏ ánh sáng."
         )
         right_lbl.setWordWrap(True)
         right_lbl.setStyleSheet("background: #FFF9DB; color: #080B33; border: 1.5px solid #080B33; padding: 6px; font-size: 11px;")
@@ -448,14 +448,14 @@ class StemMiniLabDialog(QDialog):
             d = abs(a - b)
             pct = (math.cos(math.radians(d)) ** 2) * 100.0
             viz.set_angles(a, b)
-            lbl_a.setText(f"Góc kính Alice (θA): {a}°")
-            lbl_b.setText(f"Góc kính Bob (θB): {b}°")
+            lbl_a.setText(f"Góc kính Alice: {a}°")
+            lbl_b.setText(f"Góc kính Bob: {b}°")
             verdict = (
-                "ĐỌC CHẮC BIT 0 (trùng góc)"
+                "Chắc chắn là bit 0 (cùng hướng)"
                 if pct >= 85
-                else ("ĐỌC CHẮC BIT 1 (vuông góc)" if pct <= 15 else "TRẠNG THÁI CHỒNG CHẬP 50/50 -> SIFTING BỎ")
+                else ("Chắc chắn là bit 1 (vuông góc)" if pct <= 15 else "Nửa sáng nửa tối 50/50 - hai bên sẽ bỏ lượt này")
             )
-            res.setText(f"Δθ = {d}°  |  I / I₀ = cos²({d}°) = {pct:.1f}%  ->  {verdict}")
+            res.setText(f"Lệch {d}°  |  Qua kính: cos²({d}°) = {pct:.1f}%  ->  {verdict}")
 
         sl_a.valueChanged.connect(_upd)
         sl_b.valueChanged.connect(_upd)
@@ -490,7 +490,7 @@ class StemMiniLabDialog(QDialog):
         )
 
         p_row = QHBoxLayout()
-        for t, v in (("0°", 0), ("22,5° (Điểm mù!)", 225), ("45°", 450), ("67,5°", 675), ("90°", 900)):
+        for t, v in (("0°", 0), ("22,5° (khéo nhất)", 225), ("45°", 450), ("67,5°", 675), ("90°", 900)):
             b = QPushButton(t)
             b.clicked.connect(lambda _=False, val=v: sl_e.setValue(val))
             p_row.addWidget(b)
@@ -507,7 +507,7 @@ class StemMiniLabDialog(QDialog):
         el = QVBoxLayout(exp_box)
         el.setContentsMargins(10, 8, 10, 8)
         el.setSpacing(5)
-        eh = QLabel("Đối chiếu thực nghiệm thật trên mô hình HERMEX (Phụ lục IIIa)")
+        eh = QLabel("Số liệu đo thực tế trên mô hình HERMEX")
         eh.setStyleSheet("font-weight: 800; font-size: 12px; color: #080B33;")
         el.addWidget(eh)
 
@@ -554,16 +554,15 @@ class StemMiniLabDialog(QDialog):
             lc = (math.cos(math.radians(45.0 - deg)) ** 4) * 100.0
             avg_l = (lp + lc) / 2.0
             curve.set_state(deg, self._t_l_pct)
-            lbl_e.setText(f"Góc kính nghe lén Eve (θE): {deg:.1f}°")
+            lbl_e.setText(f"Góc kính Eve đang đặt: {deg:.1f}°")
             verdict = (
-                f"PHÁT HIỆN NGHE LÉN (ĐÈN ĐỎ) - L = {avg_l:.1f}% < ngưỡng {self._t_l_pct:.0f}%"
+                f"Bị phát hiện (Đèn Đỏ) - tia tối hơn ngưỡng {self._t_l_pct:.0f}%"
                 if avg_l < self._t_l_pct
-                else f"Tia vẫn tương đối sáng (L = {avg_l:.1f}%) nhưng gây sai lệch cơ sở đối nghịch"
+                else f"Tia còn khá sáng ({avg_l:.1f}%) nhưng sẽ làm lệch hướng đối nghịch"
             )
             out.setText(
-                f"Cơ sở + (0°): L ≈ cos⁴({deg:.1f}°) = {lp:.1f}%  |  "
-                f"Cơ sở × (45°): L ≈ cos⁴({abs(45.0 - deg):.1f}°) = {lc:.1f}%\n"
-                f"Trung bình L ≈ {avg_l:.1f}%  ->  {verdict}"
+                f"Kiểu thẳng (+): {lp:.1f}%  |  Kiểu chéo (×): {lc:.1f}%\n"
+                f"Trung bình còn {avg_l:.1f}%  ->  {verdict}"
             )
 
         sl_e.valueChanged.connect(_upd)
@@ -620,7 +619,7 @@ class StemMiniLabDialog(QDialog):
         ql.setSpacing(6)
 
         q_hdr_row = QHBoxLayout()
-        q_hdr = QLabel("Thử đoán nhanh (đoán trước khi thử trên sa bàn!)")
+        q_hdr = QLabel("Đoán thử trước khi bấm trên sa bàn")
         q_hdr.setStyleSheet("font-weight: 800; font-size: 12.5px; color: #080B33;")
         q_idx_lbl = QLabel("")
         q_idx_lbl.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-weight: 800; color: #1F2FBF;")
@@ -686,7 +685,7 @@ class StemMiniLabDialog(QDialog):
                     ob.setStyleSheet("background: #FF2E55; color: #FFFFFF; border: 2px solid #080B33; padding: 6px 8px; font-size: 11px; font-weight: 800;")
                 else:
                     ob.setStyleSheet("background: #EEF1FC; color: #6B7280; border: 1px solid #C5CCF0; padding: 6px 8px; font-size: 11px;")
-            prefix = "Chính xác! " if ok else "Chưa đúng rồi! "
+            prefix = "Đúng rồi! " if ok else "Chưa trúng rồi. "
             q_fb.setText(prefix + str(item["explain"]))
             q_fb.setStyleSheet(
                 f"background: {'#E6FCF5' if ok else '#FFF9DB'}; color: #080B33; "
@@ -714,14 +713,14 @@ class StemMiniLabDialog(QDialog):
         lay.setContentsMargins(12, 12, 12, 12)
         lay.setSpacing(8)
         items = [
-            ("green_secure_msg", "1. Tạo khóa Xanh & gửi tin mật AES-256-GCM", "clean"),
-            ("yellow_obstacle", "2. Thử vật cản che tia -> Đèn Vàng (không báo nhầm Eve)", "obstacle"),
-            ("red_eve_45", "3. Thử kính Eve 45° -> QBER tăng vọt, hủy khóa", "eve_45"),
-            ("red_eve_22_5", "4. Thử góc điểm mù Eve 22,5° -> bắt bằng độ sáng L", "eve_22.5"),
-            ("control_plastic", "5. Nhóm đối chứng: Tấm nhựa trong suốt -> vẫn Đèn Xanh", "plastic"),
+            ("green_secure_msg", "1. Tạo khóa Xanh và gửi thử một tin nhắn bí mật", "clean"),
+            ("yellow_obstacle", "2. Thử che tia -> máy báo Vàng, không nhầm sang Eve", "obstacle"),
+            ("red_eve_45", "3. Thử kính Eve 45° -> lỗi tăng vọt, khóa bị hủy", "eve_45"),
+            ("red_eve_22_5", "4. Thử góc khéo 22,5° -> bị bắt nhờ độ sáng giảm", "eve_22.5"),
+            ("control_plastic", "5. Đặt tấm nhựa trong suốt -> đèn vẫn Xanh bình thường", "plastic"),
         ]
         done_n = sum(1 for k, _, _ in items[:4] if self._completed.get(k))
-        hdr = QLabel(f"Tiến độ thực hành STEM: {done_n} / 4 thử thách chính đã hoàn thành (kèm 1 đối chứng)")
+        hdr = QLabel(f"Bạn đã hoàn thành {done_n}/4 thử thách (thêm 1 lượt thử nhựa trong)")
         hdr.setStyleSheet("font-size: 13px; font-weight: 800; color: #080B33;")
         lay.addWidget(hdr)
 

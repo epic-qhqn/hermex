@@ -167,10 +167,10 @@ def classify_channel(
 ) -> Tuple[str, str]:
     """Phan loai 3 trang thai: YELLOW (vat can), RED (bat thuong/Eve), GREEN (an toan)."""
     if (blocked_ratio_all >= t_block_ratio and mean_l_bit0 < 0.40) or mean_l_bit0 < t_block_l:
-        return "YELLOW", "VÀNG - Mất tín hiệu / Vật cản che tia"
+        return "YELLOW", "VÀNG - Có vật che ngang tia sáng"
     if qber_percent > t_q or mean_l_bit0 < t_l:
-        return "RED", "ĐỎ - Bất thường phân cực (nghi ngờ Eve) · Đã hủy khóa"
-    return "GREEN", "XANH - Kênh truyền an toàn · Khóa sẵn sàng"
+        return "RED", "ĐỎ - Nghi có người nghe lén · Đã hủy khóa"
+    return "GREEN", "XANH - Đường truyền sạch · Đã có khóa"
 
 
 def identify_channel_case(
@@ -183,43 +183,43 @@ def identify_channel_case(
     i_dark_session: Optional[float] = None,
     calib: Optional[dict] = None,
 ) -> Dict[str, str]:
-    """Phan tich nguyen nhan chi tiet, than thien cho hoc sinh & nguoi thuyet trinh."""
+    """Phan tich nguyen nhan tu nhien, de hieu cho hoc sinh va nguoi moi dung."""
     if status == "GREEN":
         if calib is None:
             return {
                 "code": "GREEN_NOCAL",
-                "title": "XANH - Kênh an toàn (chế độ dự phòng)",
-                "hint": "Đã tạo khóa bí mật thành công! Khuyên mở Trợ lý Hiệu chuẩn (~6s) để độ chính xác cao nhất trong phòng học.",
+                "title": "XANH - Đường truyền sạch (chưa đo phòng)",
+                "hint": "Đã tạo khóa xong. Bạn nên bấm Đo ánh sáng để máy nhận diện chuẩn hơn trong phòng này.",
             }
         return {
             "code": "GREEN_OK",
-            "title": "XANH - Kênh truyền an toàn",
-            "hint": "Tỷ lệ lỗi QBER thấp và độ sáng L đạt chuẩn. Khóa AES-256-GCM đã sẵn sàng để nhắn tin & gửi tệp mật!",
+            "title": "XANH - Đường truyền sạch",
+            "hint": "Lỗi đọc bit thấp và tia sáng rõ. Đã tạo xong khóa, bạn có thể sang tab Nhắn tin thử gửi tin mật.",
         }
     if status == "YELLOW":
         return {
             "code": "YELLOW_OBSTACLE",
-            "title": "VÀNG - Vật cản che ngang tia sáng",
+            "title": "VÀNG - Tia sáng bị che ngang",
             "hint": (
-                f"Ánh sáng tụt sâu (L = {mean_l * 100:.0f}%, mất tia {blocked_ratio * 100:.0f}%). "
-                "Hệ thống nhận diện đây là vật cản vô tình (tay/giấy) chứ không phải kính nghe lén Eve - hãy bỏ vật cản và chạy lại."
+                f"Ánh sáng tụt gần hết (còn {mean_l * 100:.0f}%, mất tia {blocked_ratio * 100:.0f}%), giống lúc có tay hay tờ giấy chắn ngang. "
+                "Đây không phải kẻ nghe lén, bỏ vật cản ra là chạy lại được."
             ),
         }
     if qber <= t_q and mean_l < t_l:
         return {
             "code": "RED_EVE_22_5",
-            "title": "ĐỎ - Phát hiện Eve tại góc điểm mù (~22,5°)",
+            "title": "ĐỎ - Phát hiện người nghe lén ở góc khéo (~22,5°)",
             "hint": (
-                f"Dù QBER còn thấp ({qber:.1f}% ≤ {t_q:.1f}%), nhưng mức sáng L giảm còn {mean_l * 100:.0f}% < {t_l * 100:.0f}% "
-                "(do định luật Malus 2 lần: cos⁴(22,5°) ≈ 73%). Đã hủy khóa và chặn gửi tin mật!"
+                f"Lỗi đọc bit vẫn thấp ({qber:.1f}%), nhưng độ sáng giảm rõ còn {mean_l * 100:.0f}% (dưới mức {t_l * 100:.0f}%). "
+                "Máy vẫn phát hiện ra vì tia đi qua thêm một tấm kính nữa và đã hủy khóa."
             ),
         }
     return {
         "code": "RED_EVE_POL",
-        "title": "ĐỎ - Phát hiện bất thường phân cực (nghi ngờ Eve)",
+        "title": "ĐỎ - Tia sáng bị bẻ lệch hướng (nghi có Eve)",
         "hint": (
-            f"QBER tăng cao ({qber:.1f}% > {t_q:.1f}%) hoặc sáng L = {mean_l * 100:.0f}%. "
-            "Tia sáng bị thay đổi góc phân cực trên đường truyền - đã hủy khóa ngay lập tức!"
+            f"Tỉ lệ lỗi tăng cao ({qber:.1f}%, mức sáng {mean_l * 100:.0f}%). "
+            "Có dấu hiệu bị đặt kính nghe lén nên máy đã hủy khóa để tránh lộ tin."
         ),
     }
 

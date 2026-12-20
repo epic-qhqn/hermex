@@ -609,11 +609,11 @@ class OpticalBench2DWidget(QWidget):
 
             p.setFont(QFont("JetBrains Mono", 7, QFont.Weight.Bold))
             p.setPen(QColor(255, 143, 163, 190))
-            lbl_a = "HỘP ALICE · DT-7009C #1 · ESP32 (GPIO3/4)" if w >= 720 else "HỘP ALICE · DT-7009C #1"
+            lbl_a = "ALICE · Phát tia"
             p.drawText(QRectF(alice_box.x() + 6, box_top + 4, alice_box.width() - 12, 14), Qt.AlignmentFlag.AlignLeft, lbl_a)
 
             p.setPen(QColor(147, 197, 253, 200))
-            lbl_b = "HỘP BOB · DT-7009C #2 · ESP32 (GPIO1/4)" if w >= 720 else "HỘP BOB · DT-7009C #2"
+            lbl_b = "BOB · Nhận tia"
             p.drawText(QRectF(bob_box.x() + 6, box_top + 4, bob_box.width() - 12, 14), Qt.AlignmentFlag.AlignRight, lbl_b)
 
             # Kenh mang co dien Wi-Fi / LAN noi ngang phia tren 2 hop (tach biet voi tia quang!)
@@ -625,7 +625,7 @@ class OpticalBench2DWidget(QWidget):
                 p.drawLine(QPointF(lan_x1, lan_y), QPointF(lan_x2, lan_y))
                 p.setFont(QFont("Be Vietnam Pro", 7, QFont.Weight.Bold))
                 p.setPen(QColor(255, 212, 59, 210))
-                p.drawText(QRectF(lan_x1 - 24, lan_y + 3, (lan_x2 - lan_x1) + 48, 14), Qt.AlignmentFlag.AlignCenter, "Wi-Fi / LAN (chỉ gửi cơ sở)")
+                p.drawText(QRectF(lan_x1 - 24, lan_y + 3, (lan_x2 - lan_x1) + 48, 14), Qt.AlignmentFlag.AlignCenter, "Wi-Fi (chỉ báo kiểu kính)")
 
         p.end()
         self._bg_cache = pm
@@ -645,7 +645,7 @@ class OpticalBench2DWidget(QWidget):
             hud_l = f"ALICE {a_b} ({int(round(a_deg))}°)  |  BOB {b_b} ({int(round(b_deg))}°)  ->  {'TRÙNG' if match else 'LỆCH'}"
             col_l = "#00E5A8" if match else "#FFD43B"
         else:
-            hud_l = "CƠ SỞ BB84: + (0°/90°) · × (45°/135°)"
+            hud_l = "2 kiểu kính: Thẳng (+) · Chéo (×)"
             col_l = "#9AA6E0"
 
         lw = min(w * 0.48, 290.0)
@@ -665,7 +665,7 @@ class OpticalBench2DWidget(QWidget):
 
         if self._channel_item == "obstacle" or self._channel_state == "YELLOW":
             malus_pct = 0.0
-            m_lbl = "MALUS: BỊ CHE (0%)"
+            m_lbl = "Tia bị che (0%)"
             m_col = "#FFD43B"
         elif self._channel_item.startswith("eve_"):
             try:
@@ -673,12 +673,12 @@ class OpticalBench2DWidget(QWidget):
             except Exception:
                 ed = 22.5
             malus_pct = (math.cos(math.radians(ed)) ** 4 + math.cos(math.radians(abs(45.0 - ed))) ** 4) * 50.0
-            m_lbl = f"MALUS 2 LẦN: ~{malus_pct:.0f}%"
+            m_lbl = f"Qua 2 lớp kính: ~{malus_pct:.0f}%"
             m_col = "#FF6B86"
         else:
             da = abs(self._cur_alice_deg - self._cur_bob_deg)
             malus_pct = (math.cos(math.radians(da)) ** 2) * 100.0
-            m_lbl = f"MALUS cos²({da:.0f}°) = {malus_pct:.0f}%"
+            m_lbl = f"Sáng qua kính: {malus_pct:.0f}%"
             m_col = "#00E5A8" if malus_pct >= 75 else "#FFD43B"
 
         p.setPen(QColor(m_col))
@@ -998,7 +998,7 @@ class OpticalBench2DWidget(QWidget):
             if w >= 560:
                 p.setFont(QFont("Be Vietnam Pro", 7, QFont.Weight.Bold))
                 p.setPen(QColor("#9AA6E0"))
-                p.drawText(QRectF(22, by - 2, 160, 12), Qt.AlignmentFlag.AlignLeft, "Sifting: Xanh giữ · Xám bỏ")
+                p.drawText(QRectF(22, by - 2, 175, 12), Qt.AlignmentFlag.AlignLeft, "Lọc khóa: Xanh giữ · Xám bỏ")
 
         # Bieu do song ADC mini (ADC_dark vs ADC_light) o goc duoi phai (D2)
         if not self._game_mode and self._adc_pairs and h >= 225 and w >= 660:

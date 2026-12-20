@@ -867,6 +867,34 @@ class TestHermexV3(unittest.TestCase):
             # 5. Sau ket qua co goi y thu tinh huong tiep theo
             self.assertIn("Đã thử 1/4", win.result_title.text())
             self.assertIn("thử tiếp", win.result_title.text())
+
+            # 6. Nut '?' tren thanh tren cung mo huong dan dung theo tung tab (Tao khoa / Choi game / Nhan tin)
+            for tab_idx in (0, 1, 2):
+                win.tabs.setCurrentIndex(tab_idx)
+                win.btn_help_tour.click()
+                QCoreApplication.processEvents()
+                self.assertIsNotNone(win._tour)
+                self.assertTrue(win._tour.isVisible())
+                win._tour.btn_skip.click()
+
+            # 7. Hop thoai Chinh cam bien & Cai mach ESP32 deu co nut Huong dan & ten nut gon
+            from Hermex_app.ui.calibration_wizard import CalibrationWizardDialog
+            from Hermex_app.ui.firmware_dialog import Esp32FlasherDialog
+
+            for dlg in (CalibrationWizardDialog(win.ctrl, win), Esp32FlasherDialog("Alice", "", win)):
+                dlg.show()
+                QCoreApplication.processEvents()
+                self.assertTrue(hasattr(dlg, "btn_help"))
+                for b in dlg.findChildren(QPushButton):
+                    txt = b.text().replace("&&", "&")
+                    self.assertLessEqual(len(txt), 22, f"Ten nut trong dialog qua dai: {txt!r}")
+                dlg.btn_help.click()
+                QCoreApplication.processEvents()
+                self.assertIsNotNone(dlg._tour)
+                self.assertTrue(dlg._tour.isVisible())
+                dlg._tour.btn_skip.click()
+                dlg.close()
+
             win.close()
         finally:
             if os.path.isfile(settings_tmp):

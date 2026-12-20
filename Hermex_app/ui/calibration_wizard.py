@@ -29,6 +29,7 @@ from ..core.hardware import DarkMeasureWorker, LiveLdrMonitorWorker, QuickHwTest
 from ..core.protocol_session import HermexSessionController
 from ..core.qkd_engine import DEFAULT_T_BLOCK, DEFAULT_T_L, DEFAULT_T_Q, DEFAULT_WAIT_MS
 from ..core.sound_fx import SFX
+from .ux_tour import SpotlightTourOverlay
 
 
 class LiveLdrSparkline(QWidget):
@@ -73,12 +74,12 @@ class LiveLdrSparkline(QWidget):
             p.setPen(QPen(QColor("#FFD43B"), 1.5, Qt.PenStyle.DashLine))
             p.drawLine(QPointF(38, yd), QPointF(w - 8, yd))
             p.setPen(QColor("#FFD43B"))
-            p.drawText(QRectF(w - 115, max(2, yd - 15), 108, 14), Qt.AlignmentFlag.AlignRight, f"Nền tối {self._dark_ref:.0f}")
+            p.drawText(QRectF(w - 115, max(2, yd - 15), 108, 14), Qt.AlignmentFlag.AlignRight, f"Mức tối {self._dark_ref:.0f}")
 
         if len(self._buf) < 2:
             p.setFont(QFont("Be Vietnam Pro", 9))
             p.setPen(QColor("#94A3B8"))
-            p.drawText(QRectF(0, 0, w, h), Qt.AlignmentFlag.AlignCenter, "Bấm 'Xem cảm biến' để theo dõi sóng ánh sáng trực tiếp")
+            p.drawText(QRectF(0, 0, w, h), Qt.AlignmentFlag.AlignCenter, "Bấm 'Xem trực tiếp' để theo dõi mức sáng")
             p.end()
             return
 
@@ -118,8 +119,9 @@ class CalibrationWizardDialog(QDialog):
         self._hw_test_worker: Optional[QuickHwTestWorker] = None
         self._suggested_profile: str = "hall"
 
-        self.setWindowTitle("Cảm biến & Phần cứng")
-        self.resize(740, 590)
+        self._tour: Optional[SpotlightTourOverlay] = None
+        self.setWindowTitle("Chỉnh cảm biến & phần cứng")
+        self.resize(760, 615)
         self._build_ui()
         self._load_current_values()
         self._refresh_analysis()
@@ -135,22 +137,36 @@ class CalibrationWizardDialog(QDialog):
         root.setContentsMargins(12, 10, 12, 10)
         root.setSpacing(8)
 
-        tabs = QTabWidget()
-        tabs.setObjectName("WorkspaceTabs")
-        tabs.addTab(self._build_sensor_tab(), "Cảm biến sáng")
-        tabs.addTab(self._build_servo_laser_tab(), "Servo && Laser")
-        root.addWidget(tabs, stretch=1)
+        intro = QLabel(
+            "Chỉ cần chỉnh ở đây khi bạn dùng mạch ESP32 thật hoặc ánh sáng phòng thay đổi mạnh. "
+            "Đang chạy mô phỏng thì cứ giữ mặc định là ổn."
+        )
+        intro.setWordWrap(True)
+        intro.setStyleSheet(
+            "background: #FFF9DB; color: #080B33; border: 1.5px solid #080B33; "
+            "padding: 6px 8px; font-size: 11.5px; font-weight: 700;"
+        )
+        root.addWidget(intro)
+
+        self._tabs = QTabWidget()
+        self._tabs.setObjectName("WorkspaceTabs")
+        self._tabs.addTab(self._build_sensor_tab(), "Cảm biến sáng")
+        self._tabs.addTab(self._build_servo_laser_tab(), "Góc xoay && Laser")
+        root.addWidget(self._tabs, stretch=1)
 
         foot = QHBoxLayout()
         foot.setSpacing(8)
         btn_def = QPushButton("Mặc định")
         btn_def.clicked.connect(self._reset_defaults)
+        self.btn_help = QPushButton("Hướng dẫn")
+        self.btn_help.clicked.connect(self._start_tour)
         btn_save = QPushButton("Lưu")
         btn_save.setObjectName("PrimaryBtn")
         btn_save.clicked.connect(self._save_and_apply)
         btn_close = QPushButton("Đóng")
         btn_close.clicked.connect(self.accept)
         foot.addWidget(btn_def)
+        foot.addWidget(self.btn_help)
         foot.addStretch(1)
         foot.addWidget(btn_save)
         foot.addWidget(btn_close)
@@ -163,17 +179,18 @@ class CalibrationWizardDialog(QDialog):
         lay.setSpacing(8)
 
         # 1. Dong ho song LM393
-        c1 = QFrame()
+        self.c1_card = QFrame()
+        c1 = self.c1_card
         c1.setObjectName("LightCard")
         c1l = QVBoxLayout(c1)
         c1l.setContentsMargins(10, 8, 10, 8)
         c1l.setSpacing(6)
         r1 = QHBoxLayout()
-        t1 = QLabel("Sóng ánh sáng cảm biến LM393")
+        t1 = QLabel("Mức sáng cảm biến đang đo")
         t1.setObjectName("SidebarHeading")
         self.adc_big = QLabel("ADC: -")
         self.adc_big.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 13px; font-weight: 800; color: #1F2FBF;")
-        self.live_btn = QPushButton("Xem cảm biến")
+        self.live_btn = QPushButton("Xem trực tiếp")
         self.live_btn.setObjectName("SoftCobaltBtn")
         self.live_btn.setCheckable(True)
         self.live_btn.clicked.connect(self._toggle_live_meter)
@@ -188,18 +205,19 @@ class CalibrationWizardDialog(QDialog):
         # 2. Do nen toi & Quet 2 tram
         mid = QHBoxLayout()
         mid.setSpacing(8)
-        c2 = QFrame()
+        self.c2_card = QFrame()
+        c2 = self.c2_card
         c2.setObjectName("SoftBox")
         l2 = QVBoxLayout(c2)
         l2.setContentsMargins(10, 8, 10, 8)
         l2.setSpacing(5)
-        self.dark_status_lbl = QLabel(f"Nền tối hiện tại: {self.ctrl.i_dark_session:.0f} ADC")
+        self.dark_status_lbl = QLabel(f"Mức tối hiện tại: {self.ctrl.i_dark_session:.0f}")
         self.dark_status_lbl.setStyleSheet("font-weight: 800; color: #080B33;")
         self.dark_prog = QProgressBar()
         self.dark_prog.setObjectName("LaserProgress")
         self.dark_prog.setValue(0)
         self.dark_prog.setFormat("Sẵn sàng")
-        self.dark_btn = QPushButton("Đo nền tối")
+        self.dark_btn = QPushButton("Đo khi tối")
         self.dark_btn.setObjectName("SoftCobaltBtn")
         self.dark_btn.clicked.connect(self._run_dark_measure)
         l2.addWidget(self.dark_status_lbl)
@@ -207,17 +225,18 @@ class CalibrationWizardDialog(QDialog):
         l2.addWidget(self.dark_btn)
         mid.addWidget(c2, stretch=1)
 
-        c3 = QFrame()
+        self.c3_card = QFrame()
+        c3 = self.c3_card
         c3.setObjectName("SoftBox")
         l3 = QVBoxLayout(c3)
         l3.setContentsMargins(10, 8, 10, 8)
         l3.setSpacing(5)
-        l3.addWidget(QLabel("Tự hiệu chuẩn môi trường (2D thật)"))
+        l3.addWidget(QLabel("Đo ánh sáng phòng"))
         self.scan_prog = QProgressBar()
         self.scan_prog.setObjectName("LaserProgress")
         self.scan_prog.setValue(0)
-        self.scan_prog.setFormat("Chưa hiệu chuẩn" if not self.ctrl.env_calibrated else "Đã hiệu chuẩn")
-        self.scan_btn = QPushButton("Tự hiệu chuẩn")
+        self.scan_prog.setFormat("Chưa đo" if not self.ctrl.env_calibrated else "Đã đo xong")
+        self.scan_btn = QPushButton("Đo phòng")
         self.scan_btn.setObjectName("PrimaryBtn")
         self.scan_btn.clicked.connect(self._run_auto_env_calib)
         l3.addWidget(self.scan_prog)
@@ -226,7 +245,8 @@ class CalibrationWizardDialog(QDialog):
         lay.addLayout(mid)
 
         # 3. 3 Thanh truot chinh nguong + 3 nut chon phong & do that
-        c4 = QFrame()
+        self.c4_card = QFrame()
+        c4 = self.c4_card
         c4.setObjectName("LightCard")
         l4 = QVBoxLayout(c4)
         l4.setContentsMargins(10, 8, 10, 8)
@@ -249,13 +269,13 @@ class CalibrationWizardDialog(QDialog):
         self.sl_tq, self.lbl_tq = self._make_slider_row(5, 25, "%")
         self.sl_tl, self.lbl_tl = self._make_slider_row(55, 90, "%")
         self.sl_tb, self.lbl_tb = self._make_slider_row(10, 40, "%")
-        grid.addWidget(QLabel("Ngưỡng lỗi QBER:"), 0, 0)
+        grid.addWidget(QLabel("Ngưỡng báo lỗi:"), 0, 0)
         grid.addWidget(self.sl_tq, 0, 1)
         grid.addWidget(self.lbl_tq, 0, 2)
-        grid.addWidget(QLabel("Ngưỡng sáng an toàn:"), 1, 0)
+        grid.addWidget(QLabel("Sáng tối thiểu:"), 1, 0)
         grid.addWidget(self.sl_tl, 1, 1)
         grid.addWidget(self.lbl_tl, 1, 2)
-        grid.addWidget(QLabel("Ngưỡng vật cản che:"), 2, 0)
+        grid.addWidget(QLabel("Bị che khi dưới:"), 2, 0)
         grid.addWidget(self.sl_tb, 2, 1)
         grid.addWidget(self.lbl_tb, 2, 2)
         l4.addLayout(grid)
@@ -282,7 +302,7 @@ class CalibrationWizardDialog(QDialog):
         l1 = QVBoxLayout(c1)
         l1.setContentsMargins(12, 10, 12, 10)
         l1.setSpacing(8)
-        h1 = QLabel("BÙ LỆCH GÓC SERVO & XOAY THỬ TRỰC TIẾP")
+        h1 = QLabel("Chỉnh lệch góc xoay (khi dán phim hơi nghiêng)")
         h1.setObjectName("SidebarHeading")
         l1.addWidget(h1)
         l1.addWidget(QLabel("Nếu dán phim phân cực hơi lệch vài độ, kéo thanh dưới để bù mà không cần tháo keo:"))
@@ -313,7 +333,7 @@ class CalibrationWizardDialog(QDialog):
         l2 = QVBoxLayout(c2)
         l2.setContentsMargins(12, 10, 12, 10)
         l2.setSpacing(8)
-        h2 = QLabel("CÔNG SUẤT LASER & ĐỘ ỔN ĐỊNH")
+        h2 = QLabel("Độ sáng tia laser & thời gian chờ")
         h2.setObjectName("SidebarHeading")
         l2.addWidget(h2)
 
@@ -356,15 +376,15 @@ class CalibrationWizardDialog(QDialog):
         l3 = QVBoxLayout(c3)
         l3.setContentsMargins(12, 8, 12, 8)
         l3.setSpacing(6)
-        h3 = QLabel("TRỪ HAO ĐỘ TRỄ MẠNG (2 MÁY ĐẶT XA)")
+        h3 = QLabel("Khi 2 máy đặt xa nhau")
         h3.setObjectName("SidebarHeading")
         l3.addWidget(h3)
 
         nm_row = QHBoxLayout()
         nm_row.setSpacing(6)
-        self.btn_net_auto = QPushButton("Tự động")
-        self.btn_net_far = QPushButton("Mạng xa")
-        self.btn_net_off = QPushButton("Mạng gần")
+        self.btn_net_auto = QPushButton("Tự chỉnh")
+        self.btn_net_far = QPushButton("Wi-Fi yếu")
+        self.btn_net_off = QPushButton("Đặt gần nhau")
         for b, key in ((self.btn_net_auto, "auto"), (self.btn_net_far, "far"), (self.btn_net_off, "off")):
             b.setObjectName("SoftCobaltBtn")
             b.setCheckable(True)
@@ -382,8 +402,8 @@ class CalibrationWizardDialog(QDialog):
         l3.addLayout(mg_row)
 
         self.net_note_lbl = QLabel(
-            "Đặt 2 máy xa nên để Tự động / Mạng xa để tự bù ping và thử lại gói lag; "
-            "đặt gần nhau có thể chọn Tắt để chạy nhanh tối đa."
+            "Đặt 2 máy xa nhau thì nên để Tự chỉnh hoặc Wi-Fi yếu để máy tự bù trễ; "
+            "đặt gần nhau thì chọn Đặt gần nhau cho nhanh."
         )
         self.net_note_lbl.setWordWrap(True)
         self.net_note_lbl.setStyleSheet("font-size: 11px; color: #232A52;")
@@ -585,7 +605,7 @@ class CalibrationWizardDialog(QDialog):
         self.dark_prog.setFormat(f"Xong · {med:.0f} ADC")
         self.ctrl.set_dark_baseline(med, sd)
         self.sparkline.set_dark_ref(med)
-        self.dark_status_lbl.setText(f"Nền tối hiện tại: {med:.0f} ADC (nhiễu ±{sd:.1f})")
+        self.dark_status_lbl.setText(f"Mức tối hiện tại: {med:.0f} (nhiễu ±{sd:.1f})")
         SFX.play("green_ok")
         self._refresh_analysis()
 
@@ -603,8 +623,8 @@ class CalibrationWizardDialog(QDialog):
 
     def _refresh_analysis(self):
         if not self.ctrl.env_calibrated:
-            self.grade_title.setText("Trạng thái: Chưa đo ánh sáng phòng")
-            self.grade_detail.setText("Hãy bấm 'Tự hiệu chuẩn' để đo nền tối + 4 góc sáng/tối và tính ngưỡng thực tế cho căn phòng này.")
+            self.grade_title.setText("Chưa đo ánh sáng phòng")
+            self.grade_detail.setText("Hãy bấm Đo phòng để máy tự đo lúc tắt đèn và 4 góc sáng tối rồi chọn ngưỡng phù hợp.")
             return
         an = analyze_environment(self.ctrl.i_dark_session, self.ctrl.dark_sd, self.ctrl.calib_2d)
         self._suggested_profile = str(an.get("suggested_profile", "hall"))
@@ -612,6 +632,43 @@ class CalibrationWizardDialog(QDialog):
         comp = str(self.ctrl.env_calib_info.get("comparison") or "")
         self.grade_title.setText(f"Đã hiệu chuẩn: {self.ctrl.env_calib_info.get('env_label', an.get('title', ''))}")
         self.grade_detail.setText(f"{comp}\n{rationale}" if comp else rationale)
+
+    def _start_tour(self):
+        SFX.play("click")
+        self._tabs.setCurrentIndex(0)
+        if self._tour is not None:
+            self._tour.hide()
+            self._tour.deleteLater()
+            self._tour = None
+        steps = [
+            (
+                lambda: self.c1_card,
+                "Xem ánh sáng trực tiếp",
+                "Bấm Xem trực tiếp để xem cảm biến Bob đang đọc sáng hay tối theo từng giây.",
+            ),
+            (
+                lambda: self.c2_card,
+                "Đo khi tắt đèn laser",
+                "Giúp máy biết ánh sáng nền của căn phòng để không bị nhiễu khi bật đèn trần.",
+            ),
+            (
+                lambda: self.c3_card,
+                "Đo ánh sáng phòng",
+                "Bấm Đo phòng để máy tự chọn mức lỗi và mức sáng hợp với chỗ bạn đang ngồi.",
+            ),
+            (
+                lambda: self.c4_card,
+                "Chỉ chỉnh tay khi cần",
+                "Nếu chưa quen, cứ giữ số máy tự tính ở trên. Muốn chỉnh góc xoay hay Wi-Fi yếu thì sang tab Góc xoay & Laser.",
+            ),
+        ]
+        self._tour = SpotlightTourOverlay(self, steps)
+        self._tour.start()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self._tour is not None and self._tour.isVisible():
+            self._tour.sync_geometry()
 
     def closeEvent(self, event):
         self._stop_live()

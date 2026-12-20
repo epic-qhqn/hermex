@@ -1098,6 +1098,7 @@ class PixelGameWidget(QWidget):
 
     open_minilab_requested = pyqtSignal(int)
     request_real_esp_round = pyqtSignal()
+    help_requested = pyqtSignal()
 
     def __init__(self, ctrl: HermexSessionController, parent=None):
         super().__init__(parent)
@@ -1180,6 +1181,11 @@ class PixelGameWidget(QWidget):
         mode_row.addWidget(self.btn_m_def, stretch=1)
         mode_row.addWidget(self.btn_m_spy, stretch=1)
         mode_row.addWidget(self.btn_m_hw, stretch=1)
+        self.btn_game_help = QPushButton("?")
+        self.btn_game_help.setFixedWidth(34)
+        self.btn_game_help.setToolTip("Hướng dẫn cách chơi")
+        self.btn_game_help.clicked.connect(self.help_requested.emit)
+        mode_row.addWidget(self.btn_game_help)
         root.addLayout(mode_row)
 
         # San khau Pixel Art chinh
@@ -1263,19 +1269,19 @@ class PixelGameWidget(QWidget):
         l1 = QHBoxLayout(p1)
         l1.setContentsMargins(0, 0, 0, 0)
         l1.setSpacing(8)
-        self.btn_plus = QPushButton("Kính Thẳng +  [A]")
+        self.btn_plus = QPushButton("Thẳng + [A]")
         self.btn_plus.setObjectName("GamePlusBtn")
         self.btn_plus.setCheckable(True)
         self.btn_plus.setChecked(True)
         self.btn_plus.clicked.connect(lambda: self.set_bob_basis("+"))
-        self.btn_cross = QPushButton("Kính Chéo ×  [D]")
+        self.btn_cross = QPushButton("Chéo × [D]")
         self.btn_cross.setObjectName("GameCrossBtn")
         self.btn_cross.setCheckable(True)
         self.btn_cross.clicked.connect(lambda: self.set_bob_basis("x"))
-        self.btn_slow = QPushButton("Làm chậm  [Space]")
+        self.btn_slow = QPushButton("Quay chậm [Space]")
         self.btn_slow.setObjectName("SoftCobaltBtn")
         self.btn_slow.setEnabled(False)
-        self.btn_slow.setToolTip("Hứng liên tục để nạp đầy, rồi bấm để làm chậm thời gian và lộ cơ sở của photon")
+        self.btn_slow.setToolTip("Hứng đúng liên tục để nạp đầy, bấm để nhìn chậm hướng tia đang bay")
         self.btn_slow.clicked.connect(self.activate_slow)
         l1.addWidget(self.btn_plus, stretch=2)
         l1.addWidget(self.btn_cross, stretch=2)
@@ -1358,7 +1364,7 @@ class PixelGameWidget(QWidget):
             b.setFixedWidth(54)
             b.clicked.connect(lambda _=False, val=v: self.spy_slider.setValue(val))
             sl_row.addWidget(b)
-        b_try = QPushButton("Thử nghe lén!")
+        b_try = QPushButton("Thử rình tia")
         b_try.setIcon(get_icon("eve_0"))
         b_try.setObjectName("DangerBtn")
         b_try.clicked.connect(self.run_spy_attempt)
@@ -1374,11 +1380,11 @@ class PixelGameWidget(QWidget):
         lay.setSpacing(6)
 
         sub_row = QHBoxLayout()
-        self.btn_h1 = QPushButton("Thách Eve")
+        self.btn_h1 = QPushButton("Đoán ai che")
         self.btn_h1.setCheckable(True)
         self.btn_h1.setChecked(True)
         self.btn_h1.clicked.connect(lambda: self._set_hw_sub("h1"))
-        self.btn_h2 = QPushButton("Bắt vùng sáng")
+        self.btn_h2 = QPushButton("Giữ tia sáng")
         self.btn_h2.setCheckable(True)
         self.btn_h2.clicked.connect(lambda: self._set_hw_sub("h2"))
         self.hw_score_lbl = QLabel("Bảo vệ 0 - 0 Eve")
@@ -1399,7 +1405,7 @@ class PixelGameWidget(QWidget):
         self.h1_lbl = QLabel("1 bạn đứng cạnh sa bàn bí mật chọn: đứng yên, che tay, hoặc kẹp kính phân cực vào tia laser thật!")
         self.h1_lbl.setWordWrap(True)
         self.h1_lbl.setStyleSheet("font-weight: 700; color: #080B33;")
-        b_run_h1 = QPushButton("Đo thật")
+        b_run_h1 = QPushButton("Bắn tia thật")
         b_run_h1.setObjectName("PrimaryBtn")
         b_run_h1.clicked.connect(self.request_real_esp_round.emit)
         b_run_h1.setToolTip("Chạy 1 hiệp 24 lượt đo trên mạch thật")
@@ -1654,7 +1660,7 @@ class PixelGameWidget(QWidget):
         self._phase = "stamp"
         self.arena.paused = True
         st = STAGES[self._stage_idx]
-        self.def_report.setText(f"KẾT QUẢ ĐO:  Tỉ lệ lỗi {st.qber:.1f}%   ·   Độ sáng {st.bright}%   →   Chọn hành động!")
+        self.def_report.setText(f"Kết quả: Lỗi {st.qber:.1f}% · Sáng {st.bright}% - Bạn chọn gì?")
         self.arena.speech_right = "An toàn hay có Eve?"
         self.def_sub.setCurrentIndex(2)
 
@@ -1686,7 +1692,7 @@ class PixelGameWidget(QWidget):
             self.arena.pop(0.50, f"CHUẨN XÁC! ({rank})", "#00E5A8", flash=True)
             self.arena.show_stamp(rank.upper(), "#FFD43B" if self._hearts == 3 else "#00E5A8")
             self.arena.confetti_burst(34 if self._hearts == 3 else 20)
-            self.def_res_lbl.setText(f"Chính xác ({rank})! Bí mật lượng tử: {st.tip}")
+            self.def_res_lbl.setText(f"Chuẩn rồi ({rank})! {st.tip}")
         else:
             self._hearts = max(0, self._hearts - 1)
             self._combo = 0
@@ -1694,7 +1700,7 @@ class PixelGameWidget(QWidget):
             self.arena.vignette("#FF2E55", 0.55)
             self.arena.show_stamp("NHẦM RỒI", "#FF2E55")
             SFX.play("red_alarm")
-            self.def_res_lbl.setText(f"Chưa đúng! Bí mật lượng tử: {st.tip}")
+            self.def_res_lbl.setText(f"Gần đúng rồi! {st.tip}")
         last = len(STAGES) - 1
         self.btn_next_stage.setText("Chơi lại" if self._hearts <= 0 else ("Vòng mới →" if self._stage_idx >= last else "Màn tiếp →"))
         self.def_sub.setCurrentIndex(3)
