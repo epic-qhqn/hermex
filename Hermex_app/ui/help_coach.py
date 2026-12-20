@@ -24,6 +24,7 @@ from .quantum_cards import (
     CURRICULUM_BRIDGE,
     HONEST_SCIENCE_NOTE,
     REAL_EXPERIMENTS_SUMMARY,
+    STORY_CHAPTERS,
     get_concept,
 )
 
@@ -191,6 +192,201 @@ class _EveCurveCanvas(QWidget):
         p.end()
 
 
+class _StoryVisualCanvas(QWidget):
+    """Minh hoa truc quan bang QPainter cho 5 chuong cau chuyen nhap mon (nhe, vuong vuc 0px)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(175)
+        self._ch = 0
+
+    def set_chapter(self, idx: int):
+        self._ch = max(0, min(4, int(idx)))
+        self.update()
+
+    def _box(self, p: QPainter, r: QRectF, fill: str, border: str, title: str, sub: str, tcol: str = "#FFD43B"):
+        p.fillRect(r, QColor(fill))
+        p.setPen(QPen(QColor(border), 2.0))
+        p.drawRect(r)
+        p.setFont(QFont("Be Vietnam Pro", 10, QFont.Weight.Bold))
+        p.setPen(QColor(tcol))
+        p.drawText(QRectF(r.x() + 6, r.y() + 12, r.width() - 12, 22), Qt.AlignmentFlag.AlignCenter, title)
+        p.setFont(QFont("Be Vietnam Pro", 9))
+        p.setPen(QColor("#E2E8F0"))
+        p.drawText(QRectF(r.x() + 8, r.y() + 38, r.width() - 16, r.height() - 44), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, sub)
+
+    def _arrow(self, p: QPainter, x1: float, y1: float, x2: float, y2: float, col: str, dashed: bool = False):
+        pen = QPen(QColor(col), 2.4, Qt.PenStyle.DashLine if dashed else Qt.PenStyle.SolidLine)
+        p.setPen(pen)
+        p.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+        ang = math.atan2(y2 - y1, x2 - x1)
+        ah = 8.0
+        p.setPen(QPen(QColor(col), 2.0))
+        p.drawLine(QPointF(x2, y2), QPointF(x2 - ah * math.cos(ang - 0.5), y2 - ah * math.sin(ang - 0.5)))
+        p.drawLine(QPointF(x2, y2), QPointF(x2 - ah * math.cos(ang + 0.5), y2 - ah * math.sin(ang + 0.5)))
+
+    def paintEvent(self, _ev):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = float(self.width()), float(self.height())
+        p.fillRect(self.rect(), QColor("#070B2A"))
+        p.setPen(QPen(QColor("#2E3BA8"), 2.0))
+        p.drawRect(QRectF(1, 1, w - 2, h - 2))
+
+        if self._ch == 0:
+            gap = 20.0
+            bw = (w - 48.0 - gap) * 0.5
+            self._box(p, QRectF(24, 24, bw, h - 48), "#111952", "#38BDF8", "VẬT LÝ CỔ ĐIỂN", "Quả bóng / tin Wi-Fi\nSao chép thoải mái\nvẫn giữ nguyên như cũ", "#38BDF8")
+            self._box(p, QRectF(24 + bw + gap, 24, bw, h - 48), "#2B0D24", "#FF2E55", "THẾ GIỚI LƯỢNG TỬ", "Hạt ánh sáng (photon)\nHễ có người nhìn trộm\nlà hướng tia đổi ngay!", "#FF6B86")
+            p.setFont(QFont("JetBrains Mono", 9, QFont.Weight.Bold))
+            p.setPen(QColor("#FFD43B"))
+            p.drawText(QRectF(w * 0.5 - 24, h * 0.5 - 12, 48, 24), Qt.AlignmentFlag.AlignCenter, "VS")
+        elif self._ch == 1:
+            gap = 24.0
+            bw = (w - 48.0 - gap) * 0.5
+            self._box(p, QRectF(24, 24, bw, h - 48), "#1A1E3D", "#94A3B8", "KHÓA TOÁN HỌC THƯỜNG", "Dựa vào bài toán khó.\nMáy tính lượng tử sau này\ncó thể tính ra được.", "#CBD5FF")
+            self._box(p, QRectF(24 + bw + gap, 24, bw, h - 48), "#072E2A", "#00E5A8", "KHÓA ÁNH SÁNG (QKD)", "Dựa vào quy luật ánh sáng.\nAi chạm vào tia là Đèn Đỏ\nbáo động trước khi gửi tin!", "#00E5A8")
+            self._arrow(p, 24 + bw + 2, h * 0.5, 24 + bw + gap - 2, h * 0.5, "#FFD43B")
+        elif self._ch == 2:
+            bw = (w - 84.0) / 3.0
+            y = 34.0
+            bh = h - 76.0
+            self._box(p, QRectF(20, y, bw, bh), "#3D0A22", "#B00E37", "ALICE (Gửi)", "Chọn bit 0/1\nvà kính + hoặc ×", "#FF8FA3")
+            self._box(p, QRectF(20 + bw + 22, y, bw, bh), "#0F1750", "#FFD43B", "KÊNH ÁNH SÁNG", "Chỉ truyền tia sáng.\nWi-Fi chỉ hỏi: + hay ×?", "#FFD43B")
+            self._box(p, QRectF(20 + 2 * (bw + 22), y, bw, bh), "#0F1F6B", "#38BDF8", "BOB (Nhận)", "Xoay kính + hoặc ×\nTrùng kiểu -> giữ khóa!", "#93C5FD")
+            self._arrow(p, 20 + bw + 2, y + bh * 0.5, 20 + bw + 20, y + bh * 0.5, "#FF2E55")
+            self._arrow(p, 20 + 2 * bw + 24, y + bh * 0.5, 20 + 2 * bw + 42, y + bh * 0.5, "#00E5A8")
+            p.setFont(QFont("Be Vietnam Pro", 8, QFont.Weight.Bold))
+            p.setPen(QColor("#FFD43B"))
+            p.drawText(QRectF(20, h - 30, w - 40, 18), Qt.AlignmentFlag.AlignCenter, "Mẹo nhớ: Wi-Fi không bao giờ gửi số 0 hay 1 bí mật!")
+        elif self._ch == 3:
+            bw = (w - 92.0) / 3.0
+            y = 28.0
+            bh = h - 74.0
+            self._box(p, QRectF(20, y, bw, bh), "#3D0A22", "#B00E37", "HỘP ALICE", "Laser đỏ 650 nm\n+ mô-tơ xoay kính", "#FF8FA3")
+            self._box(p, QRectF(20 + bw + 26, y, bw, bh), "#2E1A08", "#FF9F1C", "KHE Ở GIỮA", "Đặt tay che hoặc\nkính Eve (vd 22,5°)", "#FFD43B")
+            self._box(p, QRectF(20 + 2 * (bw + 26), y, bw, bh), "#0F1F6B", "#38BDF8", "HỘP BOB", "Kính xoay + cảm biến\nđo độ sáng & lỗi bit", "#93C5FD")
+            self._arrow(p, 20 + bw + 2, y + bh * 0.5, 20 + bw + 24, y + bh * 0.5, "#FF2E55")
+            self._arrow(p, 20 + 2 * bw + 28, y + bh * 0.5, 20 + 2 * bw + 50, y + bh * 0.5, "#FF9F1C", dashed=True)
+            p.setFont(QFont("Be Vietnam Pro", 8, QFont.Weight.Bold))
+            p.setPen(QColor("#FFE58F"))
+            p.drawText(QRectF(20, h - 30, w - 40, 18), Qt.AlignmentFlag.AlignCenter, "Dùng chùm laser thường để dễ quan sát (chưa phải photon đơn lẻ).")
+        else:
+            bw = (w - 84.0) / 3.0
+            y = 32.0
+            bh = h - 68.0
+            self._box(p, QRectF(20, y, bw, bh), "#141C73", "#FFD43B", "1. TẠO KHÓA", "Bắn tia thử kênh sạch,\ntay che hay Eve 22,5°", "#FFD43B")
+            self._box(p, QRectF(20 + bw + 22, y, bw, bh), "#23145C", "#38BDF8", "2. CHƠI GAME", "Gác tia, làm Eve\nvà chơi mạch thật", "#38BDF8")
+            self._box(p, QRectF(20 + 2 * (bw + 22), y, bw, bh), "#072E2A", "#00E5A8", "3. NHẮN TIN MẬT", "Khóa chữ & ảnh bằng\nchìa khóa ánh sáng!", "#00E5A8")
+            self._arrow(p, 20 + bw + 2, y + bh * 0.5, 20 + bw + 20, y + bh * 0.5, "#FFD43B")
+            self._arrow(p, 20 + 2 * bw + 24, y + bh * 0.5, 20 + 2 * bw + 42, y + bh * 0.5, "#00E5A8")
+        p.end()
+
+
+class StoryIntroDialog(QDialog):
+    """Cau chuyen nhap mon 5 chuong (vuong vuc 0px) dan dat tu luong tu co ban den HERMEX."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Câu chuyện lượng tử - Khởi đầu cùng HERMEX")
+        self.resize(700, 480)
+        self._idx = 0
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setSpacing(10)
+
+        # Dai 5 chuong co the bam chuyen nhanh
+        pill_row = QHBoxLayout()
+        pill_row.setSpacing(5)
+        self._pills = []
+        for i, ch in enumerate(STORY_CHAPTERS):
+            b = QPushButton(str(ch["pill"]))
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda _=False, idx=i: self._go(idx))
+            self._pills.append(b)
+            pill_row.addWidget(b, stretch=1)
+        lay.addLayout(pill_row)
+
+        self.visual = _StoryVisualCanvas()
+        lay.addWidget(self.visual)
+
+        card = QFrame()
+        card.setObjectName("LightCard")
+        card.setStyleSheet("QFrame#LightCard { border-left: 4px solid #FFD43B; }")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(12, 10, 12, 10)
+        cl.setSpacing(6)
+        self.title_lbl = QLabel("")
+        self.title_lbl.setStyleSheet("font-size: 15px; font-weight: 800; color: #080B33;")
+        self.body_lbl = QLabel("")
+        self.body_lbl.setWordWrap(True)
+        self.body_lbl.setStyleSheet("font-size: 12.5px; color: #1E2447;")
+        self.takeaway_lbl = QLabel("")
+        self.takeaway_lbl.setWordWrap(True)
+        self.takeaway_lbl.setStyleSheet(
+            "background: #FFF9DB; color: #080B33; border: 1.5px solid #080B33; "
+            "padding: 5px 8px; font-size: 11.5px; font-weight: 800;"
+        )
+        cl.addWidget(self.title_lbl)
+        cl.addWidget(self.body_lbl)
+        cl.addWidget(self.takeaway_lbl)
+        lay.addWidget(card, stretch=1)
+
+        foot = QHBoxLayout()
+        foot.setSpacing(8)
+        self.btn_skip = QPushButton("Bỏ qua")
+        self.btn_skip.clicked.connect(self.reject)
+        self.btn_prev = QPushButton("Trước")
+        self.btn_prev.clicked.connect(lambda: self._go(self._idx - 1))
+        self.btn_next = QPushButton("Tiếp ->")
+        self.btn_next.setObjectName("PrimaryBtn")
+        self.btn_next.clicked.connect(self._next)
+        foot.addWidget(self.btn_skip)
+        foot.addStretch(1)
+        foot.addWidget(self.btn_prev)
+        foot.addWidget(self.btn_next)
+        lay.addLayout(foot)
+
+        self._render()
+
+    def _go(self, idx: int):
+        self._idx = max(0, min(len(STORY_CHAPTERS) - 1, int(idx)))
+        self._render()
+
+    def _next(self):
+        if self._idx + 1 >= len(STORY_CHAPTERS):
+            self.accept()
+        else:
+            self._idx += 1
+            self._render()
+
+    def _render(self):
+        ch = STORY_CHAPTERS[self._idx]
+        self.title_lbl.setText(str(ch["title"]))
+        self.body_lbl.setText(str(ch["body"]))
+        self.takeaway_lbl.setText(str(ch["takeaway"]))
+        self.visual.set_chapter(self._idx)
+        self.btn_prev.setEnabled(self._idx > 0)
+        self.btn_next.setText("Bắt đầu ngay!" if self._idx == len(STORY_CHAPTERS) - 1 else "Tiếp ->")
+        for i, b in enumerate(self._pills):
+            if i == self._idx:
+                b.setStyleSheet(
+                    "background: #FFD43B; color: #080B33; border: 2px solid #080B33; "
+                    "padding: 5px 4px; font-size: 11px; font-weight: 800;"
+                )
+            elif i < self._idx:
+                b.setStyleSheet(
+                    "background: #00E5A8; color: #080B33; border: 1.5px solid #080B33; "
+                    "padding: 5px 4px; font-size: 11px; font-weight: 700;"
+                )
+            else:
+                b.setStyleSheet(
+                    "background: #EEF1FC; color: #080B33; border: 1.5px solid #080B33; "
+                    "padding: 5px 4px; font-size: 11px; font-weight: 700;"
+                )
+
+
 class StemMiniLabDialog(QDialog):
     """Popup Mini-Lab 5 tab theo mo hinh 3 tang: Tu SGK den BB84, Malus, Eve 22.5, AES + Doan nhanh, Thu thach."""
 
@@ -303,10 +499,20 @@ class StemMiniLabDialog(QDialog):
         bl.setContentsMargins(10, 8, 10, 8)
         bl.setSpacing(6)
 
+        hdr_row = QHBoxLayout()
         hdr = QLabel("Từ kiến thức sách giáo khoa đến HERMEX (bấm từng bậc lớp để xem liên kết):")
         hdr.setWordWrap(True)
         hdr.setStyleSheet("color: #FFD43B; font-size: 11.5px; font-weight: 800;")
-        bl.addWidget(hdr)
+        btn_story = QPushButton("Đọc câu chuyện")
+        btn_story.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_story.setStyleSheet(
+            "background: #FFD43B; color: #080B33; border: 1.5px solid #080B33; "
+            "padding: 3px 8px; font-size: 10.5px; font-weight: 800;"
+        )
+        btn_story.clicked.connect(lambda: StoryIntroDialog(self).exec())
+        hdr_row.addWidget(hdr, stretch=1)
+        hdr_row.addWidget(btn_story)
+        bl.addLayout(hdr_row)
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(5)

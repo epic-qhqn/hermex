@@ -1147,6 +1147,7 @@ class PixelGameWidget(QWidget):
         self._build_ui()
         self.arena.photon_reached_bob.connect(self._on_photon_hit)
         self.ctrl.channel_result.connect(self._on_real_channel_result)
+        self.ctrl.busy_changed.connect(self._on_ctrl_busy)
         self._select_game_mode("defender")
 
     def _build_ui(self):
@@ -1400,24 +1401,52 @@ class PixelGameWidget(QWidget):
 
         # H1: Thach do Eve ngoai doi that (1 ban len kep phim vao khe giua 2 hop ESP32)
         p_h1 = QWidget()
-        l1 = QHBoxLayout(p_h1)
+        l1_v = QVBoxLayout(p_h1)
+        l1_v.setContentsMargins(0, 0, 0, 0)
+        l1_v.setSpacing(5)
+        l1 = QHBoxLayout()
         l1.setContentsMargins(0, 0, 0, 0)
-        self.h1_lbl = QLabel("1 bạn đứng cạnh sa bàn bí mật chọn: đứng yên, che tay, hoặc kẹp kính phân cực vào tia laser thật!")
+        self.h1_lbl = QLabel("1 bạn đứng cạnh sa bàn bí mật chọn: để yên, che tay, hoặc kẹp kính phân cực vào tia laser thật.")
         self.h1_lbl.setWordWrap(True)
         self.h1_lbl.setStyleSheet("font-weight: 700; color: #080B33;")
-        b_run_h1 = QPushButton("Bắn tia thật")
-        b_run_h1.setObjectName("PrimaryBtn")
-        b_run_h1.clicked.connect(self.request_real_esp_round.emit)
-        b_run_h1.setToolTip("Chạy 1 hiệp 24 lượt đo trên mạch thật")
+        self.btn_run_h1 = QPushButton("Bắn tia thật")
+        self.btn_run_h1.setObjectName("PrimaryBtn")
+        self.btn_run_h1.clicked.connect(self._on_h1_run_clicked)
+        self.btn_run_h1.setToolTip("Chạy 1 hiệp đo trên mạch thật (36 lượt) hoặc thử 1 máy")
         l1.addWidget(self.h1_lbl, stretch=1)
-        l1.addWidget(b_run_h1)
+        l1.addWidget(self.btn_run_h1)
+        l1_v.addLayout(l1)
+
+        # Hang xac nhan khi ra Den Xanh de cong diem cong bang cho Eve neu Eve lua duoc
+        self._h1_confirm_box = QFrame()
+        self._h1_confirm_box.setStyleSheet("QFrame { background: #FFF9DB; border: 1.5px solid #080B33; }")
+        cl1 = QHBoxLayout(self._h1_confirm_box)
+        cl1.setContentsMargins(8, 4, 8, 4)
+        cl1.setSpacing(6)
+        q_lbl = QLabel("Bạn đứng cạnh sa bàn có kẹp kính không?")
+        q_lbl.setStyleSheet("border: none; color: #080B33; font-weight: 700;")
+        cl1.addWidget(q_lbl, stretch=1)
+        self.btn_h1_eve_won = QPushButton("Có kẹp kính")
+        self.btn_h1_eve_won.setStyleSheet(
+            "QPushButton { background: #B00E37; color: #FFFFFF; border: 2px solid #080B33; "
+            "padding: 4px 10px; font-weight: 800; }"
+            "QPushButton:hover { background: #D61346; }"
+        )
+        self.btn_h1_eve_won.clicked.connect(lambda: self._resolve_h1_claim(True))
+        self.btn_h1_clean_ok = QPushButton("Không ai che")
+        self.btn_h1_clean_ok.setObjectName("SoftCobaltBtn")
+        self.btn_h1_clean_ok.clicked.connect(lambda: self._resolve_h1_claim(False))
+        cl1.addWidget(self.btn_h1_eve_won)
+        cl1.addWidget(self.btn_h1_clean_ok)
+        self._h1_confirm_box.setVisible(False)
+        l1_v.addWidget(self._h1_confirm_box)
         self.hw_stack.addWidget(p_h1)
 
         # H2: Cam bien quang tro lam tay cam game
         p_h2 = QWidget()
         l2 = QHBoxLayout(p_h2)
         l2.setContentsMargins(0, 0, 0, 0)
-        self.h2_lbl = QLabel("Xoay tấm kính ngoài đời để giữ Bob trong vùng vàng 3 giây!")
+        self.h2_lbl = QLabel("Cắm bo Bob, bật sẵn tia laser Alice, rồi xoay kính ngoài đời giữ vùng vàng 3 giây.")
         self.h2_lbl.setWordWrap(True)
         self.h2_lbl.setStyleSheet("font-weight: 700; color: #080B33;")
         self.h2_sim_slider = QSlider(Qt.Orientation.Horizontal)
@@ -1751,6 +1780,8 @@ class PixelGameWidget(QWidget):
         self.arena.update()
 
     def run_spy_attempt(self):
+        if not click_ok("spy_try", 450):
+            return
         self._eve_attempts += 1
         deg = self.arena.eve_angle
         # Vat ly Malus that cho goc dat kinh Eve:
@@ -1792,6 +1823,37 @@ class PixelGameWidget(QWidget):
         self.spy_status.setText(self.spy_status.text() + extra)
 
     # --- CHE DO 3: GAME RIENG CHO MACH ESP32 THAT (H1 + H2) ---
+    def stop_hardware_monitors(self):
+        """Giai phong cong COM ngay lap tuc khi app can do, nap firmware hay tao khoa."""
+        self._stop_h2_live()
+
+    def _on_ctrl_busy(self, busy: bool, _task: str):
+        if hasattr(self, "btn_run_h1"):
+            self.btn_run_h1.setEnabled(not busy)
+            self.btn_run_h1.setText("Đang đo..." if busy else "Bắn tia thật")
+        if hasattr(self, "btn_h2_live"):
+            self.btn_h2_live.setEnabled(not busy)
+        if busy:
+            self._stop_h2_live()
+
+    def _on_h1_run_clicked(self):
+        if self.ctrl.is_busy() or not click_ok("hw_h1_run", 1500):
+            return
+        self._stop_h2_live()
+        self._h1_confirm_box.setVisible(False)
+        self.request_real_esp_round.emit()
+
+    def _resolve_h1_claim(self, eve_put_lens: bool):
+        self._h1_confirm_box.setVisible(False)
+        if eve_put_lens:
+            self._hw_eve_pts += 1
+            self.h1_lbl.setText("Eve lừa được hệ thống! Đội Eve +1 điểm.")
+            SFX.play("yellow_warn")
+        else:
+            self.h1_lbl.setText("Đúng là kênh sạch! Tiếp tục hiệp mới.")
+            SFX.play("green_ok")
+        self.hw_score_lbl.setText(f"Bảo vệ {self._hw_def_pts} - {self._hw_eve_pts} Eve")
+
     def _set_hw_sub(self, sub: str):
         self._hw_submode = sub
         self.btn_h1.setChecked(sub == "h1")
@@ -1800,6 +1862,7 @@ class PixelGameWidget(QWidget):
         if sub == "h1":
             self._h2_timer.stop()
             self._stop_h2_live()
+            self._h1_confirm_box.setVisible(False)
             self.arena.mode = "defender"
             self.arena.paused = True
             self.arena.slot_item = "clean"
@@ -1819,20 +1882,23 @@ class PixelGameWidget(QWidget):
         q = float(info.get("qber", 0.0))
         l_pct = round(float(info.get("mean_l", 0.0)) * 100.0)
         if st == "RED":
+            self._h1_confirm_box.setVisible(False)
             self._hw_def_pts += 1
             self.arena.eve_active = True
             self.arena.eve_busted = True
             self.arena.alarm_on = True
-            self.h1_lbl.setText(f"BẮT ĐƯỢC EVE THẬT! (Lỗi {q:.1f}% · Sáng {l_pct}%) - Đội Bảo vệ +1 điểm!")
+            self.h1_lbl.setText(f"Bắt được Eve thật (Lỗi {q:.1f}% · Sáng {l_pct}%) - Đội Bảo vệ +1 điểm.")
             self.arena.pop(0.50, "BẮT ĐƯỢC EVE!", "#FF2E55", shake=4.0, flash=True)
         elif st == "YELLOW":
+            self._h1_confirm_box.setVisible(False)
             self.arena.slot_item = "obstacle"
-            self.h1_lbl.setText(f"PHÁT HIỆN TAY CHE TIA! (Sáng {l_pct}%) - Không bị lừa báo động giả!")
+            self.h1_lbl.setText(f"Phát hiện tay che tia (Sáng {l_pct}%) - Không báo nhầm sang Eve.")
             self.arena.pop(0.50, "TAY CHE TIA!", "#FFD43B", flash=True)
         else:
             self.arena.slot_item = "clean"
             self.arena.eve_active = False
-            self.h1_lbl.setText(f"KÊNH SẠCH AN TOÀN! (Lỗi {q:.1f}% · Sáng {l_pct}%) - Nếu Eve có đặt kính thì Eve thắng!")
+            self.h1_lbl.setText(f"Kênh sạch (Lỗi {q:.1f}% · Sáng {l_pct}%). Hỏi bạn đứng cạnh sa bàn xem có kẹp kính không.")
+            self._h1_confirm_box.setVisible(True)
             self.arena.pop(0.50, "KÊNH SẠCH!", "#00E5A8", flash=True)
         self.hw_score_lbl.setText(f"Bảo vệ {self._hw_def_pts} - {self._hw_eve_pts} Eve")
 
@@ -1850,17 +1916,31 @@ class PixelGameWidget(QWidget):
         self.arena.update()
 
     def _toggle_h2_live(self, on: bool):
+        if not click_ok("hw_h2_toggle", 800):
+            self.btn_h2_live.blockSignals(True)
+            self.btn_h2_live.setChecked(self._hw_live is not None)
+            self.btn_h2_live.blockSignals(False)
+            return
         if on:
+            if self.ctrl.is_busy():
+                self.btn_h2_live.setChecked(False)
+                self.h2_lbl.setText("Đang có phiên đo chạy trên mạch, chờ xong rồi bật lại.")
+                return
             if not self.ctrl.com_port or self.ctrl.com_port.startswith("("):
                 self.btn_h2_live.setChecked(False)
-                self.h2_lbl.setText("Chưa cắm bo Bob ESP32 - bạn vẫn kéo thanh trượt thử trước được!")
+                self.h2_lbl.setText("Chưa cắm bo Bob ESP32 - bạn vẫn kéo thanh trượt thử trước được.")
                 return
             self._hw_live = LiveLdrMonitorWorker(self.ctrl.com_port, virtual_cfg=None, parent=self)
             self._hw_live.adc_sample.connect(self._on_h2_adc_sample)
+            self._hw_live.error_occurred.connect(self._on_h2_error)
             self._hw_live.start()
             self.btn_h2_live.setText("Đang đọc LDR...")
         else:
             self._stop_h2_live()
+
+    def _on_h2_error(self, err: str):
+        self._stop_h2_live()
+        self.h2_lbl.setText(f"Chưa đọc được cảm biến ({err}). Kiểm tra cáp USB hoặc cổng COM đang bận.")
 
     def _stop_h2_live(self):
         if self._hw_live is not None:
@@ -1873,9 +1953,17 @@ class PixelGameWidget(QWidget):
         self.btn_h2_live.blockSignals(False)
 
     def _on_h2_adc_sample(self, adc: int):
-        i_dark = max(200.0, float(self.ctrl.i_dark_session))
-        # Quy doi tuong doi: ADC thap = sang manh (LM393 AO)
-        pct = max(0.0, min(100.0, (i_dark - float(adc)) / max(200.0, i_dark - 350.0) * 100.0))
+        i_dark = float(self.ctrl.i_dark_session or 2960.0)
+        adc_bright = 350.0
+        cal = self.ctrl.calib_2d or {}
+        by_basis = cal.get("by_basis") or {}
+        brights = [float(by_basis[k]["bright"]) for k in ("+", "x") if k in by_basis and "bright" in by_basis[k]]
+        if brights:
+            adc_bright = sum(brights) / len(brights)
+        span = i_dark - adc_bright
+        if abs(span) < 50.0:
+            span = 1500.0 if i_dark >= 1000.0 else -1500.0
+        pct = max(0.0, min(100.0, (i_dark - float(adc)) / span * 100.0))
         self._update_h2_brightness(pct)
 
     def _tick_h2(self):

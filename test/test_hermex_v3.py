@@ -656,6 +656,8 @@ class TestHermexV3(unittest.TestCase):
             win.btn_auto_calib.click()
             self.assertTrue(_pump_until(lambda: win.ctrl.env_calibrated and not win.ctrl.is_busy(), timeout_s=6.0))
             self.assertIn("Mới chốt:", str(win.ctrl.env_calib_info.get("comparison", "")))
+            from Hermex_app.ui.click_guard import reset_guards
+            reset_guards()
             win.btn_auto_calib.click()
             self.assertTrue(_pump_until(lambda: not win.ctrl.is_busy(), timeout_s=6.0))
             self.assertIn("Trước:", str(win.ctrl.env_calib_info.get("comparison", "")))
@@ -894,6 +896,47 @@ class TestHermexV3(unittest.TestCase):
                 self.assertTrue(dlg._tour.isVisible())
                 dlg._tour.btn_skip.click()
                 dlg.close()
+
+            # 8. Cau chuyen nhap mon 5 chuong (StoryIntroDialog) + kinh Eve 22.5 vs 45 + game mach that H1/H2
+            from Hermex_app.ui.help_coach import StoryIntroDialog
+            from Hermex_app.ui.quantum_cards import STORY_CHAPTERS
+
+            self.assertEqual(len(STORY_CHAPTERS), 5)
+            for ch in STORY_CHAPTERS:
+                for key in ("title", "body", "takeaway"):
+                    self.assertTrue(str(ch.get(key, "")).strip())
+                    self.assertNotIn("\u2014", str(ch[key]))
+                    self.assertNotIn("\u2013", str(ch[key]))
+            sdlg = StoryIntroDialog(win)
+            sdlg.show()
+            for i in range(5):
+                sdlg._go(i)
+                QCoreApplication.processEvents()
+            for b in sdlg.findChildren(QPushButton):
+                self.assertLessEqual(len(b.text().replace("&&", "&")), 18, f"Nut Story qua dai: {b.text()!r}")
+            sdlg.close()
+
+            # Sa ban 2D ve duoc ca eve_22.5 va eve_45 khong loi
+            for item in ("eve_22.5", "eve_45"):
+                win.bench_2d.set_channel_item(item)
+                win.bench_2d.grab()
+
+            # Game mach that H1: Den Xanh hien nut xac nhan va cong diem dung cho Eve
+            win.tabs.setCurrentIndex(1)
+            win.pixel_game._select_game_mode("hw")
+            win.pixel_game._set_hw_sub("h1")
+            win.pixel_game._on_real_channel_result({"status": "GREEN", "qber": 2.0, "mean_l": 0.94})
+            self.assertFalse(win.pixel_game._h1_confirm_box.isHidden())
+            win.pixel_game.btn_h1_eve_won.click()
+            self.assertEqual(win.pixel_game._hw_eve_pts, 1)
+            self.assertTrue(win.pixel_game._h1_confirm_box.isHidden())
+
+            # Game mach that H2: quy doi theo moc calib_2d thuc te + stop_hardware_monitors an toan
+            win.ctrl.i_dark_session = 3000.0
+            win.ctrl.calib_2d = {"by_basis": {"+": {"bright": 1000.0}, "x": {"bright": 1000.0}}}
+            win.pixel_game._on_h2_adc_sample(2000)
+            self.assertAlmostEqual(win.pixel_game.arena.hw_bright_pct, 50.0, places=1)
+            win.pixel_game.stop_hardware_monitors()
 
             win.close()
         finally:

@@ -834,20 +834,65 @@ class OpticalBench2DWidget(QWidget):
             slot_lbl = "VẬT CẢN CHE"
             slot_col = QColor("#FFD43B")
         elif eve_on:
-            p.setPen(QPen(QColor("#FF2E55"), 2.2))
-            p.setBrush(QColor(176, 14, 55, 165))
+            eve_deg = 22.5
+            if self._channel_item.startswith("eve_"):
+                try:
+                    eve_deg = float(self._channel_item.split("_", 1)[1])
+                except ValueError:
+                    eve_deg = 22.5
+            is_sneaky = eve_deg < 35.0
+            rim_col = QColor("#FF9F1C") if is_sneaky else QColor("#FF2E55")
+            tint_col = QColor(180, 75, 16, 155) if is_sneaky else QColor(176, 14, 55, 175)
+            p.setPen(QPen(rim_col, 2.2))
+            p.setBrush(tint_col)
             p.drawRect(self._slot_rect)
-            p.setPen(QPen(QColor("#FFD43B"), 2.4))
-            p.drawLine(
-                QPointF(x_mid - 9.0, cy - 22.0 + self._slot_drop_y),
-                QPointF(x_mid + 9.0, cy + 22.0 + self._slot_drop_y),
+
+            # Vong kinh phan cuc + goc nghieng thuc + 3 khe song song
+            cy_s = cy + self._slot_drop_y
+            rad_len = 15.0
+            lens_center = QPointF(x_mid, cy_s)
+            p.setBrush(QColor(8, 11, 51, 215))
+            p.setPen(QPen(rim_col, 1.8))
+            p.drawEllipse(lens_center, rad_len, rad_len)
+
+            # Vach tham chieu 0 deg (thang dung)
+            p.setPen(QPen(QColor(226, 232, 240, 120), 1.0, Qt.PenStyle.DashLine))
+            p.drawLine(QPointF(x_mid, cy_s - rad_len + 2.0), QPointF(x_mid, cy_s + rad_len - 2.0))
+
+            # Hinh quat the hien goc lech so voi phuong dung 0 deg (22.5 deg hep, 45 deg rong ro)
+            p.setBrush(QColor(rim_col.red(), rim_col.green(), rim_col.blue(), 110))
+            p.setPen(Qt.PenStyle.NoPen)
+            wedge_r = rad_len - 1.5
+            p.drawPie(
+                QRectF(x_mid - wedge_r, cy_s - wedge_r, wedge_r * 2.0, wedge_r * 2.0),
+                90 * 16,
+                int(round(-eve_deg * 16)),
             )
+
+            # 3 duong khe phan cuc song song xoay dung goc eve_deg
+            rad = math.radians(eve_deg)
+            dx, dy = math.sin(rad) * (rad_len - 2.0), -math.cos(rad) * (rad_len - 2.0)
+            px_n, py_n = math.cos(rad), math.sin(rad)
+            for off, pen_col, pen_w in (
+                (-5.5, QColor(255, 212, 59, 130), 1.1),
+                (5.5, QColor(255, 212, 59, 130), 1.1),
+                (0.0, QColor("#FFD43B"), 2.4),
+            ):
+                scale = math.sqrt(max(0.2, 1.0 - (off / rad_len) ** 2))
+                cx_o = x_mid + px_n * off
+                cy_o = cy_s + py_n * off
+                p.setPen(QPen(pen_col, pen_w))
+                p.drawLine(
+                    QPointF(cx_o - dx * scale, cy_o - dy * scale),
+                    QPointF(cx_o + dx * scale, cy_o + dy * scale),
+                )
+
             if self._channel_item.startswith("eve_"):
                 deg_s = self._channel_item.replace("eve_", "").replace(".", ",")
                 slot_lbl = f"EVE {deg_s}°"
             else:
                 slot_lbl = "NGHE LÉN EVE!"
-            slot_col = QColor("#FF6B86")
+            slot_col = QColor("#FFD43B") if is_sneaky else QColor("#FF6B86")
         elif self._channel_item == "plastic":
             p.setPen(QPen(QColor("#38BDF8"), 1.8))
             p.setBrush(QColor(56, 189, 248, 60))

@@ -29,6 +29,7 @@ from ..core.hardware import DarkMeasureWorker, LiveLdrMonitorWorker, QuickHwTest
 from ..core.protocol_session import HermexSessionController
 from ..core.qkd_engine import DEFAULT_T_BLOCK, DEFAULT_T_L, DEFAULT_T_Q, DEFAULT_WAIT_MS
 from ..core.sound_fx import SFX
+from .click_guard import click_ok
 from .ux_tour import SpotlightTourOverlay
 
 
@@ -117,6 +118,7 @@ class CalibrationWizardDialog(QDialog):
         self._live_worker: Optional[LiveLdrMonitorWorker] = None
         self._dark_worker: Optional[DarkMeasureWorker] = None
         self._hw_test_worker: Optional[QuickHwTestWorker] = None
+        self._hw_test_btns = []
         self._suggested_profile: str = "hall"
 
         self._tour: Optional[SpotlightTourOverlay] = None
@@ -323,6 +325,7 @@ class CalibrationWizardDialog(QDialog):
         for deg in (0, 45, 90, 135):
             b = QPushButton(f"{deg}°")
             b.clicked.connect(lambda _=False, a=deg: self._test_hw_now(angle=a))
+            self._hw_test_btns.append(b)
             ang_row.addWidget(b)
         l1.addLayout(ang_row)
         lay.addWidget(c1)
@@ -354,6 +357,7 @@ class CalibrationWizardDialog(QDialog):
         b_lon.clicked.connect(lambda: self._test_hw_now(laser_pwm=self.pwm_slider.value()))
         b_loff = QPushButton("Tắt Laser")
         b_loff.clicked.connect(lambda: self._test_hw_now(laser_pwm=0))
+        self._hw_test_btns.extend([b_lon, b_loff])
         ls_btns.addWidget(b_lon)
         ls_btns.addWidget(b_loff)
         ls_btns.addStretch(1)
@@ -463,6 +467,10 @@ class CalibrationWizardDialog(QDialog):
         self.ctrl.run_auto_env_calibration()
 
     def _run_auto_env_calib(self):
+        if self.ctrl.is_busy() or not click_ok("dlg_calib", 1500):
+            return
+        if self._hw_test_worker is not None and self._hw_test_worker.isRunning():
+            return
         SFX.play("click")
         self._stop_live()
         self.ctrl.run_auto_env_calibration()
@@ -531,18 +539,33 @@ class CalibrationWizardDialog(QDialog):
         })
         self.accept()
 
+    def _set_hw_test_enabled(self, on: bool):
+        for b in self._hw_test_btns:
+            b.setEnabled(on)
+
     def _test_hw_now(self, angle: Optional[int] = None, laser_pwm: Optional[int] = None):
+        if not click_ok("hw_servo_test", 850):
+            return
+        if self.ctrl.is_busy():
+            self.hw_test_status.setText("Đang có phiên đo chạy, chờ xong rồi thử lại.")
+            return
         SFX.play("dial")
         if self.ctrl.hw_mode != "real" or not self.ctrl.com_port or self.ctrl.com_port.startswith("("):
             self.hw_test_status.setText("Chế độ Mô phỏng: đã thử thông số (cắm ESP32 thật để xoay servo).")
             return
         if self._hw_test_worker is not None and self._hw_test_worker.isRunning():
             return
+        self._stop_live()
+        self._set_hw_test_enabled(False)
         trim = self.sl_trim_a.value() if self.ctrl.role == "Alice" else self.sl_trim_b.value()
         self.hw_test_status.setText("Đang gửi lệnh xuống ESP32...")
         self._hw_test_worker = QuickHwTestWorker(self.ctrl.com_port, self.ctrl.role, angle, laser_pwm, trim, self)
-        self._hw_test_worker.finished_msg.connect(lambda _ok, msg: self.hw_test_status.setText(msg))
+        self._hw_test_worker.finished_msg.connect(self._on_hw_test_done)
         self._hw_test_worker.start()
+
+    def _on_hw_test_done(self, _ok: bool, msg: str):
+        self._set_hw_test_enabled(True)
+        self.hw_test_status.setText(msg)
 
     def _on_pwm_changed(self, val: int):
         self.pwm_val_lbl.setText(f"{val} / 255")
@@ -578,7 +601,7 @@ class CalibrationWizardDialog(QDialog):
             w.stop()
         self.live_btn.blockSignals(True)
         self.live_btn.setChecked(False)
-        self.live_btn.setText("Xem cảm biến")
+        self.live_btn.setText("Xem trực tiếp")
         self.live_btn.blockSignals(False)
 
     def _on_live_sample(self, adc: int):
@@ -586,6 +609,10 @@ class CalibrationWizardDialog(QDialog):
         self.sparkline.push(adc)
 
     def _run_dark_measure(self):
+        if self.ctrl.is_busy() or not click_ok("dlg_dark", 1200):
+            return
+        if self._hw_test_worker is not None and self._hw_test_worker.isRunning():
+            return
         SFX.play("click")
         self._stop_live()
         self.dark_btn.setEnabled(False)

@@ -62,7 +62,7 @@ from .chat_panel import ChatPanelWidget
 from .circuit_viewer import CircuitDiagramsDialog
 from .click_guard import click_ok
 from .firmware_dialog import Esp32FlasherDialog
-from .help_coach import ConceptHelpButton, StemMiniLabDialog
+from .help_coach import ConceptHelpButton, StemMiniLabDialog, StoryIntroDialog
 from .optical_bench_2d import OpticalBench2DWidget
 from .optical_bench_3d import Model3DInspectorDialog
 from .pixel_game import PixelGameWidget
@@ -189,6 +189,7 @@ class MainWindow(QMainWindow):
         self._hint_pulse_timer.setInterval(520)
         self._hint_pulse_timer.timeout.connect(self._tick_hint_pulse)
         self._tour: Optional[SpotlightTourOverlay] = None
+        self._story_seen: bool = False
         self._tour_seen: bool = False
         self._game_tour_seen: bool = False
         self._tour_tab: int = 0
@@ -321,6 +322,10 @@ class MainWindow(QMainWindow):
         self.act_net_batch.setToolTip("Chỉ áp dụng khi cả 2 máy chạy mô phỏng; mạch ESP32 thật luôn đo từng lượt.")
         self.act_net_batch.triggered.connect(lambda on: self._set_net_batch(on))
         net_menu.addAction(self.act_net_batch)
+
+        act_story = QAction("Câu chuyện lượng tử", self)
+        act_story.triggered.connect(self.open_story_intro)
+        tech_menu.addAction(act_story)
 
         act_tour = QAction("Hướng dẫn", self)
         act_tour.triggered.connect(lambda: self.start_tour())
@@ -1004,6 +1009,7 @@ class MainWindow(QMainWindow):
 
     def _restore_initial_state(self):
         saved = load_settings(self.settings_path)
+        self._story_seen = bool(saved.get("_story_seen", False))
         self._tour_seen = bool(saved.get("_tour_seen", False))
         self._game_tour_seen = bool(saved.get("_game_tour_seen", False))
         role = self._initial_role or str(saved.get("_last_role", "Alice"))
@@ -1011,8 +1017,23 @@ class MainWindow(QMainWindow):
         self._switch_role(role, save=False)
         self._set_ui_mode(self._ui_mode)
         self._update_next_step_guidance()
-        if not self._tour_seen and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
-            QTimer.singleShot(350, self._maybe_auto_tour)
+        if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            if not self._story_seen:
+                QTimer.singleShot(300, self._maybe_first_story)
+            elif not self._tour_seen:
+                QTimer.singleShot(350, self._maybe_auto_tour)
+
+    def _maybe_first_story(self):
+        if self.isVisible() and not self._story_seen:
+            self.open_story_intro()
+            self._story_seen = True
+            self._save_current_role_settings()
+            if not self._tour_seen:
+                QTimer.singleShot(180, self._maybe_auto_tour)
+
+    def open_story_intro(self):
+        SFX.play("click")
+        StoryIntroDialog(self).exec()
 
     def _maybe_auto_tour(self):
         if self.isVisible() and not self._tour_seen:
@@ -1201,6 +1222,7 @@ class MainWindow(QMainWindow):
         # Luu them co tour_seen o muc goc (tranh hien lai tour cho nguoi da xem)
         try:
             cur = load_settings(self.settings_path)
+            cur["_story_seen"] = bool(self._story_seen)
             cur["_tour_seen"] = bool(self._tour_seen)
             cur["_game_tour_seen"] = bool(self._game_tour_seen)
             with open(self.settings_path, "w", encoding="utf-8") as f:
@@ -1528,8 +1550,9 @@ class MainWindow(QMainWindow):
         LanDiagnosticsDialog(self.ctrl.role, self.ip_input.text().strip(), port, self).exec()
 
     def _run_quick_env_calib(self):
-        if self.ctrl.is_busy():
+        if self.ctrl.is_busy() or not click_ok("auto_calib", 1500):
             return
+        self.pixel_game.stop_hardware_monitors()
         SFX.play("click")
         self.ctrl.run_auto_env_calibration()
 
@@ -1565,6 +1588,7 @@ class MainWindow(QMainWindow):
             self._update_next_step_guidance()
 
     def _open_esp32_flasher(self):
+        self.pixel_game.stop_hardware_monitors()
         SFX.play("click")
         Esp32FlasherDialog(self.ctrl.role, self.com_combo.currentText(), self).exec()
         self._refresh_com_ports()
@@ -1574,6 +1598,7 @@ class MainWindow(QMainWindow):
         self.pixel_game.arena.set_fps_mode(low_power)
 
     def _open_calibration_wizard(self):
+        self.pixel_game.stop_hardware_monitors()
         dlg = CalibrationWizardDialog(self.ctrl, self)
         dlg.apply_profile_requested.connect(self._apply_profile_key)
         dlg.tuning_applied.connect(self._on_sensor_tuning_applied)
@@ -1650,6 +1675,7 @@ class MainWindow(QMainWindow):
     def _start_bb84_clicked(self):
         if self.ctrl.is_busy() or not click_ok("start_bb84", 1000):
             return
+        self.pixel_game.stop_hardware_monitors()
         if not self.ctrl.is_connected():
             if self.ctrl.hw_mode == "real":
                 QMessageBox.information(self, "Chưa nối 2 máy", "Hãy bấm Phát Wi-Fi trên Alice rồi nối máy Bob trước nhé!")
@@ -1660,17 +1686,19 @@ class MainWindow(QMainWindow):
         self._run_bb84_session_now(self.nbits_spin.value())
 
     def _start_game_real_round(self):
-        """Chay 1 hiep 24 luot nhanh cho Game Thach do Eve tren mach that (hoac thu 1 may)."""
-        if self.ctrl.is_busy() or not click_ok("game_round", 1000):
+        """Chay 1 hiep nhanh cho Game mach that (36 luot tren mach ESP32 that de on dinh, 24 luot ao)."""
+        is_real = self.ctrl.hw_mode == "real"
+        if self.ctrl.is_busy() or not click_ok("game_round", 1500 if is_real else 900):
             return
+        self.pixel_game.stop_hardware_monitors()
         if not self.ctrl.is_connected():
-            if self.ctrl.hw_mode == "real":
+            if is_real:
                 QMessageBox.information(self, "Chưa nối 2 máy", "Hãy nối 2 máy Alice và Bob để chạy hiệp đo ESP32 thật!")
                 return
             self._pending_solo_action = "start_game_round"
             self.start_solo_sandbox()
             return
-        self._run_bb84_session_now(24, False)
+        self._run_bb84_session_now(36 if is_real else 24, False)
 
     def _run_bb84_session_now(self, rounds: int, fill: bool = True):
         # Bat buoc hieu chuan moi truong truoc khi chay (Mo phong: tu dong chay nhanh ~0.7s noi lien!)
@@ -1822,6 +1850,9 @@ class MainWindow(QMainWindow):
 
     def _on_busy_changed(self, busy: bool, task_name: str):
         self.btn_start_bb84.setEnabled(not busy)
+        self.btn_auto_calib.setEnabled(not busy)
+        self.btn_hw_real.setEnabled(not busy)
+        self.btn_hw_virtual.setEnabled(not busy)
         self.btn_stop.setEnabled(busy)
         idle_txt = "Tạo khóa →" if self.ctrl.role == "Alice" else "← Tạo khóa"
         self.btn_start_bb84.setText("Đang đo..." if busy else idle_txt)
