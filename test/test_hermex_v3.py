@@ -1052,6 +1052,212 @@ class TestHermexV3(unittest.TestCase):
         self.assertIn("2N2222", agents_txt)
         self.assertFalse(pathlib.Path(ROOT_DIR, "Hermex_app", "assets", "diagrams").exists())
 
+    def test_16_teardown_3d_module_and_low_end_perf(self):
+        import base64
+        import json
+        import pathlib
+        import numpy as np
+        from Hermex_app.ui.teardown import (
+            AutoTourDirector,
+            PerfTierGuard,
+            SmoothCameraRig,
+            StagedExplodeSolver,
+            load_model_package,
+        )
+        from Hermex_app.ui.teardown.callout_overlay import project_3d_to_2d
+
+        # 0. Khong co dau gach dai trong cac file teardown moi
+        new_files = [
+            "Hermex_app/assets/hermex_teardown_config.json",
+            "Hermex_app/ui/teardown/__init__.py",
+            "Hermex_app/ui/teardown/model_registry.py",
+            "Hermex_app/ui/teardown/teardown_engine.py",
+            "Hermex_app/ui/teardown/callout_overlay.py",
+            "Hermex_app/ui/teardown/teardown_controls.py",
+            "Hermex_app/ui/optical_bench_3d.py",
+        ]
+        for rel in new_files:
+            txt = pathlib.Path(ROOT_DIR, rel).read_text(encoding="utf-8")
+            self.assertNotIn("\u2014", txt, f"Em dash found in {rel}")
+            self.assertNotIn("\u2013", txt, f"En dash found in {rel}")
+
+        # 1. StagedExplodeSolver: tang ngoai (1) tach truoc tang loi (4)
+        solver = StagedExplodeSolver(num_layers=4, overlap=0.35)
+        f1 = solver.factor_for(0.35, layer=1)
+        f4 = solver.factor_for(0.35, layer=4)
+        self.assertGreater(f1, f4)
+        self.assertEqual(solver.factor_for(0.0, layer=1), 0.0)
+        self.assertEqual(solver.factor_for(1.0, layer=4), 1.0)
+        # Co lap cum: part ngoai cum phai dung yen
+        self.assertEqual(solver.factor_for(0.8, layer=1, part_group="mach", isolate_group="laser"), 0.0)
+        self.assertGreater(solver.factor_for(0.8, layer=1, part_group="laser", isolate_group="laser"), 0.5)
+
+        # 2. SmoothCameraRig: hoi tu muot & user_override huy glide ngay
+        rig = SmoothCameraRig(yaw=0.0, pitch=0.2, zoom=1.0, pan=[0.0, 0.0, 0.0])
+        rig.set_target(yaw=0.8, pitch=0.5, zoom=2.0, pan=[100.0, 0.0, 50.0])
+        self.assertTrue(rig.gliding)
+        for _ in range(40):
+            rig.step(0.025)
+        self.assertAlmostEqual(rig.yaw, 0.8, places=2)
+        self.assertAlmostEqual(rig.zoom, 2.0, places=2)
+        rig.set_target(yaw=1.5, pitch=0.5, zoom=2.5, pan=[0.0, 0.0, 0.0])
+        rig.user_override(yaw=0.1, pitch=0.2, zoom=1.1, pan=[5.0, 5.0, 5.0])
+        self.assertFalse(rig.gliding)
+        self.assertAlmostEqual(rig.yaw, 0.1, places=4)
+
+        # 3. AutoTourDirector: chay buoc + nha quyen ngay khi nguoi dung cham
+        pkg = load_model_package()
+        self.assertGreaterEqual(len(pkg.config.tour_steps), 4)
+        tour = AutoTourDirector(pkg.config.tour_steps, loop=True)
+        tour.start()
+        fr0 = tour.advance(0.1)
+        self.assertIsNotNone(fr0)
+        self.assertTrue(fr0.step_entered)
+        fr1 = tour.advance(4.0)
+        self.assertIsNotNone(fr1)
+        self.assertTrue(tour.take_over())
+        self.assertFalse(tour.active)
+        self.assertIsNone(tour.advance(0.1))
+
+        # 4. PerfTierGuard: gia lap may yeu (frame 60 ms) -> tu ha tu 0 -> 1 -> 2
+        guard = PerfTierGuard(initial_tier=0, slow_threshold_s=0.042, window_frames=6)
+        self.assertEqual(guard.interval_ms, 16)
+        downgraded = None
+        for _ in range(6):
+            downgraded = guard.record_dt(0.06)
+        self.assertEqual(downgraded, 1)
+        self.assertEqual(guard.interval_ms, 33)
+        for _ in range(6):
+            downgraded = guard.record_dt(0.06)
+        self.assertEqual(downgraded, 2)
+        self.assertTrue(guard.simplify_effects)
+
+        # 5. Chieu 3D-to-2D co ban
+        ident = np.eye(4, dtype=np.float32)
+        p_center = project_3d_to_2d((0.0, 0.0, 0.0), ident, 800.0, 600.0)
+        self.assertIsNotNone(p_center)
+        self.assertAlmostEqual(p_center[0], 400.0, places=1)
+        self.assertAlmostEqual(p_center[1], 300.0, places=1)
+        self.assertIsNone(project_3d_to_2d((0.0, 0.0, 5.0), ident, 800.0, 600.0))
+
+        # 6. Doi model 3D moi (mock JSON khong khop config cu) -> van nap & mo dialog muot
+        tri = np.array([0, 0, 0, 500, 0, 0, 0, 500, 0], dtype="<i2")
+        tri_b64 = base64.b64encode(tri.tobytes()).decode("ascii")
+        mock_model = {
+            "version": "mock",
+            "groups": [],
+            "parts": [
+                {
+                    "ten": f"custom_part_{i}",
+                    "label": f"Chi tiet moi {i}",
+                    "group": "alpha" if i < 3 else "beta",
+                    "kind": "print_black",
+                    "material": "PLA",
+                    "qty": 1,
+                    "volume_cm3": 2.0,
+                    "dims": "10x10x10",
+                    "role": "Thu nghiem",
+                    "mau": [0.4, 0.6, 0.9],
+                    "alpha": 1.0,
+                    "explode": [0, 0, 20 + i * 5],
+                    "bbox": [[i * 20, 0, 0], [i * 20 + 10, 10, 10]],
+                    "center": [i * 20 + 5, 5, 5],
+                    "v": tri_b64,
+                }
+                for i in range(5)
+            ],
+        }
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as mf:
+            json.dump(mock_model, mf, ensure_ascii=False)
+            mock_path = mf.name
+        try:
+            mpkg = load_model_package(model_path=mock_path, config_path=None)
+            self.assertEqual(len(mpkg.groups), 2)
+            self.assertEqual(len(mpkg.parts_meta), 5)
+            self.assertIsNotNone(mpkg.get_group_camera("alpha"))
+            self.assertGreaterEqual(len(mpkg.get_callouts_for("alpha")), 1)
+            mock_dlg = Model3DInspectorDialog(model_path=mock_path, config_path="")
+            self.assertEqual(len(mock_dlg.parts), 5)
+            mock_dlg.show()
+            QCoreApplication.processEvents()
+            mock_dlg.close()
+        finally:
+            if os.path.isfile(mock_path):
+                os.remove(mock_path)
+
+        # 7. Sandbox UI da ty le man hinh (4:3, HD, Laptop, Full HD) + doi che do vo + isolate + tour
+        dlg = Model3DInspectorDialog()
+        self.assertEqual(len(dlg.parts), 32)
+        for mode in ("solid", "cutaway", "xray"):
+            dlg.teardown_bar._on_mode_click(mode)
+            self.assertEqual(dlg.gl_view.cut_mode, mode)
+        for g in dlg.groups:
+            dlg.teardown_bar._on_isolate_click(g["id"])
+            self.assertEqual(dlg.gl_view.isolate_group, g["id"])
+        dlg.teardown_bar._on_isolate_click(None)
+        self.assertIsNone(dlg.gl_view.isolate_group)
+        # 7. Kiem tra 0 va cham giua 31 chi tiet co khi khi thao tung 100% (gap 4 mm)
+        mech = [p for p in dlg.parts if p.ten != "ref_tia_laser"]
+        self.assertEqual(len(mech), 31)
+        for i in range(len(mech)):
+            bb_i = mech[i].meta["bbox"]
+            ei = mech[i].explode_vec
+            a0 = np.array(bb_i[:3], dtype=float) + ei
+            a1 = np.array(bb_i[3:], dtype=float) + ei
+            for j in range(i + 1, len(mech)):
+                bb_j = mech[j].meta["bbox"]
+                ej = mech[j].explode_vec
+                b0 = np.array(bb_j[:3], dtype=float) + ej
+                b1 = np.array(bb_j[3:], dtype=float) + ej
+                overlap = all(a0[k] < b1[k] + 4.0 and b0[k] < a1[k] + 4.0 for k in range(3))
+                self.assertFalse(overlap, f"Collision at explode=100%: {mech[i].ten} <-> {mech[j].ten}")
+
+        # 8. Kiem tra _read_gl_pixel_rgba an toan (khong crash TypeError)
+        from Hermex_app.ui.optical_bench_3d import _read_gl_pixel_rgba
+        _ = _read_gl_pixel_rgba(0, 0)
+
+        # 9. Thanh cong cu 1 hang gon gang + nhan mac dinh tat + tu xoay + dat lai + 4 buoc + 4 ty le man hinh
+        self.assertFalse(dlg.teardown_bar.btn_callouts.isChecked())
+        self.assertEqual(len(dlg.model_pkg.config.layer_descriptions), 4)
+        dlg.teardown_bar.btn_callouts.setChecked(True)
+        self.assertTrue(dlg.gl_view._callouts_enabled)
+        dlg.teardown_bar.btn_callouts.setChecked(False)
+        dlg.teardown_bar.set_explode_pct(100, emit=True)
+        self.assertAlmostEqual(dlg.gl_view._target_explode, 1.0, places=3)
+        self.assertIn("Bước 4/4", dlg.callout_overlay._step_hint)
+
+        # Tu xoay 360 do + nha quyen khi nguoi dung cham
+        dlg.teardown_bar.btn_turn.setChecked(True)
+        self.assertTrue(dlg.gl_view.turntable)
+        yaw0 = dlg.gl_view.yaw
+        dlg.gl_view._step_animation()
+        self.assertGreaterEqual(dlg.gl_view.yaw, yaw0)
+        dlg.gl_view.user_interacted.emit()
+        self.assertFalse(dlg.gl_view.turntable)
+
+        # Dat lai dua ve trang thai sach
+        dlg.teardown_bar.btn_reset.click()
+        self.assertIsNone(dlg.gl_view.isolate_group)
+        self.assertEqual(dlg.gl_view.cut_mode, "solid")
+        self.assertAlmostEqual(dlg.gl_view._target_explode, 0.0, places=3)
+        self.assertEqual(dlg.callout_overlay._step_hint, "")
+
+        dlg.teardown_bar.btn_tour.setChecked(True)
+        self.assertTrue(dlg.tour.active)
+        dlg._tour_tick()
+        dlg.gl_view.user_interacted.emit()
+        self.assertFalse(dlg.tour.active)
+
+        for w, h in ((1024, 768), (1280, 720), (1366, 768), (1920, 1080)):
+            dlg.resize(w, h)
+            dlg.show()
+            QCoreApplication.processEvents()
+            self.assertLessEqual(dlg.teardown_bar.height(), 52)
+            self.assertGreaterEqual(dlg.gl_view.width(), 400)
+            self.assertGreaterEqual(dlg.gl_view.height(), 200)
+            self.assertEqual(dlg.callout_overlay.size(), dlg.gl_view.size())
+        dlg.close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

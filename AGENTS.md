@@ -39,14 +39,25 @@
 4. **Giao thức Serial ESP32-C3 (Firmware v2.0 Zero-Heap) & Phụ thuộc**: Giữ nguyên lệnh v1 `<angle>\n` -> `OK:<angle>`, `L:<pwm>` / `LON` / `LOFF` -> `LASER:<pwm>` (Alice) và `<angle>,<wait_ms>\n` / `R\n` -> `LDR:<val>` (Bob); bổ sung lệnh bảo vệ/chẩn đoán v2 `VER`, `PING`, `STAT`, `STOP`, `DETACH`, `BL:0/1`, `TEST`, `WD:<sec>` (Alice) và `RS` (Bob). Chỉ dùng thư viện trong `requirements.txt` (`py -3.14`), không thêm dependency nặng như `PyQt6-WebEngine`.
 5. **Trung thực khoa học**: Luôn nêu rõ HERMEX mô phỏng BB84 bằng laser cổ điển (chưa phải nguồn photon đơn lẻ).
 
-## 5. Gợi mở phát triển thêm cho Dev & AI Agents kế nhiệm
+## 5. Kiến trúc Teardown 3D (đúc kết từ `elvarofficial/teardown`)
+Hệ thống tháo lắp 3D được tách module độc lập tại `Hermex_app/ui/teardown/` + `Hermex_app/assets/hermex_teardown_config.json`, giữ nguyên pipeline **1-pass VBO trên VRAM** của `optical_bench_3d.py` (không FBO, không bloom/GTAO, không cấp phát lại VBO mỗi khung hình):
+- **Tách 4 lớp rõ ràng**:
+  1. `model_registry.py` + `hermex_teardown_config.json`: nguồn dữ liệu duy nhất về tầng tháo (`layer: 1..4`), `explode_overrides` (31 chi tiết cơ khí **0 va chạm**, khoảng hở an toàn `>= 4 mm`, Alice/Bob đối xứng), danh sách ẩn `cutaway` / mờ `xray`, mô tả `layer_descriptions`, camera từng cụm, nhãn chỉ dẫn và kịch bản `tour_steps`. Tự tính `bbox`, tâm cụm và camera dự phòng nếu thiếu config.
+  2. `teardown_engine.py` (toán thuần, không phụ thuộc PyQt/OpenGL): `StagedExplodeSolver` (`smootherstep` bóc tách tầng ngoài trước, lõi sau), `SmoothCameraRig` (nội suy `dt` thực + hủy glide ngay khi kéo chuột), `AutoTourDirector` (chạy vòng kịch bản, nhả quyền tức thì khi chạm chuột/phím hoặc bắt đầu phiên BB84), và `PerfTierGuard` (chạy ngầm 3 bậc: `60 FPS` 16ms -> `30 FPS` 33ms -> `Nhẹ` tắt nhãn khi kéo).
+  3. `callout_overlay.py`: chiếu 3D-to-2D (`MVP`), tối đa 5 nhãn tiêu điểm vuông `0px` kèm đường dẫn (mặc định tắt để mô hình thoáng), thanh bước tháo lắp (`Bước 1/4..4/4`) và gợi ý phím tắt nhẹ ở cạnh dưới.
+  4. `teardown_controls.py`: thanh điều khiển **1 hàng gọn duy nhất** (`<= 44px`), tiếng Việt tự nhiên: chọn góc nhìn, xem riêng từng cụm (`Toàn bộ máy` + các cụm tự sinh từ JSON), 3 chế độ vỏ (`Vỏ kín` / `Mở vỏ` / `Xuyên thấu`), thanh `Tách` nội suy mượt (`Tách hết`/`Lắp lại`), `Chú thích`, `Tự xoay` (bàn quay 360°), `Giới thiệu` (Auto-Tour), `Lưu ảnh` (PNG cho báo cáo STEM), và `Đặt lại`.
+- **Tương tác nhanh & An toàn OpenGL**: Đúp chuột vào chi tiết để phóng vào cụm (đúp nền trống để về toàn cảnh); phím tắt `Space` (tách/lắp), `R` (đặt lại), `X` (xuyên thấu), `T` (tự xoay); click picking dùng `_read_gl_pixel_rgba` (`ctypes.windll.opengl32.glReadPixels` trên Windows) để tránh lỗi chữ ký PyQt6.
+- **Đổi model 3D mới không cần sửa code Python**: chỉ cần thay `Hermex_app/assets/hermex_model_3d.json` và (tùy chọn) cập nhật `hermex_teardown_config.json`; mọi cụm/chi tiết mới sẽ tự động sinh danh sách cụm, tầng tháo mặc định, camera theo `bbox` và chú thích.
+- **Nguyên tắc giữ nguyên từ `teardown`**: một nguồn số liệu thật điều khiển cả hình học lẫn nhãn; luôn cô lập và mở vỏ phần đang hoạt động; camera mượt & rõ cơ cấu; 1 màu nhấn duy nhất (`#00E5A8` khi cô lập, `#FFD43B` khi tổng thể); dừng toàn bộ `QTimer` trong `hideEvent()`/`closeEvent()`.
+
+## 6. Gợi mở phát triển thêm cho Dev & AI Agents kế nhiệm
 Các hướng mở rộng an toàn có thể phát triển tiếp mà không phá vỡ lõi hiện tại:
 - **Chẩn đoán căn chỉnh tia laser thực địa**: Bổ sung màn hình hướng dẫn căn chỉnh 2 vít Yaw/Pitch dựa trên đường cong `LiveLdrSparkline` khi góc sáng chưa đạt tương phản tối thiểu.
 - **Nhật ký thí nghiệm lớp học (STEM Lab Report)**: Xuất báo cáo HTML/PDF nhẹ (dùng `QPainter` hoặc HTML thuần, không thêm thư viện nặng) gồm ảnh chụp đồ thị Sifting, QBER, độ sáng $L$ và kết luận cho nhóm học sinh nộp bài thực hành.
 - **Mở rộng chế độ Game & Thử thách**: Thêm màn mô phỏng nhiễu ánh sáng đèn sân khấu động hoặc chế độ thi đấu LAN 2 máy (1 máy làm Alice/Bob, máy kia điều chỉnh góc Eve thời gian thực trong `Đổi vai làm Eve`).
 - **Tối ưu phần cứng ESP32-C3**: Bổ sung lệnh kiểm tra phiên bản firmware (`VER\n`) nếu cập nhật đồng bộ cả `firmware/*.ino` và `firmware_manifest.json`.
 
-## 6. Lệnh chạy nhanh & Checklist trước khi kết thúc
+## 7. Lệnh chạy nhanh & Checklist trước khi kết thúc
 - **Chạy ứng dụng**: `py -3.14 Hermex_app/Hermex_app.py --role alice` và `--role bob`
 - **Kiểm thử bắt buộc sau mọi thay đổi**: `py -3.14 test/test_hermex_v3.py` (phải đạt 100% OK, bao gồm test 0 dấu gạch dài, hiệu chuẩn 3 môi trường x 5 kịch bản và Responsive 4 tỷ lệ màn hình).
 - **Dọn dẹp**: Xóa toàn bộ `__pycache__`, `.pyc`, file tạm trước khi commit & push.

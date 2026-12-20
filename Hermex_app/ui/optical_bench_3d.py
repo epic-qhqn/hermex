@@ -5,6 +5,7 @@ import json
 import math
 import os
 import random
+import sys
 import time
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
@@ -23,6 +24,7 @@ from PyQt6.QtOpenGLWidgets import QOpenGLWidget
 from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -37,6 +39,16 @@ from PyQt6.QtWidgets import (
 )
 
 from ..core.calibration import APP_DIR, ROOT_DIR
+from .teardown import (
+    AutoTourDirector,
+    ModelPackage,
+    PerfTierGuard,
+    SmoothCameraRig,
+    StagedExplodeSolver,
+    load_model_package,
+)
+from .teardown.callout_overlay import CalloutOverlayWidget, project_3d_to_2d
+from .teardown.teardown_controls import TeardownControlsBar
 
 MODEL_JSON_PATH = os.path.join(APP_DIR, "assets", "hermex_model_3d.json")
 WEB_3D_HTML_PATH = os.path.join(ROOT_DIR, "web", "mo-hinh-3d.html")
@@ -67,12 +79,12 @@ CUTAWAY_HIDE_PARTS = {
 }
 
 CAMERA_PRESETS = {
-    "live":  ("Lát cắt hoạt động", -0.34, 0.30, 1.32, [175.0, -5.0, 56.0]),
-    "iso":   ("Tổng thể",          -0.52, 0.42, 1.02, [170.0, -10.0, 38.0]),
-    "front": ("Mặt trước",          0.00, 0.08, 1.18, [170.0,   0.0, 46.0]),
-    "top":   ("Từ trên",            0.00, 1.44, 1.04, [170.0, -12.0, 36.0]),
-    "laser": ("Cụm Laser",         -0.68, 0.34, 2.25, [ 14.0,   0.0, 62.0]),
-    "ldr":   ("Cụm LDR",            0.62, 0.34, 2.25, [315.0,   0.0, 58.0]),
+    "live":  ("Mở vỏ hoạt động", -0.34, 0.30, 1.32, [175.0, -5.0, 56.0]),
+    "iso":   ("Tổng thể",         -0.52, 0.42, 1.02, [170.0, -10.0, 38.0]),
+    "front": ("Mặt trước",         0.00, 0.08, 1.18, [170.0,   0.0, 46.0]),
+    "top":   ("Từ trên",           0.00, 1.44, 1.04, [170.0, -12.0, 36.0]),
+    "laser": ("Đầu Laser",        -0.68, 0.34, 2.25, [ 14.0,   0.0, 62.0]),
+    "ldr":   ("Cảm biến LDR",      0.62, 0.34, 2.25, [315.0,   0.0, 58.0]),
 }
 
 
@@ -219,17 +231,38 @@ class _Photon3D:
     b_cmd: Optional[float] = None   # goc Bob theo lenh cua luot nay
 
 
+def _read_gl_pixel_rgba(rx: int, ry: int) -> Optional[Tuple[int, int, int, int]]:
+    """Doc 1 pixel RGBA tu framebuffer OpenGL, tranh loi chu ky PyQt6 glReadPixels."""
+    try:
+        if sys.platform == "win32":
+            buf = (ctypes.c_ubyte * 4)()
+            ctypes.windll.opengl32.glReadPixels(
+                int(rx), int(ry), 1, 1, 0x1908, 0x1401, buf
+            )
+            return (int(buf[0]), int(buf[1]), int(buf[2]), int(buf[3]))
+    except Exception:
+        return None
+    return None
+
+
 class _PartEntry:
-    def __init__(self, idx: int, meta: dict):
+    def __init__(self, idx: int, meta: dict, layer: int = 2, explode_override: Optional[List[float]] = None):
         self.idx = idx
         self.ten: str = meta["ten"]
+        self.group: str = str(meta.get("group", ""))
         self.meta: dict = meta
+        self.layer: int = int(layer)
         self.vbo_data, self.vert_count = _decode_interleaved_vbo(meta["v"])
-        ex = meta.get("explode", [0.0, 0.0, 35.0])
+        ex = explode_override if explode_override is not None else meta.get("explode", [0.0, 0.0, 35.0])
         ex_arr = np.array(ex, dtype=np.float32)
         ex_len = float(np.linalg.norm(ex_arr)) or 1.0
         self.explode_vec = ex_arr
         self.axis_vec = ex_arr / ex_len
+        c = meta.get("center", [0.0, 0.0, 0.0])
+        self.center = np.array(
+            [float(c[0]), float(c[1]), float(c[2])] if isinstance(c, (list, tuple)) and len(c) == 3 else [0.0, 0.0, 0.0],
+            dtype=np.float32,
+        )
         self.color = np.array(meta.get("mau", [0.5, 0.55, 0.7]), dtype=np.float32)
         self.alpha = float(meta.get("alpha", 1.0))
         self.visible: bool = True
@@ -237,14 +270,18 @@ class _PartEntry:
         self.gl_vbo: Optional[QOpenGLBuffer] = None
 
 
-def load_hermex_3d_parts() -> Tuple[List[dict], List[_PartEntry]]:
-    if not os.path.isfile(MODEL_JSON_PATH):
-        return [], []
-    with open(MODEL_JSON_PATH, "r", encoding="utf-8") as f:
-        data = json.load(f)
-    groups = list(data.get("groups", []))
-    parts = [_PartEntry(i, pm) for i, pm in enumerate(data.get("parts", []))]
-    return groups, parts
+def load_hermex_3d_parts(model_path: Optional[str] = None, config_path: Optional[str] = None) -> Tuple[List[dict], List[_PartEntry]]:
+    pkg = load_model_package(model_path=model_path or MODEL_JSON_PATH, config_path=config_path)
+    parts = [
+        _PartEntry(
+            i,
+            pm,
+            layer=pkg.config.layer_of(str(pm.get("ten", "")), str(pm.get("group", ""))),
+            explode_override=pkg.config.explode_of(str(pm.get("ten", "")), pm.get("explode", [0.0, 0.0, 35.0])),
+        )
+        for i, pm in enumerate(pkg.parts_meta)
+    ]
+    return list(pkg.groups), parts
 
 
 class OpenGLBenchWidget(QOpenGLWidget):
@@ -252,6 +289,10 @@ class OpenGLBenchWidget(QOpenGLWidget):
 
     part_clicked = pyqtSignal(object)  # _PartEntry | None
     photon_measured = pyqtSignal(dict)  # ket qua 1 xung khi toi cam bien LDR
+    user_interacted = pyqtSignal()      # nguoi dung cham chuot/cuon -> nha quyen Auto-Tour
+    perf_tier_changed = pyqtSignal(int, str)  # (tier, label)
+    callouts_updated = pyqtSignal(list) # danh sach nhan da chieu 2D
+    group_focus_requested = pyqtSignal(object)  # str | None khi dup chuot vao cum
 
     def __init__(
         self,
@@ -259,20 +300,43 @@ class OpenGLBenchWidget(QOpenGLWidget):
         parts: Optional[List[_PartEntry]] = None,
         cutaway_default: bool = True,
         parent=None,
+        model_pkg: Optional[ModelPackage] = None,
     ):
         super().__init__(parent)
+        self.model_pkg = model_pkg or load_model_package(model_path=MODEL_JSON_PATH)
         if groups is None or parts is None:
-            groups, parts = load_hermex_3d_parts()
+            groups = list(self.model_pkg.groups)
+            parts = [
+                _PartEntry(
+                    i,
+                    pm,
+                    layer=self.model_pkg.config.layer_of(str(pm.get("ten", "")), str(pm.get("group", ""))),
+                    explode_override=self.model_pkg.config.explode_of(str(pm.get("ten", "")), pm.get("explode", [0.0, 0.0, 35.0])),
+                )
+                for i, pm in enumerate(self.model_pkg.parts_meta)
+            ]
         self.groups = groups
         self.parts = parts
         self.part_by_name: Dict[str, _PartEntry] = {p.ten: p for p in self.parts}
 
         self.setMinimumHeight(200)
+        self.cut_mode: str = "cutaway" if cutaway_default else "solid"
         self.cutaway_mode: bool = cutaway_default
+        self.isolate_group: Optional[str] = None
+        self.staged_explode: bool = True
         self.explode: float = 0.0
+        self._target_explode: float = 0.0
         self.show_laser: bool = True
         self.show_refs: bool = True
         self.selected_part: Optional[_PartEntry] = None
+
+        self._cutaway_hide_parts = set(self.model_pkg.config.cutaway_hide_parts) or set(CUTAWAY_HIDE_PARTS)
+        self._xray_parts = set(self.model_pkg.config.xray_parts) or set(CUTAWAY_HIDE_PARTS)
+        self.explode_solver = StagedExplodeSolver(num_layers=self.model_pkg.config.num_layers, overlap=0.45)
+        self.perf_guard = PerfTierGuard(initial_tier=0)
+        self._frame_counter: int = 0
+        self._last_mvp: Optional[np.ndarray] = None
+        self._callouts_enabled: bool = False
 
         # Trang thai hoat dong thuc (xoay muot 60 FPS)
         self._target_alice_deg: float = 0.0
@@ -298,6 +362,7 @@ class OpenGLBenchWidget(QOpenGLWidget):
 
         preset_key = "live" if cutaway_default else "iso"
         _, y, p, z, pan = CAMERA_PRESETS[preset_key]
+        self.cam_rig = SmoothCameraRig(yaw=y, pitch=p, zoom=z, pan=list(pan))
         self.yaw, self.pitch, self.zoom, self.pan = y, p, z, list(pan)
         self._zoom_target = self.zoom  # dich zoom: banh xe chuot doi dich, khung hinh tien dan toi do (muot, khong nhay coc)
 
@@ -310,9 +375,11 @@ class OpenGLBenchWidget(QOpenGLWidget):
         self._last_pos = QPointF()
         self._down_pos = QPointF()
         self._pending_pick: Optional[Tuple[float, float]] = None
+        self._pending_double_pick: Optional[Tuple[float, float]] = None
+        self.turntable: bool = False
 
         self._anim_timer = QTimer(self)
-        self._anim_timer.setInterval(16)
+        self._anim_timer.setInterval(self.perf_guard.interval_ms)
         self._anim_timer.timeout.connect(self._step_animation)
         self._anim_timer.start()
 
@@ -355,17 +422,77 @@ class OpenGLBenchWidget(QOpenGLWidget):
         self.update()
 
     def set_cutaway(self, on: bool):
-        self.cutaway_mode = bool(on)
+        self.set_cut_mode("cutaway" if on else "solid")
+
+    def set_cut_mode(self, mode: str):
+        m = str(mode or "solid").lower()
+        if m not in ("solid", "cutaway", "xray"):
+            m = "solid"
+        self.cut_mode = m
+        self.cutaway_mode = (m == "cutaway")
+        self._emit_callouts()
         self.update()
 
-    def apply_preset(self, key: str):
+    def set_isolate_group(self, group_id: Optional[str], focus_camera: bool = True):
+        self.isolate_group = group_id if group_id else None
+        if focus_camera:
+            if self.isolate_group:
+                cam = self.model_pkg.get_group_camera(self.isolate_group)
+                if cam is not None:
+                    self.cam_rig.set_target(cam.yaw, cam.pitch, cam.zoom, list(cam.pan))
+            else:
+                _, y, p, z, pan = CAMERA_PRESETS["iso"]
+                self.cam_rig.set_target(y, p, z, list(pan))
+        self._emit_callouts()
+        self.update()
+
+    def set_staged_explode(self, on: bool):
+        self.staged_explode = bool(on)
+        self.update()
+
+    def set_turntable(self, on: bool):
+        self.turntable = bool(on)
+        self.update()
+
+    def set_callouts_enabled(self, on: bool):
+        self._callouts_enabled = bool(on)
+        if on:
+            self._emit_callouts()
+
+    def set_perf_tier(self, tier: int, lock: bool = True) -> int:
+        t = self.perf_guard.force_tier(tier, lock=lock)
+        self._anim_timer.setInterval(self.perf_guard.interval_ms)
+        self.perf_tier_changed.emit(t, self.perf_guard.label)
+        return t
+
+    def cycle_perf_tier(self) -> int:
+        t = self.perf_guard.cycle_tier()
+        self._anim_timer.setInterval(self.perf_guard.interval_ms)
+        self.perf_tier_changed.emit(t, self.perf_guard.label)
+        return t
+
+    def apply_preset(self, key: str, smooth: bool = False):
         _, y, p, z, pan = CAMERA_PRESETS.get(key, CAMERA_PRESETS["live"])
-        self.yaw, self.pitch, self.zoom, self.pan = y, p, z, list(pan)
-        self._zoom_target = self.zoom
+        if smooth:
+            self.cam_rig.set_target(y, p, z, list(pan))
+        else:
+            self.cam_rig.snap(y, p, z, list(pan))
+            self.yaw, self.pitch, self.zoom, self.pan = y, p, z, list(pan)
+            self._zoom_target = self.zoom
+        self.update()
+
+    def set_explode_target(self, val: float, instant: bool = False):
+        v = max(0.0, min(1.0, float(val)))
+        self._target_explode = v
+        if instant:
+            self.explode = v
         self.update()
 
     def reset_view(self):
         self.explode = 0.0
+        self._target_explode = 0.0
+        self.isolate_group = None
+        self.turntable = False
         for pt in self.parts:
             pt.visible = True
             pt.custom_offset = 0.0
@@ -514,9 +641,16 @@ class OpenGLBenchWidget(QOpenGLWidget):
 
     def _step_animation(self):
         now = time.perf_counter()
-        dt = min(0.05, max(0.001, now - self._last_t))
+        raw_dt = max(0.001, now - self._last_t)
+        dt = min(0.05, raw_dt)
         self._last_t = now
         changed = False
+
+        # Theo doi frame time de tu ha bac tai tren may yeu (khong bao gio treo)
+        new_tier = self.perf_guard.record_dt(raw_dt)
+        if new_tier is not None:
+            self._anim_timer.setInterval(self.perf_guard.interval_ms)
+            self.perf_tier_changed.emit(new_tier, self.perf_guard.label)
 
         # Servo quay deu toc do thuc (cham dan khi gan dich), khong nhay coc
         for attr_cur, attr_tgt in (("_cur_alice_deg", "_target_alice_deg"), ("_cur_bob_deg", "_target_bob_deg")):
@@ -540,12 +674,30 @@ class OpenGLBenchWidget(QOpenGLWidget):
             if v > 0.0:
                 setattr(self, name, max(0.0, v - rate * dt))
                 changed = True
-        dz = self._zoom_target - self.zoom
-        if abs(dz) > 1e-4:
-            self.zoom += dz * (1.0 - math.exp(-14.0 * dt))
+
+        # Noi suy tach tang muot khi keo slider hoac bam Bung/Lap
+        dex = self._target_explode - self.explode
+        if abs(dex) > 5e-4:
+            self.explode += dex * (1.0 - math.exp(-10.0 * dt))
             changed = True
-        elif dz != 0.0:
-            self.zoom = self._zoom_target
+        elif dex != 0.0:
+            self.explode = self._target_explode
+            changed = True
+
+        # Ban quay tu dong 360 do khi khong keo chuot / khong dang chuyen goc
+        if self.turntable and not self._dragging and not self.cam_rig.gliding:
+            self.yaw += 0.38 * dt
+            self.cam_rig.yaw = self.yaw
+            self.cam_rig.target_yaw = self.yaw
+            changed = True
+
+        # Noi suy camera muot + zoom target
+        self.cam_rig.set_zoom_target(self._zoom_target)
+        if self.cam_rig.step(dt):
+            self.yaw = self.cam_rig.yaw
+            self.pitch = self.cam_rig.pitch
+            self.zoom = self.cam_rig.zoom
+            self.pan = list(self.cam_rig.pan)
             changed = True
         if changed:
             self.update()
@@ -653,8 +805,20 @@ class OpenGLBenchWidget(QOpenGLWidget):
         )
         return proj @ view
 
+    def _part_offset(self, pt: _PartEntry) -> np.ndarray:
+        return self.explode_solver.offset_for(
+            progress=self.explode,
+            layer=pt.layer,
+            explode_vec=pt.explode_vec,
+            axis_vec=pt.axis_vec,
+            custom_offset=pt.custom_offset,
+            part_group=pt.group,
+            isolate_group=self.isolate_group,
+            staged=self.staged_explode,
+        )
+
     def _part_model_matrix(self, pt: _PartEntry) -> np.ndarray:
-        off = pt.explode_vec * self.explode + pt.axis_vec * pt.custom_offset
+        off = self._part_offset(pt)
         t_mat = _mat4_translate(float(off[0]), float(off[1]), float(off[2]))
         # Xoay dong bo theo goc thuc khi khong tach lap rap qua xa
         rot_m = np.eye(4, dtype=np.float32)
@@ -679,9 +843,63 @@ class OpenGLBenchWidget(QOpenGLWidget):
                 return False
         if pt.meta.get("kind") == "ref" and not self.show_refs:
             return False
-        if self.cutaway_mode and pt.ten in CUTAWAY_HIDE_PARTS:
+        if self.cut_mode == "cutaway" and pt.ten in self._cutaway_hide_parts:
             return False
         return True
+
+    def _part_render_style(self, pt: _PartEntry) -> Tuple[List[float], float, float]:
+        """Tra ve (color, alpha, glow) sau khi ap dung Cutaway / X-ray / Isolate."""
+        col = [float(pt.color[0]), float(pt.color[1]), float(pt.color[2])]
+        alpha = pt.alpha
+        glow = 0.0
+        if pt.ten == "ref_tia_laser":
+            glow = 1.0
+            pwm_fac = max(0.25, self._laser_pwm / 255.0)
+            col = [1.0, 0.16 * pwm_fac, 0.22 * pwm_fac]
+            alpha = 0.92 * pwm_fac * (0.40 if self._pulse_mode else 1.0)
+            return col, alpha, glow
+
+        if self.cut_mode == "xray" and pt.ten in self._xray_parts:
+            alpha = min(alpha, 0.22)
+        elif self.cut_mode == "cutaway" and pt.ten in ("tram_alice", "tram_bob"):
+            alpha = min(alpha, 0.85)
+
+        if self.isolate_group and pt.group != self.isolate_group:
+            # Lam mo & ha mau cac cum ngoai vung co lap de nhin thang vao cum trong tam
+            col = [c * 0.55 + 0.12 for c in col]
+            alpha = min(alpha, 0.14)
+        return col, alpha, glow
+
+    def _emit_callouts(self) -> None:
+        if not self._callouts_enabled or self._last_mvp is None:
+            return
+        w, h = float(self.width()), float(self.height())
+        if w < 120.0 or h < 100.0:
+            return
+        specs = self.model_pkg.get_callouts_for(self.isolate_group, limit=5)
+        items: List[dict] = []
+        for sp in specs:
+            pt = self.part_by_name.get(sp.part_name)
+            if pt is None or not self._is_part_visible(pt):
+                continue
+            off = self._part_offset(pt)
+            world_pt = (
+                float(pt.center[0] + off[0]),
+                float(pt.center[1] + off[1]),
+                float(pt.center[2] + off[2]),
+            )
+            proj = project_3d_to_2d(world_pt, self._last_mvp, w, h)
+            if proj is None:
+                continue
+            accent = "#00E5A8" if self.isolate_group else "#FFD43B"
+            items.append({
+                "x": proj[0],
+                "y": proj[1],
+                "title": sp.title,
+                "sub": sp.sub,
+                "accent": accent,
+            })
+        self.callouts_updated.emit(items)
 
     def _draw_vbo(self, buf: QOpenGLBuffer, vert_count: int, mvp: np.ndarray, model: np.ndarray, color, alpha: float, glow: float = 0.0, selected: float = 0.0):
         gl = self._gl
@@ -731,6 +949,7 @@ class OpenGLBenchWidget(QOpenGLWidget):
         gl.glBlendFunc(0x0302, 0x0303)  # SRC_ALPHA, ONE_MINUS_SRC_ALPHA
 
         mvp = self._compute_vp(w, h)
+        self._last_mvp = mvp
         self._prog.bind()
 
         # Xu ly click picking (neu co click truoc do) bang cach ve mau ID vao back-buffer
@@ -743,24 +962,28 @@ class OpenGLBenchWidget(QOpenGLWidget):
             gl.glClearColor(0.031, 0.043, 0.20, 1.0)
             gl.glClear(0x4000 | 0x0100)
 
-        # Sap xep ve chi tiet duc truoc, ban trong suot sau
-        visible_parts = [p for p in self.parts if self._is_part_visible(p)]
-        visible_parts.sort(key=lambda p: p.alpha, reverse=True)
+        # Dup chuot vao 1 chi tiet -> phong thang vao cum do; dup vao nen trong -> ve toan bo
+        if self._pending_double_pick is not None:
+            px_f, py_f = self._pending_double_pick
+            self._pending_double_pick = None
+            hit = self._pick_part_gl(w, h, dpr, px_f, py_f, mvp)
+            gid = hit.group if hit is not None else None
+            self.selected_part = hit
+            self.group_focus_requested.emit(gid)
+            gl.glClearColor(0.031, 0.043, 0.20, 1.0)
+            gl.glClear(0x4000 | 0x0100)
 
-        for pt in visible_parts:
-            if pt.gl_vbo is None:
+        # Sap xep ve chi tiet duc truoc, ban trong suot sau (X-ray / Isolate)
+        styled = []
+        for p in self.parts:
+            if not self._is_part_visible(p) or p.gl_vbo is None:
                 continue
+            col, alpha, glow = self._part_render_style(p)
+            styled.append((alpha, p, col, glow))
+        styled.sort(key=lambda item: item[0], reverse=True)
+
+        for alpha, pt, col, glow in styled:
             model = self._part_model_matrix(pt)
-            col = list(pt.color)
-            alpha = pt.alpha
-            glow = 0.0
-            if pt.ten == "ref_tia_laser":
-                glow = 1.0
-                pwm_fac = max(0.25, self._laser_pwm / 255.0)
-                col = [1.0, 0.16 * pwm_fac, 0.22 * pwm_fac]
-                alpha = 0.92 * pwm_fac * (0.40 if self._pulse_mode else 1.0)
-            elif self.cutaway_mode and pt.ten in ("tram_alice", "tram_bob"):
-                alpha = 0.85
             gl.glDepthMask(alpha >= 0.95)
             self._draw_vbo(
                 pt.gl_vbo, pt.vert_count, mvp, model, col, alpha,
@@ -768,7 +991,7 @@ class OpenGLBenchWidget(QOpenGLWidget):
             )
 
         # Ve them tam phim phan cuc & vach chi goc quay dong bo theo Alice/Bob
-        if self.explode < 0.05:
+        if self.explode < 0.05 and self.isolate_group in (None, "alice", "bob", "giua", "laser", "ldr"):
             m_a = _rot_around_yz_pivot(self._cur_alice_deg, 0.0, Z_TIA)
             m_b = _rot_around_yz_pivot(self._cur_bob_deg, 0.0, Z_TIA)
             gl.glDepthMask(False)
@@ -795,6 +1018,11 @@ class OpenGLBenchWidget(QOpenGLWidget):
 
         gl.glDepthMask(True)
         self._prog.release()
+
+        self._frame_counter += 1
+        if self._callouts_enabled and (self._frame_counter % self.perf_guard.callout_stride == 0):
+            if not (self.perf_guard.simplify_effects and self._dragging):
+                self._emit_callouts()
 
     def _draw_live_effects(self, mvp: np.ndarray):
         """Xung anh sang bay doc tia + chop sang o mieng Laser, tram giua va cam bien LDR."""
@@ -861,6 +1089,8 @@ class OpenGLBenchWidget(QOpenGLWidget):
         for pt in self.parts:
             if not self._is_part_visible(pt) or pt.gl_vbo is None:
                 continue
+            if self.isolate_group and pt.group != self.isolate_group:
+                continue
             pid = pt.idx + 1
             id_col = [(pid & 255) / 255.0, ((pid >> 8) & 255) / 255.0, 0.0]
             self._draw_vbo(pt.gl_vbo, pt.vert_count, mvp, self._part_model_matrix(pt), id_col, 1.0, glow=1.0)
@@ -868,9 +1098,10 @@ class OpenGLBenchWidget(QOpenGLWidget):
 
         rx = max(0, min(w - 1, int(round(px_f * dpr))))
         ry = max(0, min(h - 1, h - 1 - int(round(py_f * dpr))))
-        pixel = (ctypes.c_ubyte * 4)()
-        gl.glReadPixels(rx, ry, 1, 1, 0x1908, 0x1401, pixel)  # GL_RGBA, GL_UNSIGNED_BYTE
-        picked_id = int(pixel[0]) + (int(pixel[1]) << 8)
+        px_rgba = _read_gl_pixel_rgba(rx, ry)
+        if px_rgba is None:
+            return None
+        picked_id = int(px_rgba[0]) + (int(px_rgba[1]) << 8)
         if 1 <= picked_id <= len(self.parts):
             return self.parts[picked_id - 1]
         return None
@@ -929,6 +1160,7 @@ class OpenGLBenchWidget(QOpenGLWidget):
         self._last_pos = ev.position()
         self._dragging = True
         self._drag_mode = "pan" if (ev.button() == Qt.MouseButton.RightButton or bool(ev.modifiers() & Qt.KeyboardModifier.ShiftModifier)) else "rot"
+        self.user_interacted.emit()
 
     def mouseMoveEvent(self, ev):
         if not self._dragging:
@@ -946,6 +1178,7 @@ class OpenGLBenchWidget(QOpenGLWidget):
             self.pan[0] -= dx * cy * k
             self.pan[1] -= dx * sy * k
             self.pan[2] += dy * k
+        self.cam_rig.user_override(self.yaw, self.pitch, self.zoom, self.pan)
         self.update()
 
     def mouseReleaseEvent(self, ev):
@@ -955,6 +1188,16 @@ class OpenGLBenchWidget(QOpenGLWidget):
             self._pending_pick = (ev.position().x(), ev.position().y())
             self.update()
 
+    def mouseDoubleClickEvent(self, ev):
+        if ev.button() == Qt.MouseButton.LeftButton:
+            self.user_interacted.emit()
+            if self._gl_ready:
+                self._pending_double_pick = (ev.position().x(), ev.position().y())
+                self.update()
+            ev.accept()
+            return
+        super().mouseDoubleClickEvent(ev)
+
     def wheelEvent(self, ev):
         dy = ev.angleDelta().y()
         if dy == 0:
@@ -962,6 +1205,8 @@ class OpenGLBenchWidget(QOpenGLWidget):
             return
         # Ti le theo quang lan: 1 nac chuot (120) ~ x1.2, touchpad lan nhe thi zoom nhe
         self._zoom_target = max(0.55, min(4.2, self._zoom_target * (1.0015 ** dy)))
+        self.cam_rig.set_zoom_target(self._zoom_target)
+        self.user_interacted.emit()
         ev.accept()
 
 
@@ -1023,14 +1268,22 @@ class Model3DInspectorDialog(QDialog):
     Khong chan cua so chinh: mo hinh 3D chay theo phien truyen khoa that (servo xoay, xung sang bay)
     hoac chay thu 16 luot bang nut 'Chạy thử'."""
 
-    def __init__(self, parent=None, ctrl=None):
+    def __init__(self, parent=None, ctrl=None, model_path: Optional[str] = None, config_path: Optional[str] = None):
         super().__init__(parent)
         self.setWindowTitle("HERMEX 3D · 32 Chi tiết Cơ khí (OpenGL GPU 60 FPS)")
         self.resize(1120, 720)
-        groups, parts = load_hermex_3d_parts()
-        self.groups = groups
-        self.parts = parts
-        self.part_by_name = {p.ten: p for p in parts}
+        self.model_pkg = load_model_package(model_path=model_path or MODEL_JSON_PATH, config_path=config_path)
+        self.groups = list(self.model_pkg.groups)
+        self.parts = [
+            _PartEntry(
+                i,
+                pm,
+                layer=self.model_pkg.config.layer_of(str(pm.get("ten", "")), str(pm.get("group", ""))),
+                explode_override=self.model_pkg.config.explode_of(str(pm.get("ten", "")), pm.get("explode", [0.0, 0.0, 35.0])),
+            )
+            for i, pm in enumerate(self.model_pkg.parts_meta)
+        ]
+        self.part_by_name = {p.ten: p for p in self.parts}
         self._selected: Optional[_PartEntry] = None
         self.ctrl = ctrl
         self._live_session: bool = False
@@ -1042,6 +1295,13 @@ class Model3DInspectorDialog(QDialog):
         self._peer = None
         self._pending_bob: Optional[Tuple[float, float]] = None
         self._fire_gap: float = 0.0
+
+        # Auto-Tour director
+        self.tour = AutoTourDirector(self.model_pkg.config.tour_steps, loop=True)
+        self._tour_last_t: float = time.perf_counter()
+        self._tour_timer = QTimer(self)
+        self._tour_timer.setInterval(33)
+        self._tour_timer.timeout.connect(self._tour_tick)
 
         # Che do chay thu (tu mo phong 16 luot BB84)
         self._rng = random.Random()
@@ -1061,44 +1321,44 @@ class Model3DInspectorDialog(QDialog):
     def _build_ui(self):
         root = QVBoxLayout(self)
         root.setContentsMargins(10, 10, 10, 10)
-        root.setSpacing(8)
+        root.setSpacing(6)
 
-        bar = QFrame()
-        bar.setObjectName("SoftBox")
-        bl = QHBoxLayout(bar)
-        bl.setContentsMargins(8, 6, 8, 6)
-        bl.setSpacing(6)
-        for key, (lbl, *_r) in CAMERA_PRESETS.items():
-            b = QPushButton(lbl)
-            b.clicked.connect(lambda _=False, k=key: self.gl_view.apply_preset(k))
-            bl.addWidget(b)
-        bl.addSpacing(8)
-        bl.addWidget(QLabel("Tách:"))
-        self.ex_slider = QSlider(Qt.Orientation.Horizontal)
-        self.ex_slider.setRange(0, 100)
-        self.ex_slider.setFixedWidth(130)
-        self.ex_lbl = QLabel("0%")
-        self.ex_slider.valueChanged.connect(self._on_explode)
-        bl.addWidget(self.ex_slider)
-        bl.addWidget(self.ex_lbl)
+        # 1 thanh dieu khien gon gang duy nhat (Goc, Cum, Che do vo, Thao tang, Nhan, Tour, WebGL)
+        preset_items = [(key, lbl) for key, (lbl, *_r) in CAMERA_PRESETS.items()]
+        self.teardown_bar = TeardownControlsBar(self.model_pkg, presets=preset_items, parent=self)
+        self.teardown_bar.preset_selected.connect(self._on_preset_clicked)
+        self.teardown_bar.isolate_changed.connect(self._on_isolate_changed)
+        self.teardown_bar.cut_mode_changed.connect(self._on_cut_mode_changed)
+        self.teardown_bar.explode_changed.connect(self._on_explode)
+        self.teardown_bar.tour_toggled.connect(self._on_tour_toggled)
+        self.teardown_bar.callouts_toggled.connect(self._on_callouts_toggled)
+        self.teardown_bar.turntable_toggled.connect(self._on_turntable_toggled)
+        self.teardown_bar.snapshot_clicked.connect(self._save_snapshot)
+        self.teardown_bar.reset_clicked.connect(self._on_reset_view)
+        self.teardown_bar.webgl_clicked.connect(self._open_webgl)
+        self.teardown_bar.perf_tier_clicked.connect(self._on_perf_tier_clicked)
+        root.addWidget(self.teardown_bar)
 
-        self.cut_btn = QPushButton("Lát cắt 3D")
-        self.cut_btn.setCheckable(True)
-        self.cut_btn.setChecked(False)
-        self.cut_btn.clicked.connect(lambda on: self.gl_view.set_cutaway(on))
-        bl.addWidget(self.cut_btn)
-
-        web_btn = QPushButton("Mở WebGL 3D")
-        web_btn.setObjectName("SoftCobaltBtn")
-        web_btn.clicked.connect(self._open_webgl)
-        bl.addStretch(1)
-        bl.addWidget(web_btn)
-        root.addWidget(bar)
+        # Giữ thuộc tính tương thích ngược với code cũ
+        self.ex_slider = self.teardown_bar.explode_slider
+        self.ex_lbl = self.teardown_bar.explode_lbl
+        self.cut_btn = self.teardown_bar._mode_btns["cutaway"]
 
         sp = QSplitter(Qt.Orientation.Horizontal)
-        self.gl_view = OpenGLBenchWidget(self.groups, self.parts, cutaway_default=False)
+        self.gl_view = OpenGLBenchWidget(self.groups, self.parts, cutaway_default=False, model_pkg=self.model_pkg)
         self.gl_view.part_clicked.connect(self._on_part_selected)
+        self.gl_view.group_focus_requested.connect(self._on_group_focus_requested)
         self.gl_view.photon_measured.connect(self._on_photon_measured)
+        self.gl_view.user_interacted.connect(self._on_user_interacted)
+        self.gl_view.perf_tier_changed.connect(lambda _t, lbl: self.teardown_bar.set_perf_label(lbl))
+
+        self.callout_overlay = CalloutOverlayWidget(self.gl_view)
+        self.callout_overlay.set_enabled(False)
+        self.callout_overlay.setGeometry(self.gl_view.rect())
+        self.callout_overlay.raise_()
+        self.gl_view.callouts_updated.connect(self.callout_overlay.set_items)
+        self.gl_view.installEventFilter(self)
+
         left = QWidget()
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
@@ -1109,7 +1369,8 @@ class Model3DInspectorDialog(QDialog):
 
         side = QFrame()
         side.setObjectName("LightCard")
-        side.setFixedWidth(330)
+        side.setMinimumWidth(250)
+        side.setMaximumWidth(330)
         sl = QVBoxLayout(side)
         sl.setContentsMargins(10, 10, 10, 10)
         sl.setSpacing(8)
@@ -1141,6 +1402,158 @@ class Model3DInspectorDialog(QDialog):
         sp.setStretchFactor(1, 1)
         root.addWidget(sp, stretch=1)
 
+    def eventFilter(self, obj, ev):
+        from PyQt6.QtCore import QEvent
+        if obj is getattr(self, "gl_view", None) and ev.type() == QEvent.Type.Resize:
+            if hasattr(self, "callout_overlay"):
+                self.callout_overlay.setGeometry(self.gl_view.rect())
+        return super().eventFilter(obj, ev)
+
+    def _on_preset_clicked(self, key: str):
+        self._stop_tour()
+        self.gl_view.apply_preset(key, smooth=True)
+
+    def _on_isolate_changed(self, gid: Optional[str]):
+        self._stop_tour()
+        self.gl_view.set_isolate_group(gid, focus_camera=True)
+
+    def _on_cut_mode_changed(self, mode: str):
+        self._stop_tour()
+        self.gl_view.set_cut_mode(mode)
+
+    def _on_callouts_toggled(self, on: bool):
+        self.gl_view.set_callouts_enabled(on)
+        self.callout_overlay.set_enabled(on)
+
+    def _on_turntable_toggled(self, on: bool):
+        if on:
+            self._stop_tour()
+        self.gl_view.set_turntable(on)
+
+    def _on_group_focus_requested(self, gid: Optional[str]):
+        self.teardown_bar.set_isolate_group(gid)
+        self.gl_view.set_isolate_group(gid, focus_camera=True)
+
+    def _update_step_hint(self, pct: int):
+        descs = self.model_pkg.config.layer_descriptions
+        if pct <= 2 or not descs:
+            self.callout_overlay.set_step_hint("")
+            return
+        idx = min(len(descs) - 1, max(0, int((pct - 1) * len(descs) / 100)))
+        self.callout_overlay.set_step_hint(descs[idx])
+
+    def _on_reset_view(self):
+        self._stop_tour()
+        self.gl_view.reset_view()
+        self.teardown_bar.set_isolate_group(None)
+        self.teardown_bar.set_cut_mode("solid")
+        self.gl_view.set_cut_mode("solid")
+        self.teardown_bar.set_explode_pct(0, emit=False)
+        self.teardown_bar.set_turntable_active(False)
+        self.callout_overlay.set_step_hint("")
+        self.gl_view.apply_preset("iso", smooth=True)
+        self.gl_view.update()
+
+    def _save_snapshot(self):
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Lưu ảnh mô hình 3D", "hermex_3d.png", "Ảnh PNG (*.png)"
+        )
+        if not path:
+            return
+        img = self.gl_view.grabFramebuffer()
+        if not img.isNull() and img.save(path, "PNG"):
+            self.live_detail.setText(f"Đã lưu ảnh 3D tại: {os.path.basename(path)}")
+        else:
+            self.live_detail.setText("Không thể lưu ảnh trên cấu hình đồ họa này")
+
+    def keyPressEvent(self, ev):
+        key = ev.key()
+        if key == Qt.Key.Key_Space:
+            self.teardown_bar._on_burst_click()
+            ev.accept()
+            return
+        if key == Qt.Key.Key_R:
+            self._on_reset_view()
+            ev.accept()
+            return
+        if key == Qt.Key.Key_X:
+            nxt = "solid" if self.gl_view.cut_mode == "xray" else "xray"
+            self.teardown_bar._on_mode_click(nxt)
+            ev.accept()
+            return
+        if key == Qt.Key.Key_T:
+            nxt = not self.gl_view.turntable
+            self.teardown_bar.set_turntable_active(nxt)
+            self._on_turntable_toggled(nxt)
+            ev.accept()
+            return
+        super().keyPressEvent(ev)
+
+    def _on_perf_tier_clicked(self):
+        self.gl_view.cycle_perf_tier()
+
+    def _on_user_interacted(self):
+        if self.gl_view.turntable:
+            self.gl_view.set_turntable(False)
+            self.teardown_bar.set_turntable_active(False)
+        if self.tour.take_over():
+            self._tour_timer.stop()
+            self.teardown_bar.set_tour_active(False)
+            self.callout_overlay.set_tour_banner("")
+
+    def _on_tour_toggled(self, on: bool):
+        if on:
+            self._start_tour()
+        else:
+            self._stop_tour()
+
+    def _start_tour(self):
+        if self._demo_on:
+            self._demo_stop(finished=False)
+        self._tour_last_t = time.perf_counter()
+        self.tour.start()
+        self.teardown_bar.set_tour_active(True)
+        if not self._tour_timer.isActive():
+            self._tour_timer.start()
+
+    def _stop_tour(self):
+        was = self.tour.active
+        self.tour.stop()
+        self._tour_timer.stop()
+        if hasattr(self, "teardown_bar"):
+            self.teardown_bar.set_tour_active(False)
+        if hasattr(self, "callout_overlay"):
+            self.callout_overlay.set_tour_banner("")
+        if was:
+            self.gl_view.update()
+
+    def _tour_tick(self):
+        if not self.tour.active:
+            self._tour_timer.stop()
+            return
+        now = time.perf_counter()
+        dt = min(0.1, max(0.001, now - self._tour_last_t))
+        self._tour_last_t = now
+        frame = self.tour.advance(dt)
+        if frame is None:
+            self._stop_tour()
+            return
+        if frame.step_entered:
+            self.gl_view.set_cut_mode(frame.cut_mode)
+            self.teardown_bar.set_cut_mode(frame.cut_mode)
+            self.gl_view.set_isolate_group(frame.isolate_group, focus_camera=(frame.preset is None))
+            self.teardown_bar.set_isolate_group(frame.isolate_group)
+            if frame.preset:
+                self.gl_view.apply_preset(frame.preset, smooth=True)
+            self.gl_view.set_angle("Alice", int(round(frame.alice_deg)))
+            self.gl_view.set_angle("Bob", int(round(frame.bob_deg)))
+            self.callout_overlay.set_tour_banner(f"GIỚI THIỆU: {frame.label} (chạm chuột để dừng)")
+        ex_pct = int(round(frame.explode * 100.0))
+        self.gl_view.set_explode_target(frame.explode, instant=False)
+        self.teardown_bar.set_explode_pct(ex_pct, emit=False)
+        self._update_step_hint(ex_pct)
+        self.gl_view.update()
+
     # ------------------------------------------------------------------
     # THANH THEO DOI TRUYEN KHOA (chay thu hoac theo phien that)
     # ------------------------------------------------------------------
@@ -1171,6 +1584,11 @@ class Model3DInspectorDialog(QDialog):
         top.addWidget(self.scene_combo)
         top.addWidget(self.speed_combo)
         top.addWidget(self.live_title, stretch=1)
+        self.btn_web = QPushButton("Bản Web")
+        self.btn_web.setObjectName("SoftCobaltBtn")
+        self.btn_web.setToolTip("Mở mô hình 3D tương tác trên trình duyệt")
+        self.btn_web.clicked.connect(self._open_webgl)
+        top.addWidget(self.btn_web)
         v.addLayout(top)
 
         self.round_strip = _RoundStrip()
@@ -1215,9 +1633,11 @@ class Model3DInspectorDialog(QDialog):
         if self._live_view_done:
             return
         self._live_view_done = True
-        self.cut_btn.setChecked(True)
-        self.gl_view.set_cutaway(True)
-        self.gl_view.apply_preset("live")
+        self.gl_view.set_isolate_group(None, focus_camera=False)
+        self.teardown_bar.set_isolate_group(None)
+        self.teardown_bar.set_cut_mode("cutaway")
+        self.gl_view.set_cut_mode("cutaway")
+        self.gl_view.apply_preset("live", smooth=True)
 
     # --- Ket noi voi phien that cua controller ---
     def _connect_ctrl(self):
@@ -1248,12 +1668,14 @@ class Model3DInspectorDialog(QDialog):
         self.ctrl = None
 
     def done(self, result: int):
+        self._stop_tour()
         self._demo_stop(finished=False)
         self._disconnect_ctrl()
         self._detach_peer()
         super().done(result)
 
     def closeEvent(self, ev):
+        self._stop_tour()
         self._demo_stop(finished=False)
         self._disconnect_ctrl()
         self._detach_peer()
@@ -1261,15 +1683,20 @@ class Model3DInspectorDialog(QDialog):
 
     def hideEvent(self, ev):
         self._demo_timer.stop()
+        self._tour_timer.stop()
         super().hideEvent(ev)
 
     def showEvent(self, ev):
         super().showEvent(ev)
         if self._demo_on and not self._demo_timer.isActive():
             self._demo_timer.start()
+        if self.tour.active and not self._tour_timer.isActive():
+            self._tour_last_t = time.perf_counter()
+            self._tour_timer.start()
 
     def _on_ctrl_busy(self, busy: bool, task: str):
         if busy:
+            self._stop_tour()
             self._demo_stop(finished=False)
             self._live_session = True
             self._rounds_seen = 0
@@ -1425,6 +1852,7 @@ class Model3DInspectorDialog(QDialog):
     def _demo_start(self):
         if self._live_session:
             return
+        self._stop_tour()
         self._enter_live_view()
         self._on_speed_changed(0)
         self._on_scene_changed(0)
@@ -1539,9 +1967,9 @@ class Model3DInspectorDialog(QDialog):
         self.tree.blockSignals(False)
 
     def _on_explode(self, v: int):
-        self.gl_view.explode = v / 100.0
+        self.gl_view.set_explode_target(v / 100.0, instant=False)
         self.ex_lbl.setText(f"{v}%")
-        self.gl_view.update()
+        self._update_step_hint(int(v))
 
     def _on_part_selected(self, pt: Optional[_PartEntry]):
         self._selected = pt

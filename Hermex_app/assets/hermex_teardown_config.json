@@ -1,0 +1,358 @@
+{
+  "version": "1.0",
+  "num_layers": 4,
+  "default_layer": 2,
+  "group_labels": {
+    "khung": "Khung nhôm",
+    "laser": "Đầu Laser",
+    "alice": "Trạm Alice",
+    "giua": "Khe giữa",
+    "bob": "Trạm Bob",
+    "ldr": "Cảm biến LDR",
+    "mach": "Hộp mạch"
+  },
+  "layer_descriptions": [
+    "Bước 1/4: Tháo vỏ hộp mạch, ốc vít, phễu chắn sáng & phe kẹp phim",
+    "Bước 2/4: Tách khay giữ, vòng xoay phân cực, ngàm Laser & khe giữa",
+    "Bước 3/4: Tách đế Laser, buồng tối LDR, bánh răng & thân trạm xoay",
+    "Bước 4/4: Tách thanh nhôm định hình 2040 làm khung chuẩn"
+  ],
+  "group_layers": {
+    "mach": 1,
+    "khung": 4,
+    "laser": 3,
+    "alice": 3,
+    "giua": 2,
+    "bob": 3,
+    "ldr": 2
+  },
+  "part_layers": {
+    "ref_oc_hop_alice": 1,
+    "ref_oc_hop_bob": 1,
+    "ref_hop_alice_dt7009c": 1,
+    "ref_hop_bob_dt7009c": 1,
+    "khay_hop_alice": 2,
+    "khay_hop_bob": 2,
+    "pheu_cam_bien": 1,
+    "khay_ldr": 1,
+    "de_cam_bien": 2,
+    "ref_ldr_28x12_thuc_te": 3,
+    "ref_oc_kinematic_m4x16": 1,
+    "ref_oring_10x2": 2,
+    "ngam_kep_laser": 2,
+    "ref_laser_syd1230": 3,
+    "de_laser_de": 3,
+    "phe_alice": 1,
+    "vong_chan_alice": 1,
+    "vong_alice": 2,
+    "ref_servo_alice": 2,
+    "br_servo_alice": 3,
+    "tram_alice": 3,
+    "phe_bob": 1,
+    "vong_chan_bob": 1,
+    "vong_bob": 2,
+    "ref_servo_bob": 2,
+    "br_servo_bob": 3,
+    "tram_bob": 3,
+    "tram_giua": 2,
+    "chan_sau_1": 2,
+    "chan_sau_2": 2,
+    "ref_nhom_2040_500mm": 4,
+    "ref_tia_laser": 4
+  },
+  "cutaway_hide_parts": [
+    "pheu_cam_bien",
+    "de_cam_bien",
+    "khay_ldr",
+    "ref_hop_alice_dt7009c",
+    "ref_hop_bob_dt7009c",
+    "khay_hop_alice",
+    "khay_hop_bob",
+    "ref_oc_hop_alice",
+    "ref_oc_hop_bob"
+  ],
+  "explode_overrides": {
+    "ref_nhom_2040_500mm":    [0, 0, -24],
+    "chan_sau_1":             [0, 58, -14],
+    "chan_sau_2":             [0, 58, -14],
+    "ref_oc_hop_alice":       [-14, -18, -48],
+    "khay_hop_alice":         [-14, -58, -14],
+    "ref_hop_alice_dt7009c":  [-14, -118, 16],
+    "ref_oc_hop_bob":         [14, -18, -48],
+    "khay_hop_bob":           [14, -58, -14],
+    "ref_hop_bob_dt7009c":    [14, -118, 16],
+    "de_laser_de":            [-44, 0, 22],
+    "ref_oc_kinematic_m4x16": [-98, 0, 48],
+    "ref_oring_10x2":         [-72, 0, 62],
+    "ngam_kep_laser":         [-40, 0, 96],
+    "ref_laser_syd1230":      [-6, 0, 134],
+    "tram_alice":             [-6, 0, 24],
+    "ref_servo_alice":        [-6, -78, 16],
+    "br_servo_alice":         [14, -56, 16],
+    "phe_alice":              [-40, 0, 96],
+    "vong_chan_alice":        [-12, 0, 96],
+    "vong_alice":             [24, 0, 96],
+    "tram_giua":              [0, 0, 52],
+    "tram_bob":               [6, 0, 24],
+    "ref_servo_bob":          [6, 78, 16],
+    "br_servo_bob":           [-14, 56, 16],
+    "vong_bob":               [-24, 0, 96],
+    "vong_chan_bob":          [12, 0, 96],
+    "phe_bob":                [40, 0, 96],
+    "pheu_cam_bien":          [48, 0, 96],
+    "de_cam_bien":            [52, 0, 22],
+    "ref_ldr_28x12_thuc_te":  [98, 0, 68],
+    "khay_ldr":               [124, 0, 40]
+  },
+  "xray_parts": [
+    "pheu_cam_bien",
+    "de_cam_bien",
+    "khay_ldr",
+    "ref_hop_alice_dt7009c",
+    "ref_hop_bob_dt7009c",
+    "khay_hop_alice",
+    "khay_hop_bob",
+    "tram_alice",
+    "tram_bob",
+    "de_laser_de"
+  ],
+  "group_cameras": {
+    "khung": {
+      "yaw": -0.52,
+      "pitch": 0.42,
+      "zoom": 1.02,
+      "pan": [170.0, -10.0, 26.0]
+    },
+    "laser": {
+      "yaw": -0.68,
+      "pitch": 0.34,
+      "zoom": 2.25,
+      "pan": [8.0, 0.0, 68.0]
+    },
+    "alice": {
+      "yaw": -0.42,
+      "pitch": 0.32,
+      "zoom": 2.05,
+      "pan": [90.0, -4.0, 56.0]
+    },
+    "giua": {
+      "yaw": -0.25,
+      "pitch": 0.28,
+      "zoom": 2.05,
+      "pan": [172.0, 0.0, 54.0]
+    },
+    "bob": {
+      "yaw": 0.42,
+      "pitch": 0.32,
+      "zoom": 2.05,
+      "pan": [250.0, 4.0, 56.0]
+    },
+    "ldr": {
+      "yaw": 0.62,
+      "pitch": 0.34,
+      "zoom": 2.25,
+      "pan": [322.0, 0.0, 60.0]
+    },
+    "mach": {
+      "yaw": -0.35,
+      "pitch": 0.38,
+      "zoom": 1.08,
+      "pan": [170.0, -48.0, 2.0]
+    }
+  },
+  "overview_callouts": [
+    "ref_laser_syd1230",
+    "vong_alice",
+    "tram_giua",
+    "vong_bob",
+    "ref_ldr_28x12_thuc_te"
+  ],
+  "callouts": {
+    "ref_nhom_2040_500mm": {
+      "title": "Khung nhôm 2040",
+      "sub": "Trục chuẩn 500 mm"
+    },
+    "chan_sau_1": {
+      "title": "Chân sau #1",
+      "sub": "Chống lật phía Alice"
+    },
+    "chan_sau_2": {
+      "title": "Chân sau #2",
+      "sub": "Chống lật phía Bob"
+    },
+    "ref_laser_syd1230": {
+      "title": "Laser MXD1230",
+      "sub": "650 nm, PWM 2500 Hz"
+    },
+    "ngam_kep_laser": {
+      "title": "Ngàm kẹp chữ C",
+      "sub": "Giữ đầu laser"
+    },
+    "ref_oc_kinematic_m4x16": {
+      "title": "3 vít Kinematic",
+      "sub": "Căn tia Yaw/Pitch"
+    },
+    "de_laser_de": {
+      "title": "Đế Laser",
+      "sub": "Điều chỉnh tâm tia"
+    },
+    "vong_alice": {
+      "title": "Vòng xoay Alice",
+      "sub": "Góc 0/90/45/135°"
+    },
+    "ref_servo_alice": {
+      "title": "Servo MG996R",
+      "sub": "Truyền động Alice"
+    },
+    "br_servo_alice": {
+      "title": "Bánh răng Servo",
+      "sub": "Chủ động Alice"
+    },
+    "phe_alice": {
+      "title": "Phe kẹp phim",
+      "sub": "Giữ kính phân cực"
+    },
+    "tram_giua": {
+      "title": "Trạm giữa",
+      "sub": "Khe Eve / Vật cản"
+    },
+    "vong_bob": {
+      "title": "Vòng xoay Bob",
+      "sub": "Cơ sở + (0°) / x (45°)"
+    },
+    "ref_servo_bob": {
+      "title": "Servo MG996R",
+      "sub": "Truyền động Bob"
+    },
+    "br_servo_bob": {
+      "title": "Bánh răng Servo",
+      "sub": "Chủ động Bob"
+    },
+    "phe_bob": {
+      "title": "Phe kẹp phim",
+      "sub": "Giữ kính phân cực"
+    },
+    "ref_ldr_28x12_thuc_te": {
+      "title": "Cảm biến LDR",
+      "sub": "Đọc ADC 12-bit"
+    },
+    "pheu_cam_bien": {
+      "title": "Phễu chắn sáng",
+      "sub": "Giảm nhiễu phòng"
+    },
+    "de_cam_bien": {
+      "title": "Buồng tối LDR",
+      "sub": "Che kín ánh sáng"
+    },
+    "khay_ldr": {
+      "title": "Khay mạch LDR",
+      "sub": "Cỡ 28 x 12 mm"
+    },
+    "ref_hop_alice_dt7009c": {
+      "title": "Hộp mạch Alice",
+      "sub": "DT-7009C · 5V 2A"
+    },
+    "ref_hop_bob_dt7009c": {
+      "title": "Hộp mạch Bob",
+      "sub": "DT-7009C · 5V 1A"
+    },
+    "khay_hop_alice": {
+      "title": "Khay hộp Alice",
+      "sub": "Gắn thanh 2040"
+    },
+    "khay_hop_bob": {
+      "title": "Khay hộp Bob",
+      "sub": "Gắn thanh 2040"
+    }
+  },
+  "tour_steps": [
+    {
+      "id": "overview",
+      "label": "Tổng thể buồng quang học",
+      "duration": 3.0,
+      "preset": "iso",
+      "cut_mode": "solid",
+      "isolate_group": null,
+      "explode": 0.0,
+      "alice_deg": 0,
+      "bob_deg": 0
+    },
+    {
+      "id": "xray",
+      "label": "Chế độ xuyên thấu nhìn bên trong",
+      "duration": 3.2,
+      "preset": "live",
+      "cut_mode": "xray",
+      "isolate_group": null,
+      "explode": 0.0,
+      "alice_deg": 45,
+      "bob_deg": 45
+    },
+    {
+      "id": "mach",
+      "label": "Tầng 1: Hộp mạch DT-7009C",
+      "duration": 3.0,
+      "preset": null,
+      "cut_mode": "solid",
+      "isolate_group": "mach",
+      "explode": 0.55,
+      "alice_deg": 45,
+      "bob_deg": 45
+    },
+    {
+      "id": "laser",
+      "label": "Cụm Laser Kinematic",
+      "duration": 3.2,
+      "preset": null,
+      "cut_mode": "solid",
+      "isolate_group": "laser",
+      "explode": 0.65,
+      "alice_deg": 0,
+      "bob_deg": 0
+    },
+    {
+      "id": "alice",
+      "label": "Trạm xoay phân cực Alice",
+      "duration": 3.2,
+      "preset": null,
+      "cut_mode": "solid",
+      "isolate_group": "alice",
+      "explode": 0.60,
+      "alice_deg": 135,
+      "bob_deg": 45
+    },
+    {
+      "id": "ldr",
+      "label": "Buồng tối & cảm biến LDR",
+      "duration": 3.2,
+      "preset": null,
+      "cut_mode": "cutaway",
+      "isolate_group": "ldr",
+      "explode": 0.65,
+      "alice_deg": 90,
+      "bob_deg": 0
+    },
+    {
+      "id": "explode_all",
+      "label": "Tháo tung theo tầng",
+      "duration": 3.6,
+      "preset": "iso",
+      "cut_mode": "solid",
+      "isolate_group": null,
+      "explode": 1.0,
+      "alice_deg": 0,
+      "bob_deg": 0
+    },
+    {
+      "id": "reassemble",
+      "label": "Lắp lại hoàn chỉnh",
+      "duration": 2.4,
+      "preset": "iso",
+      "cut_mode": "solid",
+      "isolate_group": null,
+      "explode": 0.0,
+      "alice_deg": 0,
+      "bob_deg": 0
+    }
+  ]
+}
