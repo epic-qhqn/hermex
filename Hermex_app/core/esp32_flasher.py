@@ -142,7 +142,36 @@ def find_arduino_cli() -> Optional[str]:
     local_exe = os.path.join(ARDUINO_CLI_DIR, "arduino-cli.exe")
     if os.path.isfile(local_exe):
         return local_exe
-    return shutil.which("arduino-cli")
+    found = shutil.which("arduino-cli")
+    if found:
+        return found
+    ide_candidates = [
+        os.path.join(
+            os.environ.get("LOCALAPPDATA", ""),
+            "Programs",
+            "Arduino IDE",
+            "resources",
+            "app",
+            "lib",
+            "backend",
+            "resources",
+            "arduino-cli.exe",
+        ),
+        os.path.join(
+            os.environ.get("ProgramFiles", ""),
+            "Arduino IDE",
+            "resources",
+            "app",
+            "lib",
+            "backend",
+            "resources",
+            "arduino-cli.exe",
+        ),
+    ]
+    for path in ide_candidates:
+        if path and os.path.isfile(path):
+            return path
+    return None
 
 
 def has_python_esptool() -> bool:
@@ -244,12 +273,60 @@ def scan_usb_serial_devices() -> dict:
 
 
 def verify_esp32_after_flash(port: str, role: str) -> dict:
-    """Kiem tra phan hoi Serial that sau khi nap firmware."""
+    """Kiem tra phan hoi Serial that sau khi nap firmware (uu tien VER/STAT v2, fallback v1)."""
     info = get_target_source_info(role)
+    expected_role = "ALICE" if info["role"] == "alice" else "BOB"
     ser = None
     try:
-        ser = serial.Serial(port, info["baudrate"], timeout=1.0, write_timeout=1.0)
+        ser = serial.Serial(port, info["baudrate"], timeout=0.8, write_timeout=1.0)
         time.sleep(1.8)
+        ser.reset_input_buffer()
+
+        # Thu giao thuc v2 truoc (khong lam lac Servo)
+        ser.write(b"VER\n")
+        ser.flush()
+        ver_line = ""
+        deadline = time.monotonic() + 1.4
+        while time.monotonic() < deadline:
+            raw = ser.readline()
+            if not raw:
+                continue
+            line = raw.decode("utf-8", errors="ignore").strip()
+            if line.startswith("VER:"):
+                ver_line = line
+                break
+            if line.startswith("ERR:"):
+                break
+
+        if ver_line:
+            if expected_role not in ver_line.upper():
+                return {
+                    "ok": False,
+                    "reply": ver_line,
+                    "message": f"Nhầm firmware! Cổng {port} đang chạy {ver_line} (không phải {expected_role}).",
+                }
+            stat_line = ""
+            ser.reset_input_buffer()
+            ser.write(b"STAT\n")
+            ser.flush()
+            deadline = time.monotonic() + 1.2
+            while time.monotonic() < deadline:
+                raw = ser.readline()
+                if not raw:
+                    continue
+                line = raw.decode("utf-8", errors="ignore").strip()
+                if line.startswith("STAT:"):
+                    stat_line = line
+                    break
+            warn = ""
+            if "RST=BROWNOUT" in stat_line.upper():
+                warn = " [CẢNH BÁO] Mạch vừa reset do sụt áp 5V (Brownout) - kiểm tra adapter và tụ lọc!"
+            msg = f"Mạch phản hồi chuẩn v2: {ver_line}"
+            if stat_line:
+                msg += f" | {stat_line}"
+            return {"ok": True, "reply": ver_line, "stat": stat_line, "message": msg + warn}
+
+        # Fallback v1
         ser.reset_input_buffer()
         ser.write(info["verify_cmd"].encode("ascii"))
         ser.flush()
@@ -260,7 +337,7 @@ def verify_esp32_after_flash(port: str, role: str) -> dict:
                 continue
             line = raw.decode("utf-8", errors="ignore").strip()
             if line.startswith(info["verify_prefix"]):
-                return {"ok": True, "reply": line, "message": f"Mạch phản hồi chuẩn: {line}"}
+                return {"ok": True, "reply": line, "message": f"Mạch phản hồi chuẩn (v1): {line}"}
         return {"ok": False, "reply": "", "message": "Đã nạp xong nhưng chưa thấy phản hồi Serial (hãy bấm nút RST trên ESP32-C3)."}
     except Exception as e:
         return {"ok": False, "reply": "", "message": f"Không mở được cổng {port} để kiểm tra: {e}"}
@@ -270,6 +347,108 @@ def verify_esp32_after_flash(port: str, role: str) -> dict:
                 ser.close()
             except Exception:
                 pass
+
+
+class BoardSelfTestWorker(QThread):
+    """Chay bai tu kiem tra han mach TEST truc tiep qua Serial (co nut dung khan STOP)."""
+
+    log_line = pyqtSignal(str)
+    finished_test = pyqtSignal(bool, str)
+
+    def __init__(self, port: str, role: str, parent=None):
+        super().__init__(parent)
+        self.port = port
+        self.role = "alice" if str(role).lower() == "alice" else "bob"
+        self._stop_requested = False
+        self._ser: Optional[serial.Serial] = None
+
+    def request_stop(self) -> None:
+        self._stop_requested = True
+        ser = self._ser
+        if ser is not None:
+            try:
+                if ser.is_open:
+                    ser.write(b"STOP\n")
+                    ser.flush()
+            except Exception:
+                pass
+
+    def _read_until(self, ser: serial.Serial, prefixes: tuple, timeout_s: float) -> str:
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            if self._stop_requested:
+                return "STOPPED"
+            raw = ser.readline()
+            if not raw:
+                continue
+            line = raw.decode("utf-8", errors="ignore").strip()
+            if not line:
+                continue
+            self.log_line.emit(line)
+            if any(line.startswith(p) for p in prefixes):
+                return line
+        return ""
+
+    def run(self):
+        info = get_target_source_info(self.role)
+        if not self.port:
+            self.finished_test.emit(False, "Chưa chọn cổng COM để test hàn mạch.")
+            return
+        ser = None
+        try:
+            self.log_line.emit(f"Mở cổng {self.port} ({info['baudrate']} baud)...")
+            ser = serial.Serial(self.port, info["baudrate"], timeout=0.35, write_timeout=1.0)
+            self._ser = ser
+            time.sleep(1.8)
+            ser.reset_input_buffer()
+
+            self.log_line.emit("> VER")
+            ser.write(b"VER\n")
+            ser.flush()
+            ver = self._read_until(ser, ("VER:", "ERR:"), 1.8)
+            if ver == "STOPPED":
+                self.finished_test.emit(False, "Đã dừng khẩn theo yêu cầu.")
+                return
+            if not ver.startswith("VER:"):
+                self.finished_test.emit(False, "Mạch chưa phản hồi VER (có thể đang chạy firmware v1 cũ - hãy nạp bản v2).")
+                return
+
+            self.log_line.emit("> STAT")
+            ser.write(b"STAT\n")
+            ser.flush()
+            stat = self._read_until(ser, ("STAT:", "ERR:"), 1.5)
+            brownout = "RST=BROWNOUT" in stat.upper()
+
+            self.log_line.emit("> TEST")
+            ser.write(b"TEST\n")
+            ser.flush()
+            done = self._read_until(ser, ("TEST:DONE", "STOPPED", "ERR:"), 14.0)
+            if done == "STOPPED" or self._stop_requested:
+                self.finished_test.emit(False, "Đã dừng khẩn (Laser đã tắt, Servo đã nhả).")
+                return
+            if not done.startswith("TEST:DONE"):
+                self.finished_test.emit(False, f"Bài test kết thúc bất thường: {done or 'hết thời gian chờ'}.")
+                return
+
+            if self.role == "bob":
+                self.log_line.emit("> RS")
+                ser.write(b"RS\n")
+                ser.flush()
+                self._read_until(ser, ("LDR_STAT:", "ERR:"), 1.5)
+
+            note = "Test hàn mạch hoàn tất!"
+            if brownout:
+                note += " Lưu ý: có dấu hiệu Brownout (sụt áp 5V), kiểm tra adapter và tụ lọc."
+            self.finished_test.emit(True, note)
+        except Exception as e:
+            self.finished_test.emit(False, f"Lỗi khi test hàn mạch: {e}")
+        finally:
+            self._ser = None
+            if ser is not None:
+                try:
+                    ser.close()
+                except Exception:
+                    pass
 
 
 class ToolchainSetupWorker(QThread):

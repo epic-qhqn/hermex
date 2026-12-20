@@ -1,5 +1,6 @@
 {
   "schema_version": 1,
+  "firmware_version": "2.0.0",
   "board_fqbn": "esp32:esp32:esp32c3:CDCOnBoot=cdc",
   "board_package_url": "https://espressif.github.io/arduino-esp32/package_esp32_index.json",
   "core": "esp32:esp32",
@@ -7,6 +8,10 @@
     "ESP32Servo"
   ],
   "baudrate": 115200,
+  "version_cmd": "VER\n",
+  "stat_cmd": "STAT\n",
+  "selftest_cmd": "TEST\n",
+  "stop_cmd": "STOP\n",
   "targets": {
     "alice": {
       "label": "Trạm phát Alice (Servo GPIO4 + Laser PWM GPIO3)",

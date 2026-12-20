@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ..core.esp32_flasher import (
+    BoardSelfTestWorker,
     DriverInstallWorker,
     FirmwareFlashWorker,
     ToolchainSetupWorker,
@@ -43,6 +44,7 @@ class Esp32FlasherDialog(QDialog):
         self._setup_worker: Optional[ToolchainSetupWorker] = None
         self._flash_worker: Optional[FirmwareFlashWorker] = None
         self._drv_worker: Optional[DriverInstallWorker] = None
+        self._selftest_worker: Optional[BoardSelfTestWorker] = None
 
         self._tour: Optional[SpotlightTourOverlay] = None
         self.setWindowTitle("Cài mạch ESP32")
@@ -175,9 +177,14 @@ class Esp32FlasherDialog(QDialog):
         self.btn_verify = QPushButton("Kiểm tra mạch")
         self.btn_verify.clicked.connect(self._run_verify_only)
 
+        self.btn_selftest = QPushButton("Test hàn mạch")
+        self.btn_selftest.setObjectName("SoftCobaltBtn")
+        self.btn_selftest.clicked.connect(self._toggle_selftest)
+
         act_row.addWidget(self.btn_setup_tools)
         act_row.addWidget(self.btn_flash, stretch=1)
         act_row.addWidget(self.btn_verify)
+        act_row.addWidget(self.btn_selftest)
         l2.addLayout(act_row)
 
         self.prog = QProgressBar()
@@ -328,6 +335,7 @@ class Esp32FlasherDialog(QDialog):
         self.btn_flash.setEnabled(not busy)
         self.btn_setup_tools.setEnabled(not busy)
         self.btn_verify.setEnabled(not busy)
+        self.btn_selftest.setEnabled(not busy)
 
     def _run_setup_tools(self):
         SFX.play("click")
@@ -377,6 +385,42 @@ class Esp32FlasherDialog(QDialog):
         self.log_box.appendPlainText(f"[Kiểm tra {port}] {res['message']}")
         SFX.play("green_ok" if res["ok"] else "yellow_warn")
 
+    def _toggle_selftest(self):
+        SFX.play("click")
+        if self._selftest_worker is not None and self._selftest_worker.isRunning():
+            self._selftest_worker.request_stop()
+            self.btn_selftest.setEnabled(False)
+            self.log_box.appendPlainText("[Dừng khẩn] Đang gửi STOP tới mạch...")
+            return
+
+        port = str(self.com_combo.currentData() or "")
+        if not port:
+            self.log_box.appendPlainText("Chưa có cổng COM để test hàn mạch.")
+            return
+
+        self.log_box.clear()
+        self.btn_flash.setEnabled(False)
+        self.btn_setup_tools.setEnabled(False)
+        self.btn_verify.setEnabled(False)
+        self.btn_selftest.setText("Dừng khẩn")
+        self.btn_selftest.setEnabled(True)
+        self.prog.setValue(0)
+        self.prog.setFormat("Đang test hàn mạch...")
+
+        w = BoardSelfTestWorker(port, self._role, self)
+        self._selftest_worker = w
+        w.log_line.connect(self.log_box.appendPlainText)
+        w.finished_test.connect(self._on_selftest_done)
+        w.start()
+
+    def _on_selftest_done(self, ok: bool, msg: str):
+        self.btn_selftest.setText("Test hàn mạch")
+        self._set_busy(False)
+        self.log_box.appendPlainText(f"\n=== {msg} ===")
+        self.prog.setValue(100 if ok else 0)
+        self.prog.setFormat("Test xong!" if ok else "Test dừng/lỗi")
+        SFX.play("green_ok" if ok else "yellow_warn")
+
     def _run_driver_install(self, target: str):
         SFX.play("click")
         self.drv_log.clear()
@@ -424,6 +468,9 @@ class Esp32FlasherDialog(QDialog):
             self._tour.sync_geometry()
 
     def closeEvent(self, event):
+        if self._selftest_worker is not None and self._selftest_worker.isRunning():
+            self._selftest_worker.request_stop()
+            self._selftest_worker.wait(1500)
         for w in (self._setup_worker, self._flash_worker, self._drv_worker):
             if w is not None and w.isRunning():
                 w.wait(1500)

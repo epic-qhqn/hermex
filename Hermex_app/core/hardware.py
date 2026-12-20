@@ -26,8 +26,27 @@ def list_available_ports() -> List[str]:
 def probe_esp32_port(port_name: str, baudrate: int = 115200) -> Tuple[Optional[str], bool]:
     ser = None
     try:
-        ser = serial.Serial(port_name, baudrate, timeout=0.8, write_timeout=1.0)
+        ser = serial.Serial(port_name, baudrate, timeout=0.6, write_timeout=1.0)
         time.sleep(1.8)
+        ser.reset_input_buffer()
+
+        # Thu giao thuc v2 truoc (khong lam lac Servo)
+        ser.write(b"VER\n")
+        ser.flush()
+        deadline = time.monotonic() + 0.9
+        while time.monotonic() < deadline:
+            raw = ser.readline()
+            if not raw:
+                continue
+            line = raw.decode("utf-8", errors="ignore").strip()
+            if line.startswith("VER:ALICE"):
+                return "alice", True
+            if line.startswith("VER:BOB"):
+                return "bob", True
+            if line.startswith("ERR:"):
+                break
+
+        # Fallback v1
         ser.reset_input_buffer()
         ser.write(b"0\n")
         ser.flush()
@@ -113,6 +132,8 @@ class SyncESP32Board:
         self._ser: Optional[serial.Serial] = None
         self.supports_f1 = False
         self.supports_laser_pwm = False
+        self.supports_v2 = False
+        self.firmware_version = ""
 
     def connect(self, detect_f1: bool = False, detect_laser_pwm: bool = False) -> None:
         try:
@@ -121,6 +142,18 @@ class SyncESP32Board:
             raise SerialConnectionError(f"Khong mo duoc cong {self.port}: {e}") from e
         time.sleep(1.8)
         self._ser.reset_input_buffer()
+
+        ver_line = self._probe_v2_version()
+        if ver_line:
+            self.supports_v2 = True
+            self.firmware_version = ver_line
+            upper = ver_line.upper()
+            if "BOB" in upper:
+                self.supports_f1 = True
+            if "ALICE" in upper:
+                self.supports_laser_pwm = True
+            return
+
         if detect_f1:
             self.supports_f1 = self._probe_fast_read()
         if detect_laser_pwm:
@@ -128,11 +161,90 @@ class SyncESP32Board:
 
     def disconnect(self) -> None:
         if self._ser is not None:
+            if self.supports_v2:
+                try:
+                    if self._ser.is_open:
+                        self._ser.write(b"STOP\n")
+                        self._ser.flush()
+                except Exception:
+                    pass
             try:
                 self._ser.close()
             except Exception:
                 pass
             self._ser = None
+
+    def _probe_v2_version(self) -> str:
+        try:
+            ser = self._require()
+            ser.reset_input_buffer()
+            ser.write(b"VER\n")
+            ser.flush()
+            deadline = time.monotonic() + 0.9
+            while time.monotonic() < deadline:
+                raw = ser.readline()
+                if not raw:
+                    continue
+                line = raw.decode("utf-8", errors="ignore").strip()
+                if line.startswith("VER:"):
+                    return line
+                if line.startswith("ERR:"):
+                    return ""
+            return ""
+        except Exception:
+            return ""
+
+    def send_stop(self) -> None:
+        if self._ser is None or not self._ser.is_open:
+            return
+        try:
+            self._ser.write(b"STOP\n")
+            self._ser.flush()
+        except Exception:
+            pass
+
+    def get_stat(self) -> str:
+        ser = self._require()
+        ser.reset_input_buffer()
+        ser.write(b"STAT\n")
+        ser.flush()
+        return self._read_matching("STAT:", max_wait_s=1.5)
+
+    def read_bob_stats(self) -> Dict[str, int]:
+        ser = self._require()
+        ser.reset_input_buffer()
+        ser.write(b"RS\n")
+        ser.flush()
+        line = self._read_matching("LDR_STAT:", max_wait_s=1.5)
+        parts = line.split(":", 1)[1].split(",")
+        return {
+            "mean": int(parts[0]),
+            "min": int(parts[1]),
+            "max": int(parts[2]),
+            "spread": int(parts[3]),
+        }
+
+    def detach_servo(self) -> str:
+        ser = self._require()
+        ser.reset_input_buffer()
+        ser.write(b"DETACH\n")
+        ser.flush()
+        return self._read_matching("DETACHED", max_wait_s=1.5)
+
+    def set_anti_backlash(self, enabled: bool) -> str:
+        ser = self._require()
+        ser.reset_input_buffer()
+        ser.write(b"BL:1\n" if enabled else b"BL:0\n")
+        ser.flush()
+        return self._read_matching("BL:", max_wait_s=1.5)
+
+    def set_laser_watchdog(self, seconds: int) -> str:
+        sec = max(0, min(600, int(seconds)))
+        ser = self._require()
+        ser.reset_input_buffer()
+        ser.write(f"WD:{sec}\n".encode("ascii"))
+        ser.flush()
+        return self._read_matching("WD:", max_wait_s=1.5)
 
     def _require(self) -> serial.Serial:
         if self._ser is None or not self._ser.is_open:

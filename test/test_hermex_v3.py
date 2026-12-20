@@ -965,6 +965,53 @@ class TestHermexV3(unittest.TestCase):
             if os.path.isfile(settings_tmp):
                 os.remove(settings_tmp)
 
+    def test_15_firmware_v2_optimization_and_safety(self):
+        import json
+        import pathlib
+        import py_compile
+        import re
+        from Hermex_app.ui.firmware_dialog import Esp32FlasherDialog
+
+        def strip_comments(src: str) -> str:
+            src = re.sub(r"/\*.*?\*/", "", src, flags=re.DOTALL)
+            src = re.sub(r"//.*", "", src)
+            return src
+
+        manifest_path = pathlib.Path(ROOT_DIR, "firmware", "firmware_manifest.json")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual(manifest.get("firmware_version"), "2.0.0")
+        self.assertEqual(manifest.get("version_cmd"), "VER\n")
+        self.assertEqual(manifest.get("selftest_cmd"), "TEST\n")
+
+        alice_src = pathlib.Path(ROOT_DIR, "firmware", "hermex_alice_esp32c3", "hermex_alice_esp32c3.ino").read_text(encoding="utf-8")
+        bob_src = pathlib.Path(ROOT_DIR, "firmware", "hermex_bob_esp32c3", "hermex_bob_esp32c3.ino").read_text(encoding="utf-8")
+
+        for name, raw in (("alice", alice_src), ("bob", bob_src)):
+            self.assertNotIn("\u2014", raw, f"Long dash in {name}")
+            self.assertNotIn("\u2013", raw, f"En dash in {name}")
+            code = strip_comments(raw)
+            self.assertIsNone(re.search(r"\bString\b", code), f"Heap String forbidden in {name} firmware")
+            for sym in ("esp_task_wdt", "esp_reset_reason", "F_RX_OVF", "VER", "STAT", "STOP", "DETACH", "TEST", "BL:"):
+                self.assertIn(sym, code, f"Missing {sym} in {name} firmware")
+
+        self.assertIn("2500", alice_src)
+        self.assertIn("WD:", alice_src)
+        self.assertIn("ADC_11db", bob_src)
+        self.assertIn("RS", bob_src)
+
+        bench_py = pathlib.Path(ROOT_DIR, "scripts", "test_board_bench.py")
+        self.assertTrue(bench_py.is_file())
+        bench_txt = bench_py.read_text(encoding="utf-8")
+        self.assertNotIn("\u2014", bench_txt)
+        self.assertNotIn("\u2013", bench_txt)
+        py_compile.compile(str(bench_py), doraise=True)
+
+        dlg = Esp32FlasherDialog("Alice", "")
+        self.assertTrue(hasattr(dlg, "btn_selftest"))
+        dlg.show()
+        QCoreApplication.processEvents()
+        dlg.close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
