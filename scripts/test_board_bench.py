@@ -11,7 +11,11 @@ if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
 import serial  # noqa: E402
-from hermex.core.hardware import list_available_ports, probe_esp32_port  # noqa: E402
+from hermex.core.hardware import (  # noqa: E402
+    list_available_ports,
+    open_serial_no_reset,
+    probe_esp32_port,
+)
 
 
 def _read_lines(ser: serial.Serial, stop_prefixes: tuple, timeout_s: float) -> list:
@@ -66,7 +70,7 @@ def run_selftest(ser: serial.Serial, role: str) -> int:
 
 
 def interactive_alice(ser: serial.Serial) -> None:
-    print("\n--- CHE DO TEST BAN HAN ALICE (GPIO4 Servo, GPIO3 Laser 2N2222 E-B-C) ---")
+    print("\n--- CHE DO TEST BAN HAN ALICE (GPIO4 Servo, GPIO3 Laser S8050 E-B-C) ---")
     print("Lenh nhanh:")
     print("  [0/45/90/135] Xoay Servo den goc BB84 (VD: 45)")
     print("  [l0/l64/l128/l255] Dat PWM Laser (VD: l128)")
@@ -171,8 +175,8 @@ def main() -> int:
 
     ser = None
     try:
-        ser = serial.Serial(port, args.baud, timeout=0.4, write_timeout=1.0)
-        time.sleep(1.8)
+        ser = open_serial_no_reset(port, args.baud, timeout=0.4, write_timeout=1.0)
+        time.sleep(0.25)
         ser.reset_input_buffer()
 
         if role is None:

@@ -14,7 +14,7 @@ BOB_ANGLE_MAP = {"+": 0, "x": 45}
 
 DEFAULT_WAIT_MS = 300
 DEFAULT_N_SAMPLES = 5
-DEFAULT_LASER_PWM = 255
+DEFAULT_LASER_PWM = 5
 DEFAULT_T_Q = 15.0
 DEFAULT_T_L = 0.78
 DEFAULT_T_BLOCK = 0.24
@@ -23,6 +23,16 @@ PARITY_BLOCK_SIZE = 8
 PARITY_MAX_PASSES = 4
 KEY_TARGET_BITS = 128
 PA_MARGIN_BITS = 8
+
+
+def pwm_to_visual_brightness(pwm: int) -> float:
+    """Anh xa PWM 0..255 sang do sang 0..1 (PWM 0 -> 0%, PWM 5 -> 50%, PWM 255 -> 100%)."""
+    val = max(0, min(255, int(pwm)))
+    if val <= 0:
+        return 0.0
+    if val <= 5:
+        return 0.10 + 0.40 * ((val - 1) / 4.0)
+    return 0.50 + 0.50 * ((val - 5) / 250.0)
 
 CONDITION_PRESETS = [
     ("Demo LAN thuyết trình", "lan_demo"),

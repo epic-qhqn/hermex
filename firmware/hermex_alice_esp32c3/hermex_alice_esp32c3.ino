@@ -6,10 +6,10 @@
   Phan cung chot:
     - Adapter 5V 2A -> Jack J1 -> C1A 1000uF + C2A 104
     - Servo MG996R: GPIO4 (qua tro R2A 220 Ohm) -> LEDC Timer 0, 50 Hz, 550..2400 us
-    - Laser MXD1230 (650nm, 5mW, DC 3-5V, <40mA) qua NPN 2N2222 (TO-92: E-B-C):
+    - Laser MXD1230 (650nm, 5mW, DC 3-5V, <40mA) qua NPN S8050 (TO-92: E-B-C):
       GPIO3 -> R3 1k (R4 10k keo GND) -> Base (B, chan giua) Q1
       5V -> R1 10 Ohm -> Laser(+) | Laser(-) -> Collector (C, chan phai) Q1 | E (chan trai) -> GND
-      -> LEDC Timer 1 (channel 2), 2500 Hz, 8-bit (0..255)
+      -> LEDC Timer 1 (channel 2), 500 Hz, 8-bit (0..255) - chu ky 2ms cho MXD1230 dong/ngat dut khoat & khop 2 chu ky trong 16 mau ADC 4ms cua Bob
 
   Giao thuc Serial (115200 baud, tuong thich nguoc v1 100%):
     - "<0..180>\n"   -> xoay mem 5 deg/18ms -> "OK:<goc>"
@@ -44,17 +44,20 @@ static constexpr uint8_t SERVO_STEP_DEG = 5;
 static constexpr uint8_t SERVO_STEP_DELAY_MS = 18;
 static constexpr uint8_t BACKLASH_DEG = 8;
 
-static constexpr uint16_t LASER_PWM_FREQ = 2500;
+static constexpr uint16_t LASER_PWM_FREQ = 500;
 static constexpr uint8_t LASER_PWM_RES = 8;
 static constexpr uint8_t LASER_LEDC_CH = 2; // Tach timer voi ESP32Servo (timer 0)
+static constexpr uint8_t DEFAULT_LASER_PWM = 5;
 
 static constexpr uint32_t AUTO_DETACH_MS = 2500UL;
-static constexpr uint16_t DEFAULT_LASER_WD_SEC = 60;
+static constexpr uint16_t DEFAULT_LASER_WD_SEC = 300;
 static constexpr uint16_t MAX_LASER_WD_SEC = 600;
 static constexpr uint16_t THERMAL_MAX_DEG = 720;
 static constexpr uint16_t THERMAL_LOW_DEG = 180;
 static constexpr uint16_t THERMAL_RECOVER_DEG = 360;
 static constexpr uint8_t THERMAL_RECOVER_PER_S = 90;
+static constexpr uint8_t SERVO_SPAM_MS = 80;
+static constexpr uint8_t SERVO_SPAM_PENALTY_DEG = 30;
 static constexpr uint8_t WDT_TIMEOUT_S = 6;
 static constexpr uint8_t RX_BUF_CAP = 32;
 
@@ -72,6 +75,7 @@ static constexpr uint8_t F_BROWNOUT = 1u << 7;
 struct AliceState {
   uint32_t lastActivityMs;
   uint32_t lastMoveEndMs;
+  uint32_t lastServoCmdMs;
   uint32_t lastThermalMs;
   uint16_t laserWdSec;
   uint16_t thermalBudget;
@@ -455,14 +459,18 @@ static void handleCommand(const char* raw, uint8_t rawLen) {
     return;
   }
   if (eqICase(p, len, "LON")) {
-    setLaserPwm(255u, true);
+    if (gSt.curLaserPwm != 255u) {
+      setLaserPwm(255u, true);
+    }
     Serial.print("LASER:");
     writeU32(gSt.curLaserPwm);
     Serial.println();
     return;
   }
   if (eqICase(p, len, "LOFF")) {
-    setLaserPwm(0u, false);
+    if (gSt.curLaserPwm != 0u) {
+      setLaserPwm(0u, false);
+    }
     Serial.println("LASER:0");
     return;
   }
@@ -477,7 +485,9 @@ static void handleCommand(const char* raw, uint8_t rawLen) {
       Serial.println();
       return;
     }
-    setLaserPwm((uint8_t)pwm, true);
+    if ((uint8_t)pwm != gSt.curLaserPwm) {
+      setLaserPwm((uint8_t)pwm, true);
+    }
     Serial.print("LASER:");
     writeU32(gSt.curLaserPwm);
     Serial.println();
@@ -531,6 +541,12 @@ static void handleCommand(const char* raw, uint8_t rawLen) {
     return;
   }
 
+  uint32_t nowCmd = millis();
+  if ((uint8_t)angle != gSt.curAngle && (uint32_t)(nowCmd - gSt.lastServoCmdMs) < SERVO_SPAM_MS) {
+    consumeThermal(SERVO_SPAM_PENALTY_DEG);
+  }
+  gSt.lastServoCmdMs = nowCmd;
+
   if (moveServoSmooth((uint8_t)angle)) {
     Serial.print("OK:");
     writeU32(gSt.curAngle);
@@ -581,6 +597,7 @@ void setup() {
 
   gSt.lastActivityMs = millis();
   gSt.lastMoveEndMs = gSt.lastActivityMs;
+  gSt.lastServoCmdMs = gSt.lastActivityMs;
   gSt.lastThermalMs = gSt.lastActivityMs;
   gSt.laserWdSec = DEFAULT_LASER_WD_SEC;
   gSt.thermalBudget = THERMAL_MAX_DEG;
@@ -614,8 +631,8 @@ void setup() {
 
   delay(300);
 
-  // Lua chon B: mac dinh bat Laser 255 sau khi on dinh (tu tat sau 60s ranh)
-  setLaserPwm(255u, true);
+  // Mac dinh bat Laser o muc an toan 5/255 sau khi on dinh (tu tat sau 300s ranh)
+  setLaserPwm(DEFAULT_LASER_PWM, false);
   gSt.lastActivityMs = millis();
   gSt.lastMoveEndMs = gSt.lastActivityMs;
 
@@ -646,5 +663,10 @@ void loop() {
     if ((uint32_t)(now - gSt.lastActivityMs) >= (uint32_t)gSt.laserWdSec * 1000UL) {
       setLaserPwm(0u, false);
     }
+  }
+
+  // Nhuong CPU 1 ms khi ranh de giam nhiet/dien nang ma van phan hoi Serial <= 1 ms
+  if (Serial.available() == 0) {
+    delay(1);
   }
 }

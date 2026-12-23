@@ -1,4 +1,4 @@
-"""Giao tiep phan cung ESP32-C3 that (Servo + Laser PWM 2N2222) & Sa ban ao Malus."""
+"""Giao tiep phan cung ESP32-C3 that (Servo + Laser PWM S8050) & Sa ban ao Malus."""
 import math
 import queue
 import random
@@ -9,6 +9,8 @@ from typing import Dict, List, Optional, Tuple
 from PyQt6.QtCore import QThread, pyqtSignal
 import serial
 import serial.tools.list_ports
+
+from .qkd_engine import DEFAULT_LASER_PWM, pwm_to_visual_brightness
 
 
 class SerialConnectionError(Exception):
@@ -23,28 +25,54 @@ def list_available_ports() -> List[str]:
     return [p.device for p in serial.tools.list_ports.comports()]
 
 
+def open_serial_no_reset(
+    port: str,
+    baudrate: int = 115200,
+    timeout: float = 1.0,
+    write_timeout: float = 1.5,
+) -> serial.Serial:
+    """Mo cong Serial ma khong keo DTR/RTS lam ESP32-C3 tu reset khi mo/dong."""
+    ser = serial.Serial()
+    ser.port = port
+    ser.baudrate = baudrate
+    ser.timeout = timeout
+    ser.write_timeout = write_timeout
+    ser.dtr = False
+    ser.rts = False
+    ser.open()
+    return ser
+
+
 def probe_esp32_port(port_name: str, baudrate: int = 115200) -> Tuple[Optional[str], bool]:
     ser = None
     try:
-        ser = serial.Serial(port_name, baudrate, timeout=0.6, write_timeout=1.0)
-        time.sleep(1.8)
+        ser = open_serial_no_reset(port_name, baudrate, timeout=0.6, write_timeout=1.0)
+        time.sleep(0.25)
         ser.reset_input_buffer()
 
-        # Thu giao thuc v2 truoc (khong lam lac Servo)
-        ser.write(b"VER\n")
-        ser.flush()
-        deadline = time.monotonic() + 0.9
-        while time.monotonic() < deadline:
-            raw = ser.readline()
-            if not raw:
-                continue
-            line = raw.decode("utf-8", errors="ignore").strip()
-            if line.startswith("VER:ALICE"):
-                return "alice", True
-            if line.startswith("VER:BOB"):
-                return "bob", True
-            if line.startswith("ERR:"):
+        # Thu giao thuc v2 truoc (khong lam lac Servo); neu im lang, cho them 0.8s phong mach vua khoi dong
+        for attempt in range(2):
+            ser.write(b"VER\n")
+            ser.flush()
+            deadline = time.monotonic() + (0.9 if attempt == 0 else 1.2)
+            saw_err = False
+            while time.monotonic() < deadline:
+                raw = ser.readline()
+                if not raw:
+                    continue
+                line = raw.decode("utf-8", errors="ignore").strip()
+                if line.startswith("VER:ALICE"):
+                    return "alice", True
+                if line.startswith("VER:BOB"):
+                    return "bob", True
+                if line.startswith("ERR:"):
+                    saw_err = True
+                    break
+            if saw_err:
                 break
+            if attempt == 0:
+                time.sleep(0.8)
+                ser.reset_input_buffer()
 
         # Fallback v1
         ser.reset_input_buffer()
@@ -122,7 +150,7 @@ def auto_detect_esp32_ports(baudrate: int = 115200) -> Dict[str, object]:
 
 
 class SyncESP32Board:
-    """Giao tiep Serial dong bo voi ESP32-C3 Alice (Servo GPIO4 + Laser 2N2222 GPIO3) va Bob (Servo GPIO4 + LM393 GPIO1)."""
+    """Giao tiep Serial dong bo voi ESP32-C3 Alice (Servo GPIO4 + Laser S8050 GPIO3) va Bob (Servo GPIO4 + LM393 GPIO1)."""
 
     def __init__(self, port: str, baudrate: int = 115200, timeout: float = 2.0, servo_trim: int = 0):
         self.port = port
@@ -135,15 +163,27 @@ class SyncESP32Board:
         self.supports_v2 = False
         self.firmware_version = ""
 
-    def connect(self, detect_f1: bool = False, detect_laser_pwm: bool = False) -> None:
+    def connect(
+        self,
+        detect_f1: bool = False,
+        detect_laser_pwm: bool = False,
+        wait_boot_s: float = 0.25,
+    ) -> None:
         try:
-            self._ser = serial.Serial(self.port, self.baudrate, timeout=self.timeout, write_timeout=1.5)
+            self._ser = open_serial_no_reset(
+                self.port, self.baudrate, timeout=self.timeout, write_timeout=1.5
+            )
         except Exception as e:
             raise SerialConnectionError(f"Khong mo duoc cong {self.port}: {e}") from e
-        time.sleep(1.8)
+        if wait_boot_s > 0:
+            time.sleep(wait_boot_s)
         self._ser.reset_input_buffer()
 
         ver_line = self._probe_v2_version()
+        if not ver_line:
+            time.sleep(1.2)
+            self._ser.reset_input_buffer()
+            ver_line = self._probe_v2_version()
         if ver_line:
             self.supports_v2 = True
             self.firmware_version = ver_line
@@ -159,15 +199,20 @@ class SyncESP32Board:
         if detect_laser_pwm:
             self.supports_laser_pwm = self._probe_laser_pwm()
 
-    def disconnect(self) -> None:
+    def disconnect(self, send_stop: bool = True) -> None:
         if self._ser is not None:
-            if self.supports_v2:
+            if send_stop and self.supports_v2:
                 try:
                     if self._ser.is_open:
                         self._ser.write(b"STOP\n")
                         self._ser.flush()
                 except Exception:
                     pass
+            try:
+                self._ser.dtr = False
+                self._ser.rts = False
+            except Exception:
+                pass
             try:
                 self._ser.close()
             except Exception:
@@ -299,7 +344,7 @@ class SyncESP32Board:
         return int(line.split(":", 1)[1])
 
     def set_alice_laser(self, pwm: int) -> int:
-        """Bat/tat/chinh PWM Laser qua 2N2222 (GPIO3, 0..255). Tuong thich an toan firmware cu."""
+        """Bat/tat/chinh PWM Laser qua S8050 (GPIO3, 0..255). Tuong thich an toan firmware cu."""
         val = max(0, min(255, int(pwm)))
         if not self.supports_laser_pwm:
             return val
@@ -373,7 +418,7 @@ class VirtualBenchConfig:
         self.ambient_mode: str = "classroom"
         self.channel_item: str = "clean"
         self.laser_on: bool = True
-        self.laser_pwm: int = 255
+        self.laser_pwm: int = DEFAULT_LASER_PWM
         self.alice_angle: float = 0.0
         self.bob_angle: float = 0.0
 
@@ -415,7 +460,10 @@ class VirtualBenchConfig:
             c2 = math.cos(math.radians(a_eff - b_eff)) ** 2
             trans = leak + (1.0 - leak) * c2
 
-        pwm_scale = pwm / 255.0
+        if pwm < 5:
+            pwm_scale = pwm / 5.0 * 0.90
+        else:
+            pwm_scale = 0.90 + 0.10 * ((pwm - 5) / 250.0)
         g_dark = 4095.0 / max(150.0, i_dark)
         g_laser_max = 4.2 * pwm_scale
         g_total = g_dark + g_laser_max * max(0.0, trans)
@@ -530,7 +578,7 @@ class LiveLdrMonitorWorker(QThread):
 
 
 class HardwareSessionWorker(QThread):
-    """Worker dieu khien phan cung suot phien (ho tro Servo mem + Laser PWM 2N2222 + do ADC_dark/ADC_light)."""
+    """Worker dieu khien phan cung suot phien (ho tro Servo mem + Laser PWM S8050 + do ADC_dark/ADC_light)."""
 
     board_ready = pyqtSignal(bool)
     alice_angle_done = pyqtSignal(int)
@@ -715,12 +763,7 @@ class HardwareSessionWorker(QThread):
         except Exception as e:
             self.error_occurred.emit(f"Lỗi phần cứng giữa phiên ({self.port}): {e}")
         finally:
-            if self.role == "Alice" and self.supports_laser_pwm:
-                try:
-                    board.set_alice_laser(255)
-                except Exception:
-                    pass
-            board.disconnect()
+            board.disconnect(send_stop=True)
 
 
 class QuickHwTestWorker(QThread):
@@ -747,7 +790,11 @@ class QuickHwTestWorker(QThread):
     def run(self):
         board = SyncESP32Board(self.port, servo_trim=self.servo_trim)
         try:
-            board.connect(detect_f1=(self.role == "Bob"), detect_laser_pwm=(self.role == "Alice"))
+            board.connect(
+                detect_f1=(self.role == "Bob"),
+                detect_laser_pwm=(self.role == "Alice"),
+                wait_boot_s=0.18,
+            )
             parts = []
             if self.angle is not None:
                 if self.role == "Alice":
@@ -757,10 +804,17 @@ class QuickHwTestWorker(QThread):
                     adc = board.measure_bob_median(self.angle, wait_ms=260, n_samples=3)
                     parts.append(f"Servo Bob -> {self.angle}° (LDR={adc})")
             if self.laser_pwm is not None and self.role == "Alice":
-                val = board.set_alice_laser(self.laser_pwm)
+                if self.laser_pwm > 0:
+                    if board.supports_v2:
+                        board.set_laser_watchdog(0)
+                    val = board.set_alice_laser(self.laser_pwm)
+                else:
+                    val = board.set_alice_laser(0)
+                    if board.supports_v2:
+                        board.set_laser_watchdog(300)
                 parts.append(f"Laser PWM={val}")
             self.finished_msg.emit(True, " · ".join(parts) or "Đã kiểm tra xong")
         except Exception as exc:
             self.finished_msg.emit(False, f"Không gửi được lệnh tới {self.port}: {exc}")
         finally:
-            board.disconnect()
+            board.disconnect(send_stop=False)

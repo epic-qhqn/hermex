@@ -20,6 +20,8 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import QSizePolicy, QWidget
 
+from ..core.qkd_engine import DEFAULT_LASER_PWM, pwm_to_visual_brightness
+
 
 def _shortest_angle_step(cur: float, target: float, factor: float = 0.28) -> float:
     """Noi suy muot goc quay ve dich."""
@@ -76,7 +78,7 @@ class OpticalBench2DWidget(QWidget):
         self._cur_alice_deg: float = 0.0
         self._target_bob_deg: Optional[float] = None
         self._cur_bob_deg: float = 0.0
-        self._laser_pwm: int = 255
+        self._laser_pwm: int = DEFAULT_LASER_PWM
         self._channel_state: str = "IDLE"   # IDLE | GREEN | YELLOW | RED
         self._channel_item: str = "clean"   # clean | plastic | obstacle | eve_22.5 | eve_45 | ...
         self._mean_l: Optional[float] = None
@@ -714,11 +716,12 @@ class OpticalBench2DWidget(QWidget):
         # Ve tia laser
         blocked = (self._channel_state == "YELLOW") or (self._channel_item == "obstacle")
         eve_on = (self._channel_state == "RED") or self._channel_item.startswith("eve_")
-        pwm_fac = max(0.15, self._laser_pwm / 255.0)
+        pwm_fac = pwm_to_visual_brightness(self._laser_pwm)
         pre_i = (0.95 if (self._target_alice_deg is not None or self._game_mode) else 0.55) * pwm_fac
 
         # Doan 1: Laser -> Khe giua
-        self._draw_beam(p, x_laser + 18.0, x_mid - 18.0 if blocked else x_mid, cy, pre_i, eve_mode=False)
+        if pwm_fac > 0.0:
+            self._draw_beam(p, x_laser + 18.0, x_mid - 18.0 if blocked else x_mid, cy, pre_i, eve_mode=False)
 
         # Song phan cuc doan 1 (Alice -> Khe giua, dung chuan tai mep vat can)
         if self._laser_pwm > 0:
@@ -746,7 +749,8 @@ class OpticalBench2DWidget(QWidget):
             att = 0.62 if eve_on else 1.0
             if self._mean_l is not None and self._channel_state != "IDLE":
                 att = max(0.28, min(1.0, self._mean_l))
-            self._draw_beam(p, x_mid, x_ldr - 16.0, cy, pre_i * att, eve_mode=eve_on)
+            if pwm_fac > 0.0:
+                self._draw_beam(p, x_mid, x_ldr - 16.0, cy, pre_i * att, eve_mode=eve_on)
             # Song phan cuc doan 2 (Khe giua -> Bob, bien do giam dung theo Malus sau Eve!)
             if self._laser_pwm > 0:
                 ang_wave = self._cur_alice_deg if self._target_alice_deg is not None else 0.0
@@ -1118,7 +1122,7 @@ class OpticalBench2DWidget(QWidget):
     def _draw_part_tooltip(self, p: QPainter, w: float, h: float, part: str, rect: QRectF):
         if part == "laser":
             title = "Laser đỏ MXD1230 (650 nm)"
-            desc = f"Điều khiển NPN 2N2222 (E-B-C) · GPIO3\nPWM hiện tại: {self._laser_pwm}/255"
+            desc = f"Điều khiển NPN S8050 (E-B-C) · GPIO3\nPWM hiện tại: {self._laser_pwm}/255"
         elif part == "alice":
             deg_s = f"{int(round(self._target_alice_deg))}°" if self._target_alice_deg is not None else "Chờ"
             title = "Kính phân cực Alice"

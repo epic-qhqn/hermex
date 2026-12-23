@@ -68,7 +68,7 @@ class HermexSessionController(QObject):
     pipeline_step_changed = pyqtSignal(int, bool)  # step_idx (-1..5), failed
     progress_changed = pyqtSignal(int, int, str)   # val, max, label
     angle_updated = pyqtSignal(str, int)           # role, angle_deg
-    laser_pwm_changed = pyqtSignal(int)            # 0..255 (GPIO3 2N2222 PWM)
+    laser_pwm_changed = pyqtSignal(int)            # 0..255 (GPIO3 S8050 PWM)
     adc_round_sample = pyqtSignal(int, int)        # adc_light, adc_dark (cho bieu do mini 2D)
     lan_fx_event = pyqtSignal(str)                 # CALIB | BASE | SIFT | PARITY | AES
     channel_result = pyqtSignal(dict)              # status, qber, mean_l, title, hint, code, ...
@@ -1311,7 +1311,7 @@ class HermexSessionController(QObject):
         self.bob_angles = [BOB_ANGLE_MAP[b] for b in self.bob_bases]
 
         def _ready():
-            diff_txt = " | Trừ nền mỗi lượt (GPIO3 2N2222)" if self._session_dark_diff else ""
+            diff_txt = " | Trừ nền mỗi lượt (GPIO3 S8050)" if self._session_dark_diff else ""
             self.log_emitted.emit(
                 f"[Bob] Sẵn sàng đo {self.n_rounds} lượt | I_dark = {self.i_dark_session:.1f} | Mẫu = {self.n_samples}{diff_txt}"
             )

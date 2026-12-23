@@ -294,7 +294,7 @@ class CircuitDiagramsDialog(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Sơ đồ Mạch điện tử (R1 10Ω · MXD1230 · 2N2222) & Bảng BOM")
+        self.setWindowTitle("Sơ đồ Mạch điện tử (R1 10Ω · MXD1230 · S8050) & Bảng BOM")
         screen = self.screen()
         avail = screen.availableGeometry() if screen is not None else None
         w = 1320 if avail is None else min(1320, avail.width() - 40)

@@ -2,13 +2,16 @@
 
 ## 1. Giới thiệu & Hiện trạng dự án (Hermex Studio v7)
 **HERMEX** là hệ thống quang - điện tử để bàn (chi phí linh kiện < 1.000.000đ) mô phỏng giao thức phân phối khóa lượng tử **BB84** bằng ánh sáng phân cực thật, phục vụ giáo dục STEM và thực nghiệm bảo mật tầm gần giữa 2 máy tính qua LAN.
-- **Trạm phát (Alice · Hộp DT-7009C #1 · Adapter 5V 2A)**: ESP32-C3 Super Mini điều khiển Servo `MG996R` (`GPIO 4`) xoay phim phân cực 4 góc BB84 (`+`: `0°`=0, `90°`=1; `×`: `45°`=0, `135°`=1) và đóng/cắt/PWM Laser đỏ `MXD1230` (650 nm, 5 mW, DC 3-5V, < 40 mA) qua NPN `2N2222` (`E-B-C`) + trở `R1 10Ω` tại `GPIO 3` (LEDC `2500 Hz`, 8-bit `0-255`).
+- **Trạm phát (Alice · Hộp DT-7009C #1 · Adapter 5V 2A)**: ESP32-C3 Super Mini điều khiển Servo `MG996R` (`GPIO 4`) xoay phim phân cực 4 góc BB84 (`+`: `0°`=0, `90°`=1; `×`: `45°`=0, `135°`=1) và đóng/cắt/PWM Laser đỏ `MXD1230` (650 nm, 5 mW, DC 3-5V, < 40 mA) qua NPN `S8050` (`E-B-C`) + trở `R1 10Ω` tại `GPIO 3` (LEDC **`500 Hz`**, 8-bit `0-255`, mặc định **`PWM = 5/255`**, watchdog mặc định **`300 s`**; ánh xạ hiển thị 2D `0->0%`, `5->50%`, `255->100%`).
 - **Trạm thu (Bob · Hộp DT-7009C #2 · Adapter 5V 1A + 2000µF)**: ESP32-C3 xoay Servo `MG996R` (`GPIO 4`, bước mềm `4°/20 ms`) chọn cơ sở `+` (`0°`) hoặc `×` (`45°`) và đọc module `LM393` (`AO` -> `GPIO 1`, ADC 12-bit, `ADC_11db`).
-- **Trạng thái ổn định hiện tại (đã vượt 8/8 bài test tích hợp)**:
+- **Trạng thái ổn định hiện tại (đã vượt 18/18 bài test tích hợp trong `tests/test_hermex.py`)**:
   1. **Tự hiệu chuẩn môi trường thật trước khi hiển thị ngưỡng**: Mới mở app luôn ẩn ngưỡng số cứng (`15% / 78%`), bắt buộc đo `ADC_dark` + 4 cặp góc `0°/90°/45°/135°` qua cùng 1 đường ống 2D cho cả Mạch thật và Mô phỏng để suy ra `(t_q, t_l, t_block, optimal_wait_ms)` phù hợp căn phòng.
   2. **Tách bạch 3 trạng thái bằng QBER + độ sáng $L$**: **Đèn Xanh** (an toàn), **Đèn Vàng** (vật cản che tia, không báo nhầm Eve), **Đèn Đỏ** (bất thường phân cực - bắt gọn cả góc điểm mù $22,5^\circ$ khi QBER thấp nhưng $L \approx 73\% < t_l$).
   3. **Mật mã khép kín**: Sifting -> Kiểm tra mẫu -> Sửa lỗi Parity -> Băm **SHA-256** -> Mã hóa **AES-256-GCM** cho tin nhắn và tệp tin.
   4. **Trải nghiệm STEM & Tiện ích 1 chạm**: Game Pixel Art 3 chế độ độc lập, Mini-Lab lượng tử 5 tab, Trình diễn AES-256-GCM 3 chặng (kèm thử ảnh mẫu), âm thanh 8-bit offline, phát Wi-Fi nội bộ 1 chạm (WinRT), và Nạp Firmware + Driver ESP32-C3 trực tiếp từ app.
+  5. **Kết nối ESP32-C3 ổn định & Điều khiển Laser trực tiếp**: Dùng `open_serial_no_reset()` (`dtr=False, rts=False`) để không reset USB-CDC khi mở cổng; gửi `WD:0` khi bật Laser thủ công và `WD:300` khi tắt; thanh trượt PWM `0-255` live (`sliderReleased` gửi ngay `L:<pwm>`).
+  6. **Tự nhận diện vai trò Alice/Bob chống xung đột & Giao diện Nâng cao 3 tab**: Cắm 1 mạch khi đang nhàn rỗi sẽ tự chuyển sang đúng vai Alice/Bob; cắm đồng thời 2 mạch trên 1 máy sẽ giữ nguyên vai hiện tại và hiển thị cả 2 cổng COM. Chế độ Nâng cao (`lab_params_box`) được tổ chức gọn thành 3 tab (`Phiên`, `Tia & Lỗi`, `Ghi & Ảo`).
+  7. **Tối ưu Firmware ESP32-C3 v2.0 Zero-Heap**: Cả 2 bo dùng `delay(1)` nhường CPU tiết kiệm điện khi nhàn rỗi (độ trễ phản hồi `<= 1 ms`), gộp lệnh PWM trùng và chống spam lệnh Servo (`< 80 ms` phạt nhiệt).
 
 ## 2. Cấu trúc thư mục chuẩn công nghiệp & Nguồn sự thật duy nhất (Single Source of Truth)
 Repo áp dụng chuẩn **Python `src`-layout** kết hợp phân tách rõ Embedded / Hardware / Experiments / Web / Legacy. Khi thêm file mới, bắt buộc đặt đúng vị trí quy định:
@@ -101,7 +104,7 @@ hermex/
 1. **Bảo mật BB84**: Tuyệt đối không gửi `alice_bits`, `alice_angles` hay bit khóa bí mật qua TCP ở chế độ Mạch thật (đã xóa `TN5_AUDIT_REQ/DATA`, mỗi trạm tự xuất CSV cục bộ và ghép ngoại tuyến bằng `experiments/merge_tn5.py`); mọi gói LAN hỗ trợ xác thực PIN 6 số + `HMAC-SHA256` kèm `seq`; LAN chỉ trao đổi tên cơ sở (`+/×`), chỉ số mẫu, parity, hạt giống Toeplitz và bản mã AES-256-GCM.
 2. **Đường ống hiệu chuẩn thật**: Giữ nguyên cơ chế ẩn ngưỡng cứng lúc mới mở và đo thật qua `compute_quick_calib_2d` + `compute_adaptive_thresholds` trước khi mở khóa ngưỡng số.
 3. **1 nguồn sự thật**: Không copy code `.ino` vào Python (`esp32_flasher.py` luôn đọc trực tiếp `firmware/` và kiểm tra SHA-256); không nhân bản nội dung lượng tử ra ngoài `quantum_cards.py`.
-4. **Giao thức Serial ESP32-C3 (Firmware v2.0 Zero-Heap) & Phụ thuộc**: Giữ nguyên lệnh v1 `<angle>\n` -> `OK:<angle>`, `L:<pwm>` / `LON` / `LOFF` -> `LASER:<pwm>` (Alice) và `<angle>,<wait_ms>\n` / `R\n` -> `LDR:<val>` (Bob); bổ sung lệnh bảo vệ/chẩn đoán v2 `VER`, `PING`, `STAT`, `STOP`, `DETACH`, `BL:0/1`, `TEST`, `WD:<sec>` (Alice) và `RS` (Bob). Chỉ dùng thư viện trong `requirements.txt` (`py -3.14`), không thêm dependency nặng như `PyQt6-WebEngine`.
+4. **Giao thức Serial ESP32-C3 (Firmware v2.0 Zero-Heap) & Phụ thuộc**: Giữ nguyên lệnh v1 `<angle>\n` -> `OK:<angle>`, `L:<pwm>` / `LON` / `LOFF` -> `LASER:<pwm>` (Alice, LEDC `500 Hz`, `DEFAULT_LASER_PWM = 5`, `DEFAULT_LASER_WD_SEC = 300`) và `<angle>,<wait_ms>\n` / `R\n` -> `LDR:<val>` (Bob); bổ sung lệnh bảo vệ/chẩn đoán v2 `VER`, `PING`, `STAT`, `STOP`, `DETACH`, `BL:0/1`, `TEST`, `WD:<sec>` (Alice) và `RS` (Bob). Luôn mở cổng qua `open_serial_no_reset()` để tránh reset USB-CDC. Chỉ dùng thư viện trong `requirements.txt` (`py -3.14`), không thêm dependency nặng như `PyQt6-WebEngine`.
 5. **Trung thực khoa học**: Luôn nêu rõ HERMEX mô phỏng BB84 bằng laser cổ điển (chưa phải nguồn photon đơn lẻ).
 
 ## 5. Kiến trúc Teardown 3D (đúc kết từ `elvarofficial/teardown`)

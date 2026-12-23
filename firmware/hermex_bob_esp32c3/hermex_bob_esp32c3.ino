@@ -50,6 +50,8 @@ static constexpr uint16_t THERMAL_MAX_DEG = 720;
 static constexpr uint16_t THERMAL_LOW_DEG = 180;
 static constexpr uint16_t THERMAL_RECOVER_DEG = 360;
 static constexpr uint8_t THERMAL_RECOVER_PER_S = 80;
+static constexpr uint8_t SERVO_SPAM_MS = 80;
+static constexpr uint8_t SERVO_SPAM_PENALTY_DEG = 30;
 static constexpr uint8_t WDT_TIMEOUT_S = 6;
 static constexpr uint8_t RX_BUF_CAP = 32;
 
@@ -73,6 +75,7 @@ struct LdrStats {
 // Struct sap xep theo alignment lon -> nho (0 byte padding thua)
 struct BobState {
   uint32_t lastMoveEndMs;
+  uint32_t lastServoCmdMs;
   uint32_t lastThermalMs;
   uint16_t lastLdr;
   uint16_t thermalBudget;
@@ -549,6 +552,12 @@ static void handleCommand(const char* raw, uint8_t rawLen) {
     return;
   }
 
+  uint32_t nowCmd = millis();
+  if ((uint8_t)angle != gSt.curAngle && (uint32_t)(nowCmd - gSt.lastServoCmdMs) < SERVO_SPAM_MS) {
+    consumeThermal(SERVO_SPAM_PENALTY_DEG);
+  }
+  gSt.lastServoCmdMs = nowCmd;
+
   if (!moveServoSmooth((uint8_t)angle)) {
     Serial.println("STOPPED");
     return;
@@ -606,6 +615,7 @@ void setup() {
   Serial.begin(115200);
 
   gSt.lastMoveEndMs = millis();
+  gSt.lastServoCmdMs = gSt.lastMoveEndMs;
   gSt.lastThermalMs = gSt.lastMoveEndMs;
   gSt.lastLdr = 0u;
   gSt.thermalBudget = THERMAL_MAX_DEG;
@@ -648,5 +658,10 @@ void loop() {
     if ((uint32_t)(now - gSt.lastMoveEndMs) >= AUTO_DETACH_MS) {
       detachServoNow();
     }
+  }
+
+  // Nhuong CPU 1 ms khi ranh de giam nhiet/dien nang ma van phan hoi Serial <= 1 ms
+  if (Serial.available() == 0) {
+    delay(1);
   }
 }

@@ -22,6 +22,7 @@ import serial
 import serial.tools.list_ports
 
 from .calibration import ROOT_DIR
+from .hardware import open_serial_no_reset
 
 FIRMWARE_DIR = os.path.join(ROOT_DIR, "firmware")
 MANIFEST_PATH = os.path.join(FIRMWARE_DIR, "firmware_manifest.json")
@@ -278,8 +279,8 @@ def verify_esp32_after_flash(port: str, role: str) -> dict:
     expected_role = "ALICE" if info["role"] == "alice" else "BOB"
     ser = None
     try:
-        ser = serial.Serial(port, info["baudrate"], timeout=0.8, write_timeout=1.0)
-        time.sleep(1.8)
+        ser = open_serial_no_reset(port, info["baudrate"], timeout=0.8, write_timeout=1.0)
+        time.sleep(0.25)
         ser.reset_input_buffer()
 
         # Thu giao thuc v2 truoc (khong lam lac Servo)
@@ -397,9 +398,9 @@ class BoardSelfTestWorker(QThread):
         ser = None
         try:
             self.log_line.emit(f"Mở cổng {self.port} ({info['baudrate']} baud)...")
-            ser = serial.Serial(self.port, info["baudrate"], timeout=0.35, write_timeout=1.0)
+            ser = open_serial_no_reset(self.port, info["baudrate"], timeout=0.35, write_timeout=1.0)
             self._ser = ser
-            time.sleep(1.8)
+            time.sleep(0.25)
             ser.reset_input_buffer()
 
             self.log_line.emit("> VER")

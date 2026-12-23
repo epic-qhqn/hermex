@@ -182,7 +182,7 @@
     },
     "ref_laser_syd1230": {
       "title": "Laser MXD1230",
-      "sub": "650 nm, PWM 2500 Hz"
+      "sub": "650 nm, PWM 500 Hz"
     },
     "ngam_kep_laser": {
       "title": "Ngàm kẹp chữ C",

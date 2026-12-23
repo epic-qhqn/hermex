@@ -5,7 +5,7 @@ Chuan hoa 100% theo linh kien chot cuoi & datasheet ESP32-C3 Super Mini:
   + Cot TRAI (tren -> duoi): GPIO5, GPIO6, GPIO7, GPIO8 (LED), GPIO9 (BOOT), GPIO10, GPIO20 (RX), GPIO21 (TX)
   + Cot PHAI (tren -> duoi): 5V, GND, 3V3, GPIO4 (ADC1_4), GPIO3 (ADC1_3), GPIO2 (ADC1_2), GPIO1 (ADC1_1), GPIO0 (ADC1_0)
 - Laser Alice: MXD1230 (650 nm, 5 mW, DC 3-5V, < 40 mA) qua tro han dong R1 = 10 Ohm
-  va transistor NPN 2N2222 (vo nhua TO-92, E - B - C: Trai = E -> GND, Giua = B -> R3 1k -> GPIO3, Phai = C -> Laser -).
+  va transistor NPN S8050 (vo nhua TO-92, E - B - C: Trai = E -> GND, Giua = B -> R3 1k -> GPIO3, Phai = C -> Laser -).
 - Tram Bob: Adapter 5V 1A + 2000uF (2x1000uF), Servo MG996R xoay mem 4 deg / 20 ms, LM393 (3V3 + AO -> GPIO1).
 """
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -49,13 +49,13 @@ HARDWARE_SPEC: Dict[str, object] = {
     "r4_bands": ("#6D4C41", "#111111", "#EF6C00", "#D4AF37"),  # Nau - Den - Cam - Nhu vang
     "laser_model": "MXD1230",
     "laser_spec": "650 nm, 5 mW, DC 3-5V, < 40 mA",
-    "transistor_model": "2N2222",
+    "transistor_model": "S8050",
     "transistor_pinout": "E - B - C",
     "alice_psu": "Adapter 5V 2A",
     "alice_servo_ramp": "5° / 18 ms",
     "bob_psu": "Adapter 5V 1A + 2000µF",
     "bob_servo_ramp": "4° / 20 ms",
-    "pwm_freq": "2500 Hz (8-bit: 0-255)",
+    "pwm_freq": "500 Hz (8-bit: 0-255)",
 }
 
 DIAGRAM_SPECS: List[Tuple[str, str, str]] = [
@@ -126,7 +126,7 @@ def build_bom_html() -> str:
   <b>3 QUY TẮC BẮT BUỘC AN TOÀN &amp; ĐO CHUẨN:</b><br>
   1. <b>Chân 5V trên cả 2 ESP32-C3 (và 3V3 trên Alice) ĐỂ TRỐNG TUYỆT ĐỐI</b> - nguồn công suất Servo/Laser lấy từ Jack DC qua mass hình sao tại cực (-) tụ 1000µF.<br>
   2. <b>Nhận đúng chân {q_model} (vỏ nhựa TO-92, mặt phẳng có chữ hướng vào mắt, 3 chân xuống):</b> Trái = <b>E</b> (GND chung) · Giữa = <b>B</b> (qua R3 1kΩ tới GPIO3) · Phải = <b>C</b> (dây đen (-) Laser đỏ). Thứ tự: <b>E - B - C</b>.<br>
-  3. <b>Trình tự đo sạch nhiễu:</b> Xoay mềm (Alice {HARDWARE_SPEC['alice_servo_ramp']}, Bob {HARDWARE_SPEC['bob_servo_ramp']}) -&gt; chờ đứng yên -&gt; Tắt Laser đọc <code>ADC_dark</code> -&gt; Bật Laser (PWM 2500 Hz) đọc <code>ADC_light</code> -&gt; Lấy hiệu trừ nền.
+  3. <b>Trình tự đo sạch nhiễu:</b> Xoay mềm (Alice {HARDWARE_SPEC['alice_servo_ramp']}, Bob {HARDWARE_SPEC['bob_servo_ramp']}) -&gt; chờ đứng yên -&gt; Tắt Laser đọc <code>ADC_dark</code> -&gt; Bật Laser (PWM 500 Hz) đọc <code>ADC_light</code> -&gt; Lấy hiệu trừ nền.
 </div>
 <div class="tip">
   <b>Sơ đồ chân ESP32-C3 Super Mini chuẩn datasheet (nhìn mặt linh kiện, cổng USB-C ở TRÊN, ăng-ten đỏ ở DƯỚI):</b><br>
@@ -459,8 +459,8 @@ def _draw_ceramic_cap(p: QPainter, cx: float, cy: float, label: str, side: str =
         _draw_text(p, QRectF(cx - 118, cy - 18, 96, 36), label, 13, C_NAVY, bold=True, align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
 
-def _draw_npn_2n2222_symbol(p: QPainter, cx: float, cy: float) -> Tuple[QPointF, QPointF, QPointF]:
-    """Ve ky hieu transistor NPN 2N2222 chuan (co mui ten Emitter) -> tra ve (B, C, E)."""
+def _draw_npn_s8050_symbol(p: QPainter, cx: float, cy: float) -> Tuple[QPointF, QPointF, QPointF]:
+    """Ve ky hieu transistor NPN S8050 chuan (co mui ten Emitter) -> tra ve (B, C, E)."""
     r = 36.0
     p.setPen(QPen(C_3V3, 2.4))
     p.setBrush(QColor("#F8F0FC"))
@@ -497,11 +497,11 @@ def _draw_npn_2n2222_symbol(p: QPainter, cx: float, cy: float) -> Tuple[QPointF,
     return b_pt, c_pt, e_pt
 
 
-def _draw_to92_2n2222_card(p: QPainter, x: float, y: float, w: float, h: float) -> None:
-    """The nhan dien chan transistor vo nhua TO-92 2N2222 (E - B - C)."""
+def _draw_to92_s8050_card(p: QPainter, x: float, y: float, w: float, h: float) -> None:
+    """The nhan dien chan transistor vo nhua TO-92 S8050 (E - B - C)."""
     _draw_box(p, x, y, w, h, QColor("#FAFAFC"), C_NAVY, "", "", C_NAVY, 1.8)
     p.fillRect(QRectF(x, y, w, 28), C_3V3)
-    _draw_text(p, QRectF(x + 6, y + 3, w - 12, 22), "NHẬN CHÂN 2N2222 (TO-92)", 10.2, QColor("#FFFFFF"), bold=True)
+    _draw_text(p, QRectF(x + 6, y + 3, w - 12, 22), "NHẬN CHÂN S8050 (TO-92)", 10.2, QColor("#FFFFFF"), bold=True)
 
     # Than nhua mat phang huong vao mat
     bw, bh = 86.0, 48.0
@@ -510,7 +510,7 @@ def _draw_to92_2n2222_card(p: QPainter, x: float, y: float, w: float, h: float) 
     p.setPen(QPen(C_NAVY, 2.0))
     p.setBrush(QColor("#1F2937"))
     p.drawRect(QRectF(bx, by, bw, bh))
-    _draw_text(p, QRectF(bx, by + 6, bw, 20), "2N2222", 12, QColor("#FFFFFF"), bold=True, mono=True)
+    _draw_text(p, QRectF(bx, by + 6, bw, 20), "S8050", 12, QColor("#FFFFFF"), bold=True, mono=True)
     _draw_text(p, QRectF(bx, by + 26, bw, 16), "mặt phẳng có chữ", 7, QColor("#CBD5E1"))
 
     legs = [
@@ -753,7 +753,7 @@ def _render_block(p: QPainter) -> None:
     _block_esp(p, ex, "ESP32-C3 Alice\nSuper Mini")
     _draw_text(p, QRectF(ex + 4, 384, 152, 22), "5V ✕ · 3V3 ✕", 12, C_RED_5V, bold=True, mono=True)
     _draw_text(p, QRectF(ex + 10, y_lane - 12, 120, 24), "GPIO4", 13, C_SERVO_PWM, bold=True, mono=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-    _draw_text(p, QRectF(ex + 4, 490, 152, 20), "LEDC 2500 Hz (8-bit)", 11.5, C_MUTED, mono=True)
+    _draw_text(p, QRectF(ex + 4, 490, 152, 20), "LEDC 500 Hz (8-bit)", 11.5, C_MUTED, mono=True)
     _draw_text(p, QRectF(ex + 10, 548, 120, 24), "GND", 13, C_GND, bold=True, mono=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
     _draw_text(p, QRectF(ex + 30, 560, 120, 24), "GPIO3", 13, C_LS_CTRL, bold=True, mono=True, align=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
     _draw_text(p, QRectF(ex + 4, 612, 152, 22), "USB-C ▼", 13, C_USB, bold=True, mono=True)
@@ -969,8 +969,8 @@ def _render_alice(p: QPainter) -> None:
     _draw_resistor(p, r3_cx, g3.y(), 70, 22, True, HARDWARE_SPEC["r3_bands"], "R3 1kΩ", "top")
     _draw_wire_with_hops(p, [(r3_cx + 35, g3.y()), (qx - 36, g3.y())], C_Q1_BASE, 4.0, halo=False)
 
-    # ---- Q1 2N2222 ----
-    _b, c_pt, e_pt = _draw_npn_2n2222_symbol(p, qx, g3.y())
+    # ---- Q1 S8050 ----
+    _b, c_pt, e_pt = _draw_npn_s8050_symbol(p, qx, g3.y())
     _draw_text(p, QRectF(qx - 150, g3.y() + 42, 160, 40), f"Q1 · {HARDWARE_SPEC['transistor_model']}\n(E - B - C)", 13, C_3V3, bold=True)
     _draw_wire_with_hops(p, [(e_pt.x(), e_pt.y()), (e_pt.x(), y_gnd)], C_GND, 3.8, halo=False)
     _draw_dot(p, e_pt.x(), y_gnd, C_GND)
@@ -987,7 +987,7 @@ def _render_alice(p: QPainter) -> None:
     _draw_wire_with_hops(p, [(lx, 400), (lx, c_pt.y())], C_LS_NEG, 3.8, halo=False)
 
     # ---- The ben phai ----
-    _draw_to92_2n2222_card(p, 1410, 170, 244, 282)
+    _draw_to92_s8050_card(p, 1410, 170, 244, 282)
     _note_card(
         p, 1410, 470, 244, 180, "LƯU Ý AN TOÀN",
         "• Quấn băng keo điện kín vỏ nhôm MXD1230 (nối cực +).\n• KHÔNG hàn tụ song song Laser.\n• Kéo dây GND Servo riêng về cực (-) tụ C1A.",
@@ -1227,10 +1227,10 @@ def _board_alice(p: QPainter, bt: float) -> None:
     _draw_resistor(p, 1150, l3, 52, 16, True, HARDWARE_SPEC["r3_bands"], "", "bottom")
     _label(p, 1150, l3 + 20, 80, "R3 1kΩ", W, 11.5, "center")
 
-    # Q1 2N2222: 3 chan E - B - C (nhan chu nam trong than linh kien)
+    # Q1 S8050: 3 chan E - B - C (nhan chu nam trong than linh kien)
     qx, qy = 1222, bt + 136
     _board_part(p, qx, qy, 104, 40, QColor("#111827"), "", QColor("#FACC15"), 11)
-    _draw_text(p, QRectF(qx, qy + 2, 104, 18), "Q1 · 2N2222", 11, QColor("#FACC15"), bold=True)
+    _draw_text(p, QRectF(qx, qy + 2, 104, 18), "Q1 · S8050", 11, QColor("#FACC15"), bold=True)
     legs = [(qx + 14, "E"), (qx + 52, "B"), (qx + 90, "C")]
     leg_end = qy + 50
     for lx, nm in legs:
@@ -1345,7 +1345,7 @@ def _render_solder(p: QPainter) -> None:
         "• [GND] (phải #2): nối mass hình sao về cực (-) tụ 1000µF của trạm đó.\n"
         "• [3V3] (phải #3): Alice ĐỂ TRỐNG · Bob cấp VCC cho LM393 (+ tụ C4B 104).\n"
         "• [GPIO4]: Servo MG996R PWM qua trở 220Ω (R2A / R2B).\n"
-        "• [GPIO3]: Alice điều khiển Laser MXD1230 qua R3 1kΩ + R4 10kΩ + 2N2222 (E-B-C).\n"
+        "• [GPIO3]: Alice điều khiển Laser MXD1230 qua R3 1kΩ + R4 10kΩ + S8050 (E-B-C).\n"
         "• [GPIO1]: Bob đọc chân AO của module LM393 (+ tụ C3B 104 song song GND).\n"
         "• Hàng trái (5, 6, 7, 8, 9, 10, 20, 21): để trống hoàn toàn (không nối nhầm BOOT GPIO9!).",
         12, C_INK, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
@@ -1356,11 +1356,11 @@ def _render_solder(p: QPainter) -> None:
     p.setBrush(QColor("#FFF9FA"))
     p.drawRect(QRectF(750, 96, 902, 362))
     p.fillRect(QRectF(750, 96, 902, 34), C_ALICE)
-    _draw_text(p, QRectF(764, 100, 874, 26), "2. BOARD ĐỤC LỖ TRẠM ALICE (5V 2A · R1 10Ω · Q1 2N2222 E-B-C)", 14, QColor("#FFFFFF"), bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    _draw_text(p, QRectF(764, 100, 874, 26), "2. BOARD ĐỤC LỖ TRẠM ALICE (5V 2A · R1 10Ω · Q1 S8050 E-B-C)", 14, QColor("#FFFFFF"), bold=True, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
     _board_alice(p, 144)
     _note_card(
         p, 1372, 144, 266, 258, "TEST RIÊNG LASER ALICE TRƯỚC",
-        "• Để hở chân GPIO4 (chưa gắn Servo).\n• Nối chung GND ESP32 về (-) tụ C1A.\n• Kiểm tra 2N2222 đúng E-B-C:\n  Trái E (GND) · Giữa B (R3 1kΩ)\n  Phải C (dây Đen Laser).\n• Cắm 5V 2A trước, chưa cắm USB:\n  Laser PHẢI TẮT hoàn toàn.\n• Cắm USB rồi chạy:\n  py -3.14 scripts/test_board_bench.py\n  --role alice",
+        "• Để hở chân GPIO4 (chưa gắn Servo).\n• Nối chung GND ESP32 về (-) tụ C1A.\n• Kiểm tra S8050 đúng E-B-C:\n  Trái E (GND) · Giữa B (R3 1kΩ)\n  Phải C (dây Đen Laser).\n• Cắm 5V 2A trước, chưa cắm USB:\n  Laser PHẢI TẮT hoàn toàn.\n• Cắm USB rồi chạy:\n  py -3.14 scripts/test_board_bench.py\n  --role alice",
         C_ALICE,
     )
     _draw_text(
@@ -1399,7 +1399,7 @@ def _render_solder(p: QPainter) -> None:
             (C_3V3, "3V3 LDR (Bob)", False),
             (C_ADC, "GPIO1 AO (Bob)", False),
         ],
-        "Chấm bạc = điểm hàn nối · Kiểm tra cực tụ 1000µF (vạch trắng = GND) và chân 2N2222 (E-B-C).",
+        "Chấm bạc = điểm hàn nối · Kiểm tra cực tụ 1000µF (vạch trắng = GND) và chân S8050 (E-B-C).",
     )
 
 

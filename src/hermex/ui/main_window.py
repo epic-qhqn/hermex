@@ -37,6 +37,7 @@ from ..core.hardware import (
     VIRTUAL_AMBIENT_PRESETS,
     VIRTUAL_CHANNEL_ITEMS,
     AutoDetectComWorker,
+    QuickHwTestWorker,
     list_available_ports,
 )
 from ..core.lan_transport import (
@@ -562,37 +563,36 @@ class MainWindow(QMainWindow):
         self.fact_card.try_requested.connect(self._on_fact_try)
         sb.addWidget(self.fact_card)
 
-        # Hop tinh chinh KHKT (chi hien khi bat 'Che do KHKT' trong Cai dat)
+        # Hop tinh chinh nang cao gon 3 tab (chi hien khi bat 'Che do nang cao' trong Cai dat)
         self.lab_params_box = QFrame()
         self.lab_params_box.setObjectName("SoftBox")
         lp = QVBoxLayout(self.lab_params_box)
-        lp.setContentsMargins(8, 7, 8, 7)
-        lp.setSpacing(5)
-        lp_hdr = QLabel("THÔNG SỐ KHKT")
+        lp.setContentsMargins(6, 6, 6, 6)
+        lp.setSpacing(4)
+        lp_hdr = QLabel("TÙY CHỈNH NÂNG CAO")
         lp_hdr.setObjectName("SidebarHeading")
         lp.addWidget(lp_hdr)
 
-        r_row = QHBoxLayout()
-        r_row.addWidget(self._field_lbl("Số tia:"))
+        self.lab_tabs = QTabWidget()
+        self.lab_tabs.setObjectName("WorkspaceTabs")
+
+        # Tab 1: Phien BB84
+        t_sess = QWidget()
+        gs = QGridLayout(t_sess)
+        gs.setContentsMargins(6, 6, 6, 6)
+        gs.setSpacing(5)
         self.nbits_spin = QSpinBox()
         self.nbits_spin.setRange(24, 600)
         self.nbits_spin.setValue(240)
-        r_row.addWidget(self.nbits_spin, stretch=1)
-        lp.addLayout(r_row)
-
-        self.virtual_amb_combo = QComboBox()
-        for key, meta in VIRTUAL_AMBIENT_PRESETS.items():
-            self.virtual_amb_combo.addItem(meta["label"], key)
-        self.virtual_amb_combo.setCurrentIndex(1)
-        lp.addWidget(self.virtual_amb_combo)
-
-        self.env_combo = QComboBox()
-        for label, key, *_ in ENVIRONMENT_PROFILES:
-            self.env_combo.addItem(label, key)
-        lp.addWidget(self.env_combo)
-
-        pgrid = QGridLayout()
-        pgrid.setSpacing(4)
+        self.nbits_spin.setPrefix("Tia ")
+        self.keybits_spin = QSpinBox()
+        self.keybits_spin.setRange(32, 256)
+        self.keybits_spin.setSingleStep(32)
+        self.keybits_spin.setValue(128)
+        self.keybits_spin.setPrefix("Khóa ")
+        self.keybits_spin.setSuffix(" b")
+        self.keybits_spin.setToolTip("Đủ số bit này mới mở khóa. Ít hơn thì nhanh hơn nhưng yếu hơn.")
+        self.keybits_spin.valueChanged.connect(lambda v: setattr(self.ctrl, "key_target_bits", int(v)))
         self.wait_spin = QSpinBox()
         self.wait_spin.setRange(150, 500)
         self.wait_spin.setSingleStep(25)
@@ -603,6 +603,19 @@ class MainWindow(QMainWindow):
         self.samples_spin.setSingleStep(2)
         self.samples_spin.setValue(DEFAULT_N_SAMPLES)
         self.samples_spin.setPrefix("Mẫu ")
+        gs.addWidget(self.nbits_spin, 0, 0)
+        gs.addWidget(self.keybits_spin, 0, 1)
+        gs.addWidget(self.wait_spin, 1, 0)
+        gs.addWidget(self.samples_spin, 1, 1)
+        self.lab_tabs.addTab(t_sess, "Phiên")
+
+        # Tab 2: Tia & Loi
+        t_sig = QWidget()
+        ls = QVBoxLayout(t_sig)
+        ls.setContentsMargins(6, 6, 6, 6)
+        ls.setSpacing(5)
+        sg = QGridLayout()
+        sg.setSpacing(5)
         self.tq_spin = QSpinBox()
         self.tq_spin.setRange(5, 25)
         self.tq_spin.setValue(round(DEFAULT_T_Q))
@@ -613,40 +626,50 @@ class MainWindow(QMainWindow):
         self.tl_spin.setValue(round(DEFAULT_T_L * 100))
         self.tl_spin.setPrefix("Sáng ")
         self.tl_spin.setSuffix("%")
-        pgrid.addWidget(self.wait_spin, 0, 0)
-        pgrid.addWidget(self.samples_spin, 0, 1)
-        pgrid.addWidget(self.tq_spin, 1, 0)
-        pgrid.addWidget(self.tl_spin, 1, 1)
-        self.keybits_spin = QSpinBox()
-        self.keybits_spin.setRange(32, 256)
-        self.keybits_spin.setSingleStep(32)
-        self.keybits_spin.setValue(128)
-        self.keybits_spin.setPrefix("Khóa ")
-        self.keybits_spin.setSuffix(" bit")
-        self.keybits_spin.setToolTip("Đủ số bit này mới mở khóa. Ít hơn thì nhanh hơn nhưng yếu hơn.")
-        self.keybits_spin.valueChanged.connect(lambda v: setattr(self.ctrl, "key_target_bits", int(v)))
-        pgrid.addWidget(self.keybits_spin, 2, 0)
-        lp.addLayout(pgrid)
+        sg.addWidget(self.tq_spin, 0, 0)
+        sg.addWidget(self.tl_spin, 0, 1)
+        ls.addLayout(sg)
 
         pwm_row = QHBoxLayout()
         pwm_row.addWidget(self._field_lbl("PWM:"))
         self.pwm_slider = QSlider(Qt.Orientation.Horizontal)
-        self.pwm_slider.setRange(40, 255)
+        self.pwm_slider.setRange(0, 255)
         self.pwm_slider.setValue(self.ctrl.laser_pwm)
         self.pwm_val_lbl = QLabel(f"{self.ctrl.laser_pwm}")
         self.pwm_slider.valueChanged.connect(self._on_pwm_slider_changed)
+        self.pwm_slider.sliderReleased.connect(self._on_lab_pwm_released)
         pwm_row.addWidget(self.pwm_slider, stretch=1)
         pwm_row.addWidget(self.pwm_val_lbl)
-        lp.addLayout(pwm_row)
+        ls.addLayout(pwm_row)
+
+        self.env_combo = QComboBox()
+        for label, key, *_ in ENVIRONMENT_PROFILES:
+            self.env_combo.addItem(label, key)
+        ls.addWidget(self.env_combo)
+        self.lab_tabs.addTab(t_sig, "Tia & Lỗi")
+
+        # Tab 3: Ghi & Ao
+        t_rec = QWidget()
+        lr = QVBoxLayout(t_rec)
+        lr.setContentsMargins(6, 6, 6, 6)
+        lr.setSpacing(5)
+        self.virtual_amb_combo = QComboBox()
+        for key, meta in VIRTUAL_AMBIENT_PRESETS.items():
+            self.virtual_amb_combo.addItem(meta["label"], key)
+        self.virtual_amb_combo.setCurrentIndex(1)
+        lr.addWidget(self.virtual_amb_combo)
 
         self.case_combo = QComboBox()
         for txt, key in CONDITION_PRESETS:
             self.case_combo.addItem(txt, key)
-        lp.addWidget(self.case_combo)
+        lr.addWidget(self.case_combo)
 
         self.btn_save_tn5 = QPushButton("Xuất nhật ký")
         self.btn_save_tn5.setEnabled(False)
-        lp.addWidget(self.btn_save_tn5)
+        lr.addWidget(self.btn_save_tn5)
+        self.lab_tabs.addTab(t_rec, "Ghi & Ảo")
+
+        lp.addWidget(self.lab_tabs)
         self.lab_params_box.setVisible(self._ui_mode == "lab")
         sb.addWidget(self.lab_params_box)
 
@@ -1414,6 +1437,26 @@ class MainWindow(QMainWindow):
             broadcast=True,
         )
 
+    def _on_lab_pwm_released(self):
+        if (
+            self.ctrl.hw_mode == "real"
+            and self.ctrl.role == "Alice"
+            and self.ctrl.com_port
+            and not self.ctrl.com_port.startswith("(")
+            and not self.ctrl.is_busy()
+        ):
+            trim = get_servo_trim(self.ctrl.calib_2d, "Alice")
+            w = QuickHwTestWorker(
+                self.ctrl.com_port,
+                "Alice",
+                angle=None,
+                laser_pwm=self.pwm_slider.value(),
+                servo_trim=trim,
+                parent=self,
+            )
+            self._lab_pwm_worker = w
+            w.start()
+
     def _refresh_com_ports(self):
         cur = self.com_combo.currentText()
         ports = list_available_ports()
@@ -1443,11 +1486,32 @@ class MainWindow(QMainWindow):
     def _on_ports_detected(self, res: dict):
         self.btn_detect_com.setEnabled(True)
         self._refresh_com_ports()
-        found = res.get("alice") if self.ctrl.role == "Alice" else res.get("bob")
-        if found:
+        alice_port = res.get("alice")
+        bob_port = res.get("bob")
+
+        # 1. Ca 2 mach cung cam 1 may: giu nguyen vai tro hien tai de tranh xung dot
+        if alice_port and bob_port:
+            found = alice_port if self.ctrl.role == "Alice" else bob_port
             self.com_combo.setCurrentText(str(found))
             self.ctrl.set_hw_mode("real", str(found))
-            self.esp_status_lbl.setText(f"Đã nhận mạch {self.ctrl.role} · {found}")
+            self.esp_status_lbl.setText(
+                f"Có cả 2 mạch (A:{alice_port} · B:{bob_port}) - giữ {self.ctrl.role} ({found})"
+            )
+            return
+
+        # 2. Chi co 1 mach (Alice hoac Bob): tu dong chuyen sang dung tab neu dang ranh
+        detected_role = "Alice" if alice_port else ("Bob" if bob_port else "")
+        found = alice_port or bob_port
+        if detected_role and found:
+            if (
+                self.ctrl.role != detected_role
+                and not self.ctrl.is_busy()
+                and self.ctrl.net is None
+            ):
+                self._switch_role(detected_role)
+            self.com_combo.setCurrentText(str(found))
+            self.ctrl.set_hw_mode("real", str(found))
+            self.esp_status_lbl.setText(f"Tự nhận mạch {detected_role} · {found}")
         else:
             self.esp_status_lbl.setText("Chưa thấy mạch phù hợp - kiểm tra dây USB-C.")
 

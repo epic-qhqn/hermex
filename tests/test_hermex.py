@@ -288,10 +288,11 @@ class TestHermexV3(unittest.TestCase):
         bom_html = build_bom_html()
         self.assertIn("10Ω", bom_html)
         self.assertIn("MXD1230", bom_html)
-        self.assertIn("2N2222", bom_html)
+        self.assertIn("S8050", bom_html)
         self.assertIn("E - B - C", bom_html)
         self.assertNotIn("47Ω", bom_html)
         self.assertNotIn("2SC1815", bom_html)
+        self.assertNotIn("2N2222", bom_html)
 
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
             settings_tmp = tf.name
@@ -1005,7 +1006,7 @@ class TestHermexV3(unittest.TestCase):
             for sym in ("esp_task_wdt", "esp_reset_reason", "F_RX_OVF", "VER", "STAT", "STOP", "DETACH", "TEST", "BL:"):
                 self.assertIn(sym, code, f"Missing {sym} in {name} firmware")
 
-        self.assertIn("2500", alice_src)
+        self.assertIn("LASER_PWM_FREQ = 500;", alice_src)
         self.assertIn("WD:", alice_src)
         self.assertIn("ADC_11db", bob_src)
         self.assertIn("RS", bob_src)
@@ -1049,10 +1050,11 @@ class TestHermexV3(unittest.TestCase):
             self.assertNotIn("47 Ohm", txt, f"Old 47 Ohm found in {rel}")
             self.assertNotIn("2SC1815", txt, f"Old 2SC1815 found in {rel}")
             self.assertNotIn("C1815", txt, f"Old C1815 found in {rel}")
+            self.assertNotIn("2N2222", txt, f"Old 2N2222 found in {rel}")
         agents_txt = pathlib.Path(ROOT_DIR, "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("10Ω", agents_txt)
         self.assertIn("MXD1230", agents_txt)
-        self.assertIn("2N2222", agents_txt)
+        self.assertIn("S8050", agents_txt)
         self.assertFalse(pathlib.Path(ROOT_DIR, "src", "hermex", "assets", "diagrams").exists())
 
     def test_16_teardown_3d_module_and_low_end_perf(self):
@@ -1260,6 +1262,189 @@ class TestHermexV3(unittest.TestCase):
             self.assertGreaterEqual(dlg.gl_view.height(), 200)
             self.assertEqual(dlg.callout_overlay.size(), dlg.gl_view.size())
         dlg.close()
+
+    def test_17_serial_no_reset_and_laser_toggle(self):
+        import pathlib
+        from unittest import mock
+        from hermex.core import hardware
+        from hermex.ui.circuit_schematics import build_bom_html
+
+        # 1. open_serial_no_reset dat dtr=False, rts=False truoc khi goi open()
+        events = []
+
+        class FakeSerial:
+            def __init__(self):
+                self.port = None
+                self.baudrate = None
+                self.timeout = None
+                self.write_timeout = None
+                self._dtr = True
+                self._rts = True
+                self.is_open = False
+
+            @property
+            def dtr(self):
+                return self._dtr
+
+            @dtr.setter
+            def dtr(self, val):
+                self._dtr = val
+                events.append(("dtr", val))
+
+            @property
+            def rts(self):
+                return self._rts
+
+            @rts.setter
+            def rts(self, val):
+                self._rts = val
+                events.append(("rts", val))
+
+            def open(self):
+                events.append(("open", self._dtr, self._rts))
+                self.is_open = True
+
+            def close(self):
+                events.append(("close", self._dtr, self._rts))
+                self.is_open = False
+
+        with mock.patch.object(hardware.serial, "Serial", FakeSerial):
+            ser = hardware.open_serial_no_reset("COM9", 115200, timeout=0.5, write_timeout=1.0)
+            self.assertTrue(ser.is_open)
+            self.assertEqual(events, [("dtr", False), ("rts", False), ("open", False, False)])
+            ser.close()
+
+        # 2. QuickHwTestWorker: bat laser -> WD:0 + L:255 + disconnect(send_stop=False)
+        #    tat laser -> L:0 + WD:300 + disconnect(send_stop=False)
+        def run_worker_case(pwm_val):
+            calls = []
+
+            class FakeBoard:
+                def __init__(self, port, servo_trim=0):
+                    self.supports_v2 = True
+                    self.supports_laser_pwm = True
+
+                def connect(self, detect_f1=False, detect_laser_pwm=False, wait_boot_s=0.25):
+                    calls.append(("connect", detect_laser_pwm))
+
+                def set_laser_watchdog(self, seconds):
+                    calls.append(("wd", seconds))
+                    return f"WD:{seconds}"
+
+                def set_alice_laser(self, pwm):
+                    calls.append(("laser", pwm))
+                    return pwm
+
+                def disconnect(self, send_stop=True):
+                    calls.append(("disconnect", send_stop))
+
+            msgs = []
+            with mock.patch.object(hardware, "SyncESP32Board", FakeBoard):
+                w = hardware.QuickHwTestWorker("COM9", "Alice", laser_pwm=pwm_val)
+                w.finished_msg.connect(lambda ok, m: msgs.append((ok, m)))
+                w.run()
+            return calls, msgs
+
+        on_calls, on_msgs = run_worker_case(255)
+        self.assertEqual(
+            on_calls,
+            [("connect", True), ("wd", 0), ("laser", 255), ("disconnect", False)],
+        )
+        self.assertTrue(on_msgs and on_msgs[0][0])
+
+        off_calls, off_msgs = run_worker_case(0)
+        self.assertEqual(
+            off_calls,
+            [("connect", True), ("laser", 0), ("wd", 300), ("disconnect", False)],
+        )
+        self.assertTrue(off_msgs and off_msgs[0][0])
+
+        # 3. Firmware Alice mac dinh watchdog 300s (5 phut) va ghi nhan S8050 E-B-C
+        ino_txt = pathlib.Path(
+            ROOT_DIR, "firmware", "hermex_alice_esp32c3", "hermex_alice_esp32c3.ino"
+        ).read_text(encoding="utf-8")
+        self.assertIn("DEFAULT_LASER_WD_SEC = 300;", ino_txt)
+        self.assertIn("S8050", ino_txt)
+        self.assertIn("S8050", pathlib.Path(ROOT_DIR, "AGENTS.md").read_text(encoding="utf-8"))
+        self.assertIn("S8050", build_bom_html())
+
+        # 4. Thanh truot PWM Laser: dai 0..255 va gui L:<val> ngay khi tha tay
+        from hermex.core.protocol_session import HermexSessionController
+        from hermex.ui.calibration_wizard import CalibrationWizardDialog
+
+        ctrl = HermexSessionController()
+        dlg = CalibrationWizardDialog(ctrl)
+        self.assertEqual(dlg.pwm_slider.minimum(), 0)
+        self.assertEqual(dlg.pwm_slider.maximum(), 255)
+        self.assertTrue(hasattr(dlg, "_on_pwm_slider_released"))
+        dlg.close()
+
+    def test_18_default_pwm5_auto_role_and_lab_tabs(self):
+        import pathlib
+        import re
+        from hermex.core.qkd_engine import DEFAULT_LASER_PWM, pwm_to_visual_brightness
+
+        # 1. Mac dinh PWM = 5/255 va duong cong sang 2D (0 -> 0%, 5 -> 50%, 255 -> 100%)
+        self.assertEqual(DEFAULT_LASER_PWM, 5)
+        self.assertAlmostEqual(pwm_to_visual_brightness(0), 0.0, places=3)
+        self.assertAlmostEqual(pwm_to_visual_brightness(5), 0.5, places=3)
+        self.assertAlmostEqual(pwm_to_visual_brightness(255), 1.0, places=3)
+        self.assertGreater(pwm_to_visual_brightness(100), pwm_to_visual_brightness(5))
+
+        # 2. Firmware Alice/Bob toi uu: DEFAULT_LASER_PWM=5, idle yield delay(1), anti-spam lastServoCmdMs
+        def strip_comments(src: str) -> str:
+            src = re.sub(r"/\*.*?\*/", "", src, flags=re.DOTALL)
+            return re.sub(r"//.*", "", src)
+
+        alice_code = strip_comments(
+            pathlib.Path(ROOT_DIR, "firmware", "hermex_alice_esp32c3", "hermex_alice_esp32c3.ino").read_text(encoding="utf-8")
+        )
+        bob_code = strip_comments(
+            pathlib.Path(ROOT_DIR, "firmware", "hermex_bob_esp32c3", "hermex_bob_esp32c3.ino").read_text(encoding="utf-8")
+        )
+        self.assertIn("DEFAULT_LASER_PWM = 5;", alice_code)
+        for nm, code in (("alice", alice_code), ("bob", bob_code)):
+            self.assertIsNone(re.search(r"\bString\b", code), f"Heap String in {nm}")
+            self.assertIn("lastServoCmdMs", code, f"Missing anti-spam in {nm}")
+            self.assertIn("delay(1);", code, f"Missing idle yield in {nm}")
+
+        # 3. Tu nhan dien Alice/Bob an toan + Giao dien nang cao 3 tab responsive
+        from unittest import mock
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
+            settings_tmp = tf.name
+        try:
+            with mock.patch("hermex.core.protocol_session.load_calib_2d", return_value=None):
+                win = MainWindow(initial_role="alice", settings_path=settings_tmp, initial_mode="lab")
+            self.assertEqual(win.lab_tabs.count(), 3)
+            self.assertEqual(win.pwm_slider.value(), 5)
+            self.assertEqual(win.ctrl.laser_pwm, 5)
+
+            # Chi thay Bob -> tu chuyen sang Bob
+            win._on_ports_detected({"alice": None, "bob": "COM7"})
+            self.assertEqual(win.ctrl.role, "Bob")
+            self.assertEqual(win.ctrl.com_port, "COM7")
+
+            # Chi thay Alice -> tu chuyen sang Alice
+            win._on_ports_detected({"alice": "COM5", "bob": None})
+            self.assertEqual(win.ctrl.role, "Alice")
+            self.assertEqual(win.ctrl.com_port, "COM5")
+
+            # Thay CA 2 mach cung 1 may -> GIU NGUYEN vai tro hien tai (khong nhay loan)
+            win._on_ports_detected({"alice": "COM5", "bob": "COM7"})
+            self.assertEqual(win.ctrl.role, "Alice")
+            self.assertEqual(win.ctrl.com_port, "COM5")
+            self.assertIn("COM5", win.esp_status_lbl.text())
+            self.assertIn("COM7", win.esp_status_lbl.text())
+
+            for w, h in ((1024, 768), (1280, 720), (1366, 768), (1920, 1080)):
+                win.resize(w, h)
+                win.show()
+                QCoreApplication.processEvents()
+                self.assertTrue(win.lab_params_box.isVisible())
+            win.close()
+        finally:
+            if os.path.isfile(settings_tmp):
+                os.remove(settings_tmp)
 
 
 if __name__ == "__main__":

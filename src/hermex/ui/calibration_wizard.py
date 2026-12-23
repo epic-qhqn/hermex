@@ -27,7 +27,13 @@ from ..core.calibration import (
 )
 from ..core.hardware import DarkMeasureWorker, LiveLdrMonitorWorker, QuickHwTestWorker
 from ..core.protocol_session import HermexSessionController
-from ..core.qkd_engine import DEFAULT_T_BLOCK, DEFAULT_T_L, DEFAULT_T_Q, DEFAULT_WAIT_MS
+from ..core.qkd_engine import (
+    DEFAULT_LASER_PWM,
+    DEFAULT_T_BLOCK,
+    DEFAULT_T_L,
+    DEFAULT_T_Q,
+    DEFAULT_WAIT_MS,
+)
 from ..core.sound_fx import SFX
 from .click_guard import click_ok
 from .ux_tour import SpotlightTourOverlay
@@ -343,10 +349,11 @@ class CalibrationWizardDialog(QDialog):
         pwm_row = QHBoxLayout()
         pwm_row.addWidget(QLabel("Công suất Laser:"))
         self.pwm_slider = QSlider(Qt.Orientation.Horizontal)
-        self.pwm_slider.setRange(40, 255)
-        self.pwm_val_lbl = QLabel("255 / 255")
+        self.pwm_slider.setRange(0, 255)
+        self.pwm_val_lbl = QLabel(f"{DEFAULT_LASER_PWM} / 255")
         self.pwm_val_lbl.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-weight: 800; color: #B00E37;")
         self.pwm_slider.valueChanged.connect(self._on_pwm_changed)
+        self.pwm_slider.sliderReleased.connect(self._on_pwm_slider_released)
         pwm_row.addWidget(self.pwm_slider, stretch=1)
         pwm_row.addWidget(self.pwm_val_lbl)
         l2.addLayout(pwm_row)
@@ -354,7 +361,7 @@ class CalibrationWizardDialog(QDialog):
         ls_btns = QHBoxLayout()
         b_lon = QPushButton("Bật thử Laser")
         b_lon.setObjectName("SoftCobaltBtn")
-        b_lon.clicked.connect(lambda: self._test_hw_now(laser_pwm=self.pwm_slider.value()))
+        b_lon.clicked.connect(self._on_btn_laser_on)
         b_loff = QPushButton("Tắt Laser")
         b_loff.clicked.connect(lambda: self._test_hw_now(laser_pwm=0))
         self._hw_test_btns.extend([b_lon, b_loff])
@@ -544,8 +551,12 @@ class CalibrationWizardDialog(QDialog):
             b.setEnabled(on)
 
     def _test_hw_now(self, angle: Optional[int] = None, laser_pwm: Optional[int] = None):
-        if not click_ok("hw_servo_test", 850):
-            return
+        if angle is None:
+            if not click_ok("hw_laser_test", 250):
+                return
+        else:
+            if not click_ok("hw_servo_test", 850):
+                return
         if self.ctrl.is_busy():
             self.hw_test_status.setText("Đang có phiên đo chạy, chờ xong rồi thử lại.")
             return
@@ -566,6 +577,21 @@ class CalibrationWizardDialog(QDialog):
     def _on_hw_test_done(self, _ok: bool, msg: str):
         self._set_hw_test_enabled(True)
         self.hw_test_status.setText(msg)
+
+    def _on_btn_laser_on(self):
+        if self.pwm_slider.value() == 0:
+            self.pwm_slider.setValue(DEFAULT_LASER_PWM)
+        self._test_hw_now(laser_pwm=self.pwm_slider.value())
+
+    def _on_pwm_slider_released(self):
+        if (
+            self.ctrl.hw_mode == "real"
+            and self.ctrl.role == "Alice"
+            and self.ctrl.com_port
+            and not self.ctrl.com_port.startswith("(")
+            and not self.ctrl.is_busy()
+        ):
+            self._test_hw_now(laser_pwm=self.pwm_slider.value())
 
     def _on_pwm_changed(self, val: int):
         self.pwm_val_lbl.setText(f"{val} / 255")
