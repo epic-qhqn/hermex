@@ -3,6 +3,7 @@ import math
 import queue
 import random
 import statistics
+import threading
 import time
 from typing import Dict, List, Optional, Tuple
 
@@ -12,6 +13,14 @@ import serial.tools.list_ports
 
 from .latency import response_times, settle_time_ms
 from .qkd_engine import DEFAULT_LASER_PWM, pwm_to_visual_brightness
+
+
+_PORT_LOCKS: Dict[str, "threading.Lock"] = {}
+
+
+def _port_lock(port: str) -> "threading.Lock":
+    """Moi cong COM chi cho 1 luong dung tai 1 thoi diem (Windows khong cho mo 2 lan)."""
+    return _PORT_LOCKS.setdefault(str(port), threading.Lock())
 
 
 class SerialConnectionError(Exception):
@@ -46,6 +55,9 @@ def open_serial_no_reset(
 
 def probe_esp32_port(port_name: str, baudrate: int = 115200) -> Tuple[Optional[str], bool]:
     ser = None
+    lock = _port_lock(port_name)
+    if not lock.acquire(timeout=1.0):
+        return None, False
     try:
         ser = open_serial_no_reset(port_name, baudrate, timeout=0.6, write_timeout=1.0)
         time.sleep(0.25)
@@ -129,6 +141,7 @@ def probe_esp32_port(port_name: str, baudrate: int = 115200) -> Tuple[Optional[s
                 ser.close()
             except Exception:
                 pass
+        lock.release()
 
 
 def auto_detect_esp32_ports(baudrate: int = 115200) -> Dict[str, object]:
@@ -159,6 +172,7 @@ class SyncESP32Board:
         self.timeout = timeout
         self.servo_trim = max(-15, min(15, int(servo_trim)))
         self._ser: Optional[serial.Serial] = None
+        self._held_lock: Optional[threading.Lock] = None
         self.supports_f1 = False
         self.supports_laser_pwm = False
         self.supports_v2 = False
@@ -170,11 +184,16 @@ class SyncESP32Board:
         detect_laser_pwm: bool = False,
         wait_boot_s: float = 0.25,
     ) -> None:
+        lock = _port_lock(self.port)
+        if not lock.acquire(timeout=4.0):
+            raise SerialConnectionError(f"Cong {self.port} dang duoc chuc nang khac su dung.")
+        self._held_lock = lock
         try:
             self._ser = open_serial_no_reset(
                 self.port, self.baudrate, timeout=self.timeout, write_timeout=1.5
             )
         except Exception as e:
+            self._release_port()
             raise SerialConnectionError(f"Khong mo duoc cong {self.port}: {e}") from e
         if wait_boot_s > 0:
             time.sleep(wait_boot_s)
@@ -219,6 +238,12 @@ class SyncESP32Board:
             except Exception:
                 pass
             self._ser = None
+        self._release_port()
+
+    def _release_port(self) -> None:
+        if self._held_lock is not None:
+            self._held_lock.release()
+            self._held_lock = None
 
     def _probe_v2_version(self) -> str:
         try:

@@ -1484,5 +1484,38 @@ class TestRealBoardFixes(unittest.TestCase):
         self.assertEqual(ctrl.wait_ms, 525)
         self.assertEqual(ctrl.env_calib_info["optimal_wait_ms"], 525)
 
+    def test_20_real_mode_dialogs_and_duplicate_packets(self):
+        from unittest import mock
+        from hermex.core import hardware as hw
+        from hermex.ui.calibration_wizard import CalibrationWizardDialog
+
+        class _Port:
+            is_open = True
+            dtr = rts = False
+
+            def reset_input_buffer(self):
+                pass
+
+            def write(self, _data):
+                pass
+
+            def flush(self):
+                pass
+
+            def readline(self):
+                time.sleep(0.01)
+                return b"VER:BOB,2.0.0\n"
+
+            def close(self):
+                self.is_open = False
+
+        with mock.patch.object(hw, "open_serial_no_reset", lambda *a, **k: _Port()):
+            first = hw.SyncESP32Board("COMTEST")
+            first.connect(wait_boot_s=0)
+            first.disconnect()
+            again = hw.SyncESP32Board("COMTEST")
+            again.connect(wait_boot_s=0)  # cong phai duoc nha sau disconnect
+            again.disconnect()
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
