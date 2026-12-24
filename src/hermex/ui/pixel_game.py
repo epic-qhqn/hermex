@@ -1956,8 +1956,11 @@ class PixelGameWidget(QWidget):
         i_dark = float(self.ctrl.i_dark_session or 2960.0)
         adc_bright = 350.0
         cal = self.ctrl.calib_2d or {}
-        by_basis = cal.get("by_basis") or {}
-        brights = [float(by_basis[k]["bright"]) for k in ("+", "x") if k in by_basis and "bright" in by_basis[k]]
+        per_bob = cal.get("per_bob_angle") or {}
+        brights = [float(v["i_bright_raw"]) for v in per_bob.values() if v.get("i_bright_raw")]
+        if not brights:  # bang hieu chuan doi cu
+            old = cal.get("by_basis") or {}
+            brights = [float(old[k]["bright"]) for k in ("+", "x") if k in old and "bright" in old[k]]
         if brights:
             adc_bright = sum(brights) / len(brights)
         span = i_dark - adc_bright
