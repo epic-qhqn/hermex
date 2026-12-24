@@ -1411,6 +1411,10 @@ class MainWindow(QMainWindow):
         self._on_virtual_changed()
 
     def _cycle_channel_item(self, _cur: str):
+        if self.ctrl.hw_mode == "real":
+            # Mach that: bam vao sa ban khong duoc tu nhay sang mo phong
+            self.result_title.setText("Mạch thật: hãy đặt kính hoặc vật cản thật vào khe giữa.")
+            return
         order = ["clean", "obstacle", "eve_22.5", "eve_45"]
         nxt = order[(order.index(self._current_item) + 1) % len(order)] if self._current_item in order else "clean"
         self._select_scenario(nxt)
