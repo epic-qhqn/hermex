@@ -164,6 +164,8 @@ class MainWindow(QMainWindow):
         self._ui_mode = "lab" if initial_mode == "lab" else "learn"
         self._packet_count = 0
         self._pending_solo_action: Optional[str] = None
+        self._detected_alice_port: str = ""
+        self._detected_bob_port: str = ""
         self._tried_scenarios: set = set()
         self._solo_peer: Optional[HermexSessionController] = None
         self._hotspot_worker: Optional[HotspotWorker] = None
@@ -1720,6 +1722,8 @@ class MainWindow(QMainWindow):
         self._refresh_com_ports()
         alice_port = res.get("alice")
         bob_port = res.get("bob")
+        self._detected_alice_port = str(alice_port or "")
+        self._detected_bob_port = str(bob_port or "")
 
         # 1. Ca 2 mach cung cam 1 may: giu nguyen vai tro hien tai de tranh xung dot
         if alice_port and bob_port:
@@ -1896,12 +1900,51 @@ class MainWindow(QMainWindow):
             port = 5050
         LanDiagnosticsDialog(self.ctrl.role, self.ip_input.text().strip(), port, self).exec()
 
+    def start_local_dual_real_sandbox(self, on_connected_action: str = "") -> bool:
+        """Kich ban 4: 1 may cam CA 2 mach ESP32 that Alice + Bob -> tu ghep doi noi bo de calib/chay."""
+        a_port = self._detected_alice_port
+        b_port = self._detected_bob_port
+        if not a_port or not b_port or a_port == b_port:
+            return False
+        self._stop_solo_peer()
+        self.ctrl.disconnect_lan()
+        self.pin_show.setVisible(False)
+        self._pending_solo_action = on_connected_action or None
+
+        port = _find_free_localhost_port()
+        main_is_alice = (self.ctrl.role == "Alice")
+        self.ctrl.set_hw_mode("real", a_port if main_is_alice else b_port)
+        peer = HermexSessionController(self)
+        peer.set_role("Bob" if main_is_alice else "Alice")
+        peer.set_hw_mode("real", b_port if main_is_alice else a_port)
+        if self.ctrl.calib_2d:
+            peer.calib_2d = dict(self.ctrl.calib_2d)
+        peer.angle_updated.connect(self._on_angle_updated)
+        self._solo_peer = peer
+
+        if main_is_alice:
+            self.ctrl.connect_lan("127.0.0.1", port)
+            QTimer.singleShot(40, lambda: peer.connect_lan("127.0.0.1", port) if self._solo_peer is peer else None)
+        else:
+            peer.connect_lan("127.0.0.1", port)
+            QTimer.singleShot(40, lambda: self.ctrl.connect_lan("127.0.0.1", port) if self._solo_peer is peer else None)
+        self._append_log(f"[Mạch thật] Đang ghép đôi 2 mạch cắm cùng máy (Alice:{a_port} <-> Bob:{b_port})...")
+        return True
+
     def _run_quick_env_calib(self):
-        if self.ctrl.is_busy() or not click_ok("auto_calib", 1500):
+        if self.ctrl.is_busy() or self.ctrl._calib_pending_ack or not click_ok("auto_calib", 2000):
             return
         self.pixel_game.stop_hardware_monitors()
         SFX.play("click")
-        self.ctrl.run_auto_env_calibration()
+        if (
+            self.ctrl.hw_mode == "real"
+            and not self.ctrl.is_connected()
+            and self._detected_alice_port
+            and self._detected_bob_port
+        ):
+            self.start_local_dual_real_sandbox(on_connected_action="smart_calib")
+            return
+        self.ctrl.start_smart_full_calibration()
 
     def _on_env_calibration_changed(self, calibrated: bool, info: dict):
         if calibrated and info:
@@ -2160,6 +2203,9 @@ class MainWindow(QMainWindow):
             elif self._pending_solo_action == "start_game_round":
                 self._pending_solo_action = None
                 QTimer.singleShot(50, lambda: self._run_bb84_session_now(24, False))
+            elif self._pending_solo_action == "smart_calib":
+                self._pending_solo_action = None
+                QTimer.singleShot(120, lambda: self.ctrl.start_smart_full_calibration())
             if self._pending_solo_chat is not None:
                 txt, sec = self._pending_solo_chat
                 self._pending_solo_chat = None

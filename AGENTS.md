@@ -4,7 +4,7 @@
 **HERMEX** là hệ thống quang - điện tử để bàn (chi phí linh kiện < 1.000.000đ) mô phỏng giao thức phân phối khóa lượng tử **BB84** bằng ánh sáng phân cực thật, phục vụ giáo dục STEM và thực nghiệm bảo mật tầm gần giữa 2 máy tính qua LAN.
 - **Trạm phát (Alice · Hộp DT-7009C #1 · Adapter 5V 2A)**: ESP32-C3 Super Mini điều khiển Servo `MG996R` (`GPIO 4`) xoay phim phân cực 4 góc BB84 (`+`: `0°`=0, `90°`=1; `×`: `45°`=0, `135°`=1) và đóng/cắt/PWM Laser đỏ `MXD1230` (650 nm, 5 mW, DC 3-5V, < 40 mA) qua NPN `S8050` (`E-B-C`) + trở `R1 10Ω` tại `GPIO 3` (LEDC **`500 Hz`**, 8-bit `0-255`, mặc định **`PWM = 5/255`**, watchdog mặc định **`300 s`**; ánh xạ hiển thị 2D `0->0%`, `5->50%`, `255->100%`).
 - **Trạm thu (Bob · Hộp DT-7009C #2 · Adapter 5V 1A + 2000µF)**: ESP32-C3 xoay Servo `MG996R` (`GPIO 4`, bước mềm `4°/20 ms`) chọn cơ sở `+` (`0°`) hoặc `×` (`45°`) và đọc module `LM393` (`AO` -> `GPIO 1`, ADC 12-bit, `ADC_11db`).
-- **Trạng thái ổn định hiện tại (đã vượt 22/22 bài test tích hợp trong `tests/test_hermex.py`)**:
+- **Trạng thái ổn định hiện tại (đã vượt 23/23 bài test tích hợp trong `tests/test_hermex.py`)**:
   1. **Tự hiệu chuẩn môi trường thật trước khi hiển thị ngưỡng**: Mới mở app luôn ẩn ngưỡng số cứng (`15% / 78%`), bắt buộc đo `ADC_dark` + 4 cặp góc `0°/90°/45°/135°` qua cùng 1 đường ống 2D cho cả Mạch thật và Mô phỏng để suy ra `(t_q, t_l, t_block, optimal_wait_ms)` phù hợp căn phòng.
   2. **Tách bạch 3 trạng thái bằng QBER + độ sáng $L$**: **Đèn Xanh** (an toàn), **Đèn Vàng** (vật cản che tia, không báo nhầm Eve), **Đèn Đỏ** (bất thường phân cực - bắt gọn cả góc điểm mù $22,5^\circ$ khi QBER thấp nhưng $L \approx 73\% < t_l$).
   3. **Mật mã khép kín**: Sifting -> Kiểm tra mẫu -> Sửa lỗi Parity -> Băm **SHA-256** -> Mã hóa **AES-256-GCM** cho tin nhắn và tệp tin.
@@ -13,6 +13,7 @@
   6. **Tự nhận diện vai trò Alice/Bob chống xung đột & Giao diện Nâng cao 3 tab**: Cắm 1 mạch khi đang nhàn rỗi sẽ tự chuyển sang đúng vai Alice/Bob; cắm đồng thời 2 mạch trên 1 máy sẽ giữ nguyên vai hiện tại và hiển thị cả 2 cổng COM. Chế độ Nâng cao (`lab_params_box`) được tổ chức gọn thành 3 tab (`Phiên`, `Tia & Lỗi`, `Ghi & Ảo`).
   7. **Tối ưu Firmware ESP32-C3 v2.0 Zero-Heap**: Cả 2 bo dùng `delay(1)` nhường CPU tiết kiệm điện khi nhàn rỗi (độ trễ phản hồi `<= 1 ms`), gộp lệnh PWM trùng và chống spam lệnh Servo (`< 80 ms` phạt nhiệt).
   8. **Mô phỏng 1 máy / 2 máy rõ ràng, Hướng dẫn ngữ cảnh & Cỡ chữ toàn cục**: Khối 2 tách riêng `1 máy` (tự đóng vai kia, 2 vòng kính 2D cùng xoay, chat AES 2 chiều tự phản hồi) và `2 máy` (hướng dẫn 3 bước theo vai Alice/Bob + PIN 6 số). Tích hợp `ContextCoachBar` + `SpotlightTourOverlay` tự cuộn (luôn có `Bỏ qua`), `StoryIntroDialog` có checkbox `"Không hiện lại lần sau"` (mặc định tắt) + nút **`Đặt lại hướng dẫn`**, và menu **`Cài đặt -> Cỡ chữ`** (`Nhỏ / Vừa / Lớn` qua `theme.py: fs/fpt/build_hermex_qss`) áp dụng live toàn app.
+  9. **Tự hiệu chuẩn 1 chạm xử lý đủ 6 kịch bản & nâng cấp đo độ trễ mạch thật**: `start_smart_full_calibration()` tự nhận diện và chạy đúng cho: (1) 1 máy Mô phỏng, (2) 2 máy Mô phỏng, (3) 2 máy Mạch thật (nối chuỗi 2 chặng: Độ trễ -> Ánh sáng 2D), (4) 1 máy cắm cả 2 mạch ESP32 thật (`start_local_dual_real_sandbox`), (5) 1 máy 1 mạch lẻ, và (6) báo rõ khi 2 máy lệch chế độ. Cơ chế Single Master (`Alice`) qua gói `AUTO_CALIB_REQ` + cờ `_calib_pending_ack` chống bấm trùng Alice/Bob và chống spam hoàn toàn. Tách riêng `laser_on_ms` / `laser_off_ms`, ép Alice về `0°` trước khi đo `bob_servo`/`alice_servo`, lặp 2 lần lấy trung vị khử jitter Wi-Fi, lưu `timing` độc lập dù chưa có `calib_2d`, và thu gọn `CalibrationWizardDialog` xuống **2 tab** dễ dùng.
 
 ## 2. Cấu trúc thư mục chuẩn công nghiệp & Nguồn sự thật duy nhất (Single Source of Truth)
 Repo áp dụng chuẩn **Python `src`-layout** kết hợp phân tách rõ Embedded / Hardware / Experiments / Web / Legacy. Khi thêm file mới, bắt buộc đặt đúng vị trí quy định:
@@ -33,6 +34,7 @@ hermex/
 │   │   ├── esp32_flasher.py             # Đọc firmware/firmware_manifest.json + SHA-256 + cài driver
 │   │   ├── hardware.py                  # Serial ESP32-C3 thật + Sa bàn ảo Malus
 │   │   ├── lan_transport.py             # UDP 5051, TCP 5050, Heartbeat & Firewall
+│   │   ├── latency.py                   # Tự đo độ trễ mạch thật, laser_on/off_ms, Single Master AUTO_CALIB_REQ
 │   │   ├── protocol_session.py          # Phiên BB84 đầy đủ, Sifting, Parity, AES-256-GCM
 │   │   ├── qkd_engine.py                # Động cơ QKD BB84, Parity, Toeplitz, SHA-256, AES-256-GCM
 │   │   ├── sound_fx.py                  # Âm thanh 8-bit WAV offline
@@ -112,12 +114,12 @@ hermex/
 - Mỗi cổng COM chỉ một luồng được giữ (`SyncESP32Board` tự khóa). Hộp thoại có đọc Serial phải dừng luồng trong `done()`, không chỉ `closeEvent()`.
 - Không gọi `arduino-cli`, PowerShell hay Serial trực tiếp trên luồng giao diện.
 - Hiệu chuẩn 2 trạm đo nền tối khi Laser Alice tắt trước, rồi mới quét 4 cặp góc.
-- Thông số chờ (`alice_settle_ms`, `laser_settle_ms`, `wait_ms`) lấy từ `core/latency.py`; số đã đo hoặc chỉnh tay được ưu tiên hơn gợi ý theo ánh sáng.
+- Thông số chờ (`alice_settle_ms`, `laser_on_ms`, `laser_off_ms`, `laser_settle_ms`, `wait_ms`) lấy từ `core/latency.py`; số đã đo hoặc chỉnh tay được ưu tiên hơn gợi ý theo ánh sáng.
 
 ## 5. Quy tắc cập nhật AGENTS.md & Sổ tay phòng lỗi lặp lại (Bắt buộc cho mọi Agent)
 > **Luật sống**: Mỗi khi dự án có quy tắc mới, đổi phần cứng/kiến trúc, hoặc **phát hiện và sửa một lỗi thực tế**, bắt buộc ghi thẳng vào `AGENTS.md` ngay trong cùng commit trước khi push để mọi AI agent và dev kế nhiệm đọc được và tuyệt đối không lặp lại lỗi cũ.
 
-### Sổ tay 9 lỗi đã sửa cần phòng tránh vĩnh viễn
+### Sổ tay 12 lỗi đã sửa cần phòng tránh vĩnh viễn
 1. **Serial ESP32-C3 tự reset USB-CDC & tranh chấp cổng COM**: Luôn mở cổng qua `open_serial_no_reset()` (`dtr=False, rts=False`); mỗi cổng COM chỉ 1 luồng giữ (`SyncESP32Board` tự khóa).
 2. **Lỗi `QThread: Destroyed while thread '' is still running`**: Mọi dialog có luồng nền phải dừng/tách worker trong cả `done()` và `closeEvent()`, không chỉ `closeEvent()`. Với luồng quét nền dài (như `_scan_worker` / `_verify_worker` trong `firmware_dialog.py`), dùng `_detach_worker` + `_ORPHAN_WORKERS` kèm `atexit.register(_wait_orphan_workers)` để tiến trình thoát sạch `EXIT=0`.
 3. **Giật/đơ giao diện do gọi I/O nặng trên UI thread**: Tuyệt đối không gọi `arduino-cli`, PowerShell hay Serial trực tiếp trên luồng giao diện.
@@ -127,6 +129,9 @@ hermex/
 7. **Tràn ngang ở màn `1024x768` khi bật `Cỡ chữ: Lớn`**: Mọi nhãn câu dài trong Dock/Coach (`def_goal`, `def_report`, `ContextCoachBar`, `spy_missions_lbl`) bắt buộc bật `setWordWrap(True)`, `ContextCoachBar` dùng `setMaximumHeight(72)`, và tên mọi `QPushButton` trong `MainWindow` / `StoryIntroDialog` giữ `<= 18` ký tự.
 8. **Cache onboarding trong `Hermex_settings.json` làm mất Câu chuyện dẫn đầu**: Không commit `src/hermex/Hermex_settings.json` mang cờ `_story_seen: true` của máy dev. Trong `StoryIntroDialog`, giữ checkbox `"Không hiện lại lần sau"` mặc định **tắt**, chỉ lưu `_story_seen = True` khi user tự tick; giữ nút `Cài đặt -> Đặt lại hướng dẫn`.
 9. **Dấu gạch dài & linh kiện cũ**: Tuyệt đối cấm `U+2014` / `U+2013` trên toàn bộ mã nguồn hoạt động (`src/hermex/`, `firmware/`, `scripts/`, `tests/`) và `AGENTS.md`; cấm để sót tên transistor NPN đời cũ hay giá trị trở hạn dòng laser cũ (phần cứng chốt: `S8050 E-B-C`, `R1 10Ω`, `MXD1230`, PWM `500 Hz`).
+10. **Đo `bob_servo` báo `"không đo được"` do góc Alice lệch**: Trước khi đo độ trễ `bob_servo` và `alice_servo` trên mạch thật, luôn ép Alice xoay về `0°` (`enqueue_alice_angle(-1, 0, ...)`, bỏ qua emit `r_idx < 0`) để biên độ tương phản sáng/tối đạt tối đa.
+11. **Mất số đo độ trễ khi tắt app nếu chưa có `calib_2d`**: `_persist_timing()` phải luôn tạo khung `calib_2d` tối thiểu và lưu xuống đĩa ở chế độ Mạch thật ngay cả khi người dùng đo độ trễ trước lúc đo ánh sáng.
+12. **Xung đột khi Alice và Bob bấm hiệu chuẩn cùng lúc hoặc spam nút**: Mọi lệnh tự hiệu chuẩn 2 máy phải qua cơ chế Single Master (`Alice`) với gói `AUTO_CALIB_REQ`; Alice đang bận sẽ bỏ qua êm ái, Bob đặt `_calib_pending_ack` + khóa nút bấm cho tới khi nhận `LAT_INIT` / `CALIB_INIT` / `TASK_ABORT` hoặc hết timeout `3.5s`.
 
 ## 6. Kiến trúc Teardown 3D (đúc kết từ `elvarofficial/teardown`)
 Hệ thống tháo lắp 3D được tách module độc lập tại `src/hermex/ui/teardown/` + `src/hermex/assets/hermex_teardown_config.json`, giữ nguyên pipeline **1-pass VBO trên VRAM** của `optical_bench_3d.py` (không FBO, không bloom/GTAO, không cấp phát lại VBO mỗi khung hình):

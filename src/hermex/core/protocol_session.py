@@ -643,7 +643,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         self.hw.lat_armed.connect(self._on_lat_armed)
         self.hw.lat_measured.connect(self._on_lat_measured)
         self.hw.lat_ramp.connect(self._on_lat_ramp)
-        self.hw.light_settle_s = self.timing["laser_settle_ms"] / 1000.0
+        self.hw.light_settle_s = int(self.timing.get("laser_on_ms", self.timing["laser_settle_ms"])) / 1000.0
         self.hw.start()
 
     def _on_hw_ready(self, supports_f1: bool):
@@ -662,12 +662,72 @@ class HermexSessionController(LatencyFlowMixin, QObject):
 
     def cancel_active_task(self):
         self._fill_origin = False
+        self._full_calib_chain = False
+        self._full_calib_cb = None
+        self._clear_calib_pending()
         if self._active_task == "idle":
             return
         self._stop_hw_worker()
         if self.is_connected():
             self._send_tcp({"type": "TASK_ABORT"})
         self._finish_task("Đã dừng phiên theo yêu cầu.")
+
+    def start_smart_full_calibration(self, on_done_cb=None) -> str:
+        """Nut Tu hieu chuan 1 cham: tu xu ly du 6 tinh huong + chong bam trung Alice/Bob + chong spam."""
+        if self.is_busy() or self._calib_pending_ack:
+            return "busy"
+
+        connected = self.is_connected()
+        peer_hw = str(self.peer_info.get("hw_mode", "")) if connected else ""
+
+        # Kich ban 6: 2 may da noi LAN nhung lech che do (1 ben Mach that, 1 ben Mo phong)
+        if connected and peer_hw and peer_hw != self.hw_mode:
+            self.error_emitted.emit(
+                "Hai máy đang lệch chế độ (1 bên Mạch thật, 1 bên Mô phỏng) - hãy chọn cùng chế độ ở Bước 1!"
+            )
+            return "mismatch"
+
+        # Kich ban 1: 1 may Mo phong (chua noi LAN)
+        if self.hw_mode == "virtual" and not connected:
+            self.run_auto_env_calibration(on_done_cb=on_done_cb)
+            return "virtual_solo"
+
+        # Kich ban 2: 2 may cung Mo phong (bo qua do tre phan cung, chi quet sang 2D & RTT mang)
+        if self.hw_mode == "virtual" and connected:
+            if self.role == "Alice":
+                self._auto_calib_cb = on_done_cb
+                self._begin_alice_calibration()
+            else:
+                self._calib_pending_ack = True
+                self.busy_changed.emit(True, "Đang đồng bộ hiệu chuẩn...")
+                self._calib_req_timer.start(3500)
+                self._send_tcp({"type": "AUTO_CALIB_REQ"})
+            return "virtual_lan"
+
+        # Kich ban 3 & 4: 2 tram cung Mach that (qua Wi-Fi hoac 2 mach cam cung 1 may)
+        if self.hw_mode == "real" and connected:
+            if self.role == "Alice":
+                self._full_calib_chain = True
+                self._full_calib_cb = on_done_cb
+                self.log_emitted.emit("[Tự hiệu chuẩn] Chặng 1/2: đo độ trễ phần cứng -> Chặng 2/2: đo ánh sáng 2D...")
+                self._lat_begin_alice()
+            else:
+                self._calib_pending_ack = True
+                self.busy_changed.emit(True, "Đang đồng bộ hiệu chuẩn...")
+                self._calib_req_timer.start(3500)
+                self._send_tcp({"type": "AUTO_CALIB_REQ"})
+            return "real_lan"
+
+        # Kich ban 5: 1 may chi cam 1 mach ESP32 le (chua noi may kia)
+        if self.role == "Bob" and self.com_port and not self.com_port.startswith("("):
+            self.log_emitted.emit("[Tự hiệu chuẩn] Đang đo nền tối cảm biến Bob (nối thêm Alice để đo đủ 4 góc & độ trễ).")
+            self.run_auto_env_calibration(on_done_cb=on_done_cb)
+            return "real_single_bob"
+
+        msg = "Bo Alice đã sẵn sàng! Nối máy Bob (hoặc cắm thêm bo Bob vào cùng máy) để tự hiệu chuẩn ánh sáng & độ trễ."
+        self.log_emitted.emit(f"[Tự hiệu chuẩn] {msg}")
+        self.error_emitted.emit(msg)
+        return "real_single_alice"
 
     def _clear_calib_step_detail(self):
         """Xoa dong chi tiet hieu chuan sau 1.4s (ham thanh vien nen tu huy an toan neu controller da bi xoa)."""
@@ -1028,6 +1088,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             return
 
         if mtype == "TASK_ABORT":
+            self._clear_calib_pending()
             if self._active_task != "idle":
                 self._finish_task("[Mạng] Máy kia đã dừng phiên hiện tại.")
             return
@@ -1108,6 +1169,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
                 self._begin_alice_calibration()
             return
         if self.role == "Bob" and mtype == "CALIB_INIT":
+            self._clear_calib_pending()
             self._bob_on_calib_init(msg)
             return
         if self.role == "Alice" and mtype == "CALIB_READY":
@@ -1120,15 +1182,17 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             return
         if self.role == "Bob" and mtype == "CALIB_DARK":
             if self._active_task == "calib" and self.hw:
-                wait = max(400, self._calib_wait_ms, int(self.timing["laser_settle_ms"]))
+                off_ms = int(self.timing.get("laser_off_ms", self.timing["laser_settle_ms"]))
+                wait = max(400, self._calib_wait_ms, off_ms)
                 self.hw.enqueue_bob_move_and_dark(0, 0, wait, n_samples=9)
             return
         if self.role == "Alice" and mtype == "CALIB_DARK_ACK":
             if self._active_task == "calib" and self.hw:
+                on_ms = int(self.timing.get("laser_on_ms", self.timing["laser_settle_ms"]))
                 self._laser_phase = "calib_light"
                 self.laser_pwm_changed.emit(self._session_laser_pwm)
                 self.hw.enqueue_alice_laser(
-                    0, self._session_laser_pwm, settle_s=self.timing["laser_settle_ms"] / 1000.0
+                    0, self._session_laser_pwm, settle_s=on_ms / 1000.0
                 )
             return
         if self.role == "Bob" and mtype == "CALIB_STEP":
@@ -1317,6 +1381,8 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             self.hw.enqueue_alice_angle(r_idx, ang, settle_s=self.timing["alice_settle_ms"] / 1000.0)
 
     def _on_alice_angle_done(self, r_idx: int):
+        if r_idx < 0:
+            return
         if self._active_task == "latency":
             cb, self._lat_angle_cb = self._lat_angle_cb, None
             if cb is not None:
@@ -1406,9 +1472,10 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         if not self.hw:
             return
         if dark_first:
+            off_ms = int(self.timing.get("laser_off_ms", self.timing["laser_settle_ms"]))
             self.laser_pwm_changed.emit(0)
             self.hw.enqueue_bob_move_and_dark(
-                r_idx, ang, max(self.wait_ms, int(self.timing["laser_settle_ms"])), n_samples=self.n_samples, sim_alice_angle=self._cur_sim_alice_angle
+                r_idx, ang, max(self.wait_ms, off_ms), n_samples=self.n_samples, sim_alice_angle=self._cur_sim_alice_angle
             )
         else:
             self._cur_round_dark_adc = None

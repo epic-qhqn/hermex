@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSlider,
     QSpinBox,
     QTabWidget,
@@ -148,8 +149,7 @@ class CalibrationWizardDialog(QDialog):
         root.setSpacing(8)
 
         intro = QLabel(
-            "Chỉ cần chỉnh ở đây khi bạn dùng mạch ESP32 thật hoặc ánh sáng phòng thay đổi mạnh. "
-            "Đang chạy mô phỏng thì cứ giữ mặc định là ổn."
+            "Chỉ cần bấm 'Tự hiệu chuẩn' - máy sẽ tự nhận chế độ (Mô phỏng / Mạch thật, 1 máy / 2 máy) và cân chỉnh hết."
         )
         intro.setWordWrap(True)
         intro.setStyleSheet(
@@ -158,11 +158,25 @@ class CalibrationWizardDialog(QDialog):
         )
         root.addWidget(intro)
 
+        auto_bar = QFrame()
+        auto_bar.setObjectName("HeroChamber")
+        abl = QHBoxLayout(auto_bar)
+        abl.setContentsMargins(10, 8, 10, 8)
+        abl.setSpacing(10)
+        self.btn_auto_all = QPushButton("Tự hiệu chuẩn")
+        self.btn_auto_all.setObjectName("PrimaryBtn")
+        self.btn_auto_all.clicked.connect(self._run_auto_env_calib)
+        self.auto_all_status = QLabel("Sẵn sàng tự cân chỉnh theo đúng cấu hình hiện tại.")
+        self.auto_all_status.setWordWrap(True)
+        self.auto_all_status.setStyleSheet("color: #FFD43B; font-size: 11.5px; font-weight: 700; border: none; background: transparent;")
+        abl.addWidget(self.btn_auto_all)
+        abl.addWidget(self.auto_all_status, stretch=1)
+        root.addWidget(auto_bar)
+
         self._tabs = QTabWidget()
         self._tabs.setObjectName("WorkspaceTabs")
-        self._tabs.addTab(self._build_sensor_tab(), "Cảm biến sáng")
-        self._tabs.addTab(self._build_servo_laser_tab(), "Góc xoay && Laser")
-        self._tabs.addTab(self._build_latency_tab(), "Độ trễ")
+        self._tabs.addTab(self._build_sensor_tab(), "Cảm biến && Ánh sáng")
+        self._tabs.addTab(self._build_servo_laser_tab(), "Phần cứng && Nâng cao")
         root.addWidget(self._tabs, stretch=1)
 
         foot = QHBoxLayout()
@@ -302,6 +316,9 @@ class CalibrationWizardDialog(QDialog):
         return w
 
     def _build_servo_laser_tab(self) -> QWidget:
+        sc = QScrollArea()
+        sc.setWidgetResizable(True)
+        sc.setFrameShape(QFrame.Shape.NoFrame)
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(10, 10, 10, 10)
@@ -417,40 +434,31 @@ class CalibrationWizardDialog(QDialog):
         self.net_note_lbl.setStyleSheet("font-size: 11px; color: #232A52;")
         l3.addWidget(self.net_note_lbl)
         lay.addWidget(c3)
+
+        # 4. Thoi gian cho linh kien (tu do khi dung mach that, hoac chinh tay)
+        lay.addWidget(self._build_latency_card())
+
         lay.addStretch(1)
-        return w
+        sc.setWidget(w)
+        return sc
 
-    def _build_latency_tab(self) -> QWidget:
-        w = QWidget()
-        lay = QVBoxLayout(w)
-        lay.setContentsMargins(10, 10, 10, 10)
-        lay.setSpacing(10)
-
+    def _build_latency_card(self) -> QFrame:
         card = QFrame()
-        card.setObjectName("LightCard")
-        box = QVBoxLayout(card)
-        box.setContentsMargins(12, 10, 12, 10)
-        box.setSpacing(8)
-        head = QLabel("Tự đo độ trễ mạch thật")
+        card.setObjectName("SoftBox")
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(12, 8, 12, 8)
+        lay.setSpacing(6)
+        hdr_row = QHBoxLayout()
+        head = QLabel("Thời gian chờ linh kiện (tự đo trên mạch thật)")
         head.setObjectName("SidebarHeading")
-        box.addWidget(head)
-        note = QLabel("Ghép đôi 2 máy ở chế độ Mạch thật, chỉnh tia vào đúng cảm biến rồi bấm đo.")
-        note.setWordWrap(True)
-        box.addWidget(note)
-        self.lat_btn = QPushButton("Tự đo độ trễ")
-        self.lat_btn.setObjectName("PrimaryBtn")
+        self.lat_btn = QPushButton("Đo lại độ trễ")
+        self.lat_btn.setObjectName("SoftCobaltBtn")
         self.lat_btn.clicked.connect(self._run_latency_test)
-        box.addWidget(self.lat_btn)
-        self.lat_report = QLabel("Chưa đo.")
-        self.lat_report.setWordWrap(True)
-        self.lat_report.setStyleSheet("background: #080B33; color: #FFD43B; padding: 7px 10px; font-weight: 700;")
-        box.addWidget(self.lat_report)
-        lay.addWidget(card)
+        hdr_row.addWidget(head, stretch=1)
+        hdr_row.addWidget(self.lat_btn)
+        lay.addLayout(hdr_row)
 
-        edit = QFrame()
-        edit.setObjectName("SoftBox")
-        grid = QGridLayout(edit)
-        grid.setContentsMargins(12, 8, 12, 8)
+        grid = QGridLayout()
         grid.setSpacing(6)
 
         def _spin(row: int, text: str, key: str) -> QSpinBox:
@@ -466,13 +474,13 @@ class CalibrationWizardDialog(QDialog):
         self.alice_settle_spin = _spin(0, "Chờ servo Alice:", "alice_settle_ms")
         self.laser_settle_spin = _spin(1, "Chờ Laser và cảm biến:", "laser_settle_ms")
         self.wait_spin = _spin(2, "Chờ servo Bob:", "wait_ms")
-        apply_btn = QPushButton("Áp dụng số đang nhập")
-        apply_btn.setObjectName("SoftCobaltBtn")
-        apply_btn.clicked.connect(self._apply_timing)
-        grid.addWidget(apply_btn, 3, 0, 1, 2)
-        lay.addWidget(edit)
-        lay.addStretch(1)
-        return w
+        lay.addLayout(grid)
+
+        self.lat_report = QLabel("Chưa đo (bấm Tự hiệu chuẩn ở trên để đo cùng ánh sáng).")
+        self.lat_report.setWordWrap(True)
+        self.lat_report.setStyleSheet("background: #080B33; color: #FFD43B; padding: 6px 8px; font-size: 11px; font-weight: 700;")
+        lay.addWidget(self.lat_report)
+        return card
 
     def _run_latency_test(self):
         if not click_ok("dlg_latency", 1500):
@@ -562,13 +570,37 @@ class CalibrationWizardDialog(QDialog):
         self.ctrl.run_auto_env_calibration()
 
     def _run_auto_env_calib(self):
-        if self.ctrl.is_busy() or not click_ok("dlg_calib", 1500):
+        if self.ctrl.is_busy() or self.ctrl._calib_pending_ack or not click_ok("dlg_calib", 2000):
             return
         if self._hw_test_worker is not None and self._hw_test_worker.isRunning():
             return
         SFX.play("click")
         self._stop_live()
-        self.ctrl.run_auto_env_calibration()
+        parent = self.parent()
+        if (
+            self.ctrl.hw_mode == "real"
+            and not self.ctrl.is_connected()
+            and parent is not None
+            and hasattr(parent, "start_local_dual_real_sandbox")
+            and getattr(parent, "_detected_alice_port", "")
+            and getattr(parent, "_detected_bob_port", "")
+        ):
+            parent.start_local_dual_real_sandbox(on_connected_action="smart_calib")
+            self.auto_all_status.setText("Đang ghép đôi 2 mạch thật cắm cùng máy để tự hiệu chuẩn...")
+            return
+        res = self.ctrl.start_smart_full_calibration()
+        if res == "virtual_solo":
+            self.auto_all_status.setText("Đang tự đo ánh sáng mô phỏng (1 máy)...")
+        elif res == "virtual_lan":
+            self.auto_all_status.setText("Đang tự hiệu chuẩn 2 máy Mô phỏng...")
+        elif res == "real_lan":
+            self.auto_all_status.setText("Đang tự đo Chặng 1 (Độ trễ) -> Chặng 2 (Ánh sáng 2D)...")
+        elif res == "real_single_bob":
+            self.auto_all_status.setText("Đang đo nền tối cảm biến Bob (nối Alice để đo đủ 4 góc & độ trễ).")
+        elif res == "real_single_alice":
+            self.auto_all_status.setText("Cần nối thêm Bob (hoặc cắm bo Bob cùng máy) để tự hiệu chuẩn.")
+        elif res == "mismatch":
+            self.auto_all_status.setText("Hai máy lệch chế độ (Mạch thật vs Mô phỏng).")
 
     def _on_env_calib_changed(self, calibrated: bool, info: dict):
         if calibrated and info:
@@ -760,9 +792,15 @@ class CalibrationWizardDialog(QDialog):
         self.scan_prog.setFormat(f"{label} %p%")
 
     def _on_ctrl_busy(self, busy: bool, _task: str):
+        self.btn_auto_all.setEnabled(not busy)
         self.scan_btn.setEnabled(not busy)
         self.lat_btn.setEnabled(not busy)
         self.dark_btn.setEnabled(not busy)
+        self._set_hw_test_enabled(not busy)
+        if not busy and self.ctrl.env_calibrated:
+            self.auto_all_status.setText(
+                f"Đã hiệu chuẩn: Lỗi <= {self.ctrl.t_q:.0f}% · Sáng >= {self.ctrl.t_l * 100:.0f}% · Bob {self.ctrl.wait_ms} ms"
+            )
 
     def _on_calib_updated(self, _calib: dict, _analysis: dict):
         self._refresh_analysis()

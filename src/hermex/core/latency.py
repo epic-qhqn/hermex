@@ -11,15 +11,21 @@ from PyQt6.QtCore import QTimer
 DEFAULT_TIMING: Dict[str, object] = {
     "alice_settle_ms": 40,
     "laser_settle_ms": 60,
+    "laser_on_ms": 50,
+    "laser_off_ms": 120,
     "wait_ms": 300,
     "source": "default",
 }
 TIMING_LIMITS = {
     "alice_settle_ms": (0, 800),
     "laser_settle_ms": (20, 1500),
+    "laser_on_ms": (20, 1000),
+    "laser_off_ms": (20, 1500),
     "wait_ms": (150, 2000),
 }
 PROBES = ("bob_servo", "laser_off", "laser_on", "alice_servo")
+LAT_REPEAT_PROBES = ("laser_off", "laser_on", "alice_servo")
+LAT_REPEATS = 2
 PROBE_LABELS = {
     "bob_servo": "Servo Bob ổn định sau khi quay",
     "laser_off": "Cảm biến tối lại khi tắt Laser",
@@ -34,6 +40,8 @@ Sample = Tuple[float, int]  # (thoi diem ms, ADC)
 
 def clamp_timing(timing: Optional[dict]) -> Dict[str, object]:
     out = dict(DEFAULT_TIMING)
+    has_on = isinstance(timing, dict) and "laser_on_ms" in timing
+    has_off = isinstance(timing, dict) and "laser_off_ms" in timing
     if isinstance(timing, dict):
         out.update(timing)
     for key, (lo, hi) in TIMING_LIMITS.items():
@@ -41,6 +49,11 @@ def clamp_timing(timing: Optional[dict]) -> Dict[str, object]:
             out[key] = max(lo, min(hi, int(out[key])))
         except (TypeError, ValueError):
             out[key] = DEFAULT_TIMING[key]
+    if isinstance(timing, dict) and "laser_settle_ms" in timing:
+        if not has_on:
+            out["laser_on_ms"] = min(int(out["laser_settle_ms"]), int(DEFAULT_TIMING["laser_on_ms"]))
+        if not has_off:
+            out["laser_off_ms"] = int(out["laser_settle_ms"])
     return out
 
 
@@ -104,6 +117,10 @@ def build_timing(
     laser = [results.get(k) for k in ("laser_on", "laser_off") if results.get(k) is not None]
     if laser:
         out["laser_settle_ms"] = _round_up(max(laser) * 1.2 + 10, 10)
+    if results.get("laser_on") is not None:
+        out["laser_on_ms"] = _round_up(float(results["laser_on"]) * 1.2 + 10, 10)
+    if results.get("laser_off") is not None:
+        out["laser_off_ms"] = _round_up(float(results["laser_off"]) * 1.2 + 10, 10)
     report.append([PROBE_LABELS["laser_off"], results.get("laser_off")])
     report.append([PROBE_LABELS["laser_on"], results.get("laser_on")])
 
@@ -131,11 +148,30 @@ class LatencyFlowMixin:
         self._lat_idx = 0
         self._lat_results: Dict[str, Optional[float]] = {}
         self._lat_onsets: Dict[str, float] = {}
+        self._lat_repeat_samples: Dict[str, List[float]] = {}
+        self._lat_repeat_onsets: Dict[str, List[float]] = {}
         self._lat_ramp_ms: Optional[float] = None
         self._lat_angle_cb = None
         self._lat_timer = QTimer(self)
         self._lat_timer.setSingleShot(True)
         self._lat_timer.timeout.connect(self._lat_timeout)
+        self._full_calib_chain: bool = False
+        self._full_calib_cb = None
+        self._calib_pending_ack: bool = False
+        self._calib_req_timer = QTimer(self)
+        self._calib_req_timer.setSingleShot(True)
+        self._calib_req_timer.timeout.connect(self._on_calib_req_timeout)
+
+    def _on_calib_req_timeout(self):
+        if self._calib_pending_ack:
+            self._calib_pending_ack = False
+            if self._active_task == "idle":
+                self.busy_changed.emit(False, "")
+                self.log_emitted.emit("[Hiệu chuẩn] Máy Alice chưa phản hồi yêu cầu - bạn có thể thử bấm lại.")
+
+    def _clear_calib_pending(self):
+        self._calib_pending_ack = False
+        self._calib_req_timer.stop()
 
     def set_timing(self, values: dict, source: str = "manual", broadcast: bool = True):
         timing = clamp_timing({**self.timing, **values})
@@ -148,10 +184,13 @@ class LatencyFlowMixin:
             self._send_tcp({"type": "TIMING_SYNC", "timing": timing})
 
     def _persist_timing(self):
-        calib = dict(self.calib_2d or {})
+        calib = dict(self.calib_2d) if isinstance(self.calib_2d, dict) else {
+            "schema_version": "hermex_calib_2d_v3",
+            "polarity": -1,
+            "i_dark_cal": float(getattr(self, "i_dark_session", 2960.0)),
+            "per_bob_angle": {},
+        }
         calib["timing"] = dict(self.timing)
-        if not self.calib_2d:
-            return  # chua co bang hieu chuan: chi giu trong phien nay
         self.calib_2d = calib
         if self.hw_mode == "real":
             self._save_calib(calib)
@@ -175,6 +214,8 @@ class LatencyFlowMixin:
         self._lat_idx = 0
         self._lat_results = {}
         self._lat_onsets = {}
+        self._lat_repeat_samples = {}
+        self._lat_repeat_onsets = {}
         self._lat_ramp_ms = None
         self._lat_angle_cb = None
         self.busy_changed.emit(True, "Đo độ trễ linh kiện")
@@ -188,6 +229,8 @@ class LatencyFlowMixin:
             if not self.hw.supports_laser_pwm:
                 self._lat_fail("Firmware Alice cũ, chưa điều khiển được Laser. Hãy nạp bản mới.")
                 return
+            # Ep Alice ve 0 deg va bat Laser truoc khi Bob do bob_servo de dam bao tuong phan lon
+            self.hw.enqueue_alice_angle(-1, 0, settle_s=0.45)
             self.hw.enqueue_alice_laser(-1, self.laser_pwm, settle_s=0.3)
             self._send_tcp({"type": "LAT_INIT"})
 
@@ -200,26 +243,37 @@ class LatencyFlowMixin:
             self._lat_complete(timing)
             return
         probe = PROBES[self._lat_idx]
-        self.progress_changed.emit(self._lat_idx + 1, len(PROBES), PROBE_LABELS[probe])
+        rep_n = len(self._lat_repeat_samples.get(probe, []))
+        rep_tag = f" ({rep_n + 1}/{LAT_REPEATS})" if probe in LAT_REPEAT_PROBES else ""
+        self.progress_changed.emit(self._lat_idx + 1, len(PROBES), f"{PROBE_LABELS[probe]}{rep_tag}")
         msg = {"type": "LAT_PROBE", "probe": probe, "window_ms": int(min(4000, 1800 + 3 * self.rtt_ms))}
         if probe == "alice_servo" and self.hw:
-            # Dua ve 45 do, cho dung han roi moi bao Bob bat dau ghi
+            # Dua ve 0 do, cho dung han roi moi bao Bob bat dau ghi (bien do 0->90 dat 100%)
             self._lat_angle_cb = lambda: self._send_tcp(msg)
-            self.hw.enqueue_alice_angle(0, 45, settle_s=0.8)
+            self.hw.enqueue_alice_angle(0, 0, settle_s=0.6)
         else:
             self._send_tcp(msg)
 
     def _lat_complete(self, timing: dict):
         self._lat_timer.stop()
+        chain_next = bool(self._full_calib_chain and self.role == "Alice" and self.is_connected())
+        chain_cb = self._full_calib_cb
+        self._full_calib_chain = False
+        self._full_calib_cb = None
         if timing.get("source") == "measured":
             self.set_timing(timing, source="measured", broadcast=False)
             note = (
                 f"[Độ trễ] Đã đặt chờ Alice {timing['alice_settle_ms']} ms, "
-                f"Laser {timing['laser_settle_ms']} ms, Bob {timing['wait_ms']} ms."
+                f"Laser bật {timing['laser_on_ms']} ms / tắt {timing['laser_off_ms']} ms, Bob {timing['wait_ms']} ms."
             )
         else:
             self.timing_changed.emit(dict(timing))
             note = "[Độ trễ] Không đo được mục nào. Kiểm tra tia Laser có vào đúng cảm biến không."
+        if chain_next:
+            self.log_emitted.emit(note + " -> Đang tự chuyển sang Chặng 2: đo ánh sáng 2D...")
+            self._auto_calib_cb = chain_cb
+            self._begin_alice_calibration()
+            return
         self._finish_task(note)
 
     def _lat_fail(self, reason: str):
@@ -253,6 +307,13 @@ class LatencyFlowMixin:
             if isinstance(values, dict):
                 self.set_timing(values, source=str(values.get("source", "manual")), broadcast=False)
             return True
+        if mtype == "AUTO_CALIB_REQ":
+            if self.role == "Alice":
+                if self.is_busy():
+                    # Alice dang chay phien roi (tranh bam trung Alice & Bob cung luc)
+                    return True
+                self.start_smart_full_calibration()
+            return True
         if not str(mtype).startswith("LAT_"):
             return False
         if self.role == "Alice" and mtype == "LAT_REQUEST":
@@ -260,6 +321,7 @@ class LatencyFlowMixin:
                 self._lat_begin_alice()
             return True
         if self.role == "Bob" and mtype == "LAT_INIT":
+            self._clear_calib_pending()
             if self.hw_mode != "real":
                 self._send_tcp({"type": "TASK_ABORT"})
                 return True
@@ -283,9 +345,30 @@ class LatencyFlowMixin:
             elif mtype == "LAT_RESULT":
                 ms = msg.get("ms")
                 probe = str(msg.get("probe"))
-                self._lat_results[probe] = None if ms is None else float(ms)
-                if msg.get("onset") is not None:
-                    self._lat_onsets[probe] = float(msg["onset"])
+                if probe in LAT_REPEAT_PROBES:
+                    samples = self._lat_repeat_samples.setdefault(probe, [])
+                    onsets = self._lat_repeat_onsets.setdefault(probe, [])
+                    if ms is not None:
+                        samples.append(float(ms))
+                    if msg.get("onset") is not None:
+                        onsets.append(float(msg["onset"]))
+                    tries_key = f"__tries_{probe}"
+                    tries = int(self._lat_repeat_samples.get(tries_key, [0])[0]) + 1
+                    self._lat_repeat_samples[tries_key] = [tries]
+                    if tries < LAT_REPEATS:
+                        if probe == "laser_off" and self.hw:
+                            self.hw.enqueue_alice_laser(-1, self.laser_pwm, settle_s=0.25)
+                        elif probe == "laser_on" and self.hw:
+                            self.hw.enqueue_alice_laser(-1, 0, settle_s=0.25)
+                        self._lat_next_probe()
+                        return True
+                    self._lat_results[probe] = float(statistics.median(samples)) if samples else None
+                    if onsets:
+                        self._lat_onsets[probe] = float(statistics.median(onsets))
+                else:
+                    self._lat_results[probe] = None if ms is None else float(ms)
+                    if msg.get("onset") is not None:
+                        self._lat_onsets[probe] = float(msg["onset"])
                 self._lat_idx += 1
                 self._lat_next_probe()
         else:

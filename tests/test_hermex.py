@@ -1749,6 +1749,135 @@ class TestRealBoardFixes(unittest.TestCase):
             if os.path.isfile(settings_tmp):
                 os.remove(settings_tmp)
 
+    def test_23_smart_one_click_calib_all_cases_and_anti_spam(self):
+        from unittest import mock
+        from PyQt6.QtWidgets import QPushButton
+        from hermex.core.latency import build_timing, clamp_timing
+        from hermex.ui.calibration_wizard import CalibrationWizardDialog
+
+        # 1. Tach laser_on_ms / laser_off_ms & tu luu timing ngay ca khi chua co calib_2d
+        cur = clamp_timing(None)
+        out = build_timing(
+            {"bob_servo": 180.0, "laser_on": 35.0, "laser_off": 140.0, "alice_servo": 260.0},
+            {"laser_on": 40.0, "alice_servo": 50.0},
+            150.0,
+            cur,
+        )
+        self.assertEqual(out["laser_on_ms"], 60)
+        self.assertEqual(out["laser_off_ms"], 180)
+        self.assertEqual(out["laser_settle_ms"], 180)
+
+        saved_calls = []
+        c = HermexSessionController()
+        c.calib_2d = None
+        c.hw_mode = "real"
+        c._save_calib = lambda cal: saved_calls.append(dict(cal))
+        c.set_timing({"wait_ms": 350, "laser_on_ms": 55, "laser_off_ms": 160}, source="measured", broadcast=False)
+        self.assertIsNotNone(c.calib_2d)
+        self.assertEqual(len(saved_calls), 1)
+        self.assertEqual(saved_calls[0]["timing"]["laser_on_ms"], 55)
+
+        # 2. Xu ly du 6 kich ban trong start_smart_full_calibration()
+        # Kich ban 1: 1 may Mo phong
+        c1 = HermexSessionController()
+        c1.set_hw_mode("virtual")
+        with mock.patch.object(c1, "run_auto_env_calibration") as m_v:
+            self.assertEqual(c1.start_smart_full_calibration(), "virtual_solo")
+            self.assertEqual(m_v.call_count, 1)
+
+        # Kich ban 2: 2 may cung Mo phong (Alice chay calib 2D, khong chay do tre phan cung)
+        c2 = HermexSessionController()
+        c2.set_role("Alice")
+        c2.set_hw_mode("virtual")
+        c2.peer_info = {"hw_mode": "virtual"}
+        with mock.patch.object(c2, "is_connected", return_value=True), \
+             mock.patch.object(c2, "_begin_alice_calibration") as m_cal, \
+             mock.patch.object(c2, "_lat_begin_alice") as m_lat:
+            self.assertEqual(c2.start_smart_full_calibration(), "virtual_lan")
+            self.assertEqual(m_cal.call_count, 1)
+            self.assertEqual(m_lat.call_count, 0)
+
+        # Kich ban 3: 2 may cung Mach that (Alice noi chuoi 2 chang; Bob gui AUTO_CALIB_REQ & chong spam)
+        c3a = HermexSessionController()
+        c3a.set_role("Alice")
+        c3a.set_hw_mode("real", "COM5")
+        c3a.peer_info = {"hw_mode": "real"}
+        with mock.patch.object(c3a, "is_connected", return_value=True), \
+             mock.patch.object(c3a, "_lat_begin_alice") as m_lat_a:
+            self.assertEqual(c3a.start_smart_full_calibration(), "real_lan")
+            self.assertTrue(c3a._full_calib_chain)
+            self.assertEqual(m_lat_a.call_count, 1)
+        # Alice dang ban ma nhan AUTO_CALIB_REQ tu Bob -> bo qua em ai, khong tao phien thu 2
+        c3a._active_task = "latency"
+        with mock.patch.object(c3a, "start_smart_full_calibration") as m_dup:
+            c3a._dispatch_message({"type": "AUTO_CALIB_REQ"}, 10)
+            self.assertEqual(m_dup.call_count, 0)
+        c3a._active_task = "idle"
+        c3a._full_calib_chain = False
+
+        # Bob gui AUTO_CALIB_REQ va spam 5 lan -> chi gui 1 goi tin
+        c3b = HermexSessionController()
+        c3b.set_role("Bob")
+        c3b.set_hw_mode("real", "COM6")
+        c3b.peer_info = {"hw_mode": "real"}
+        sent_b = []
+        with mock.patch.object(c3b, "is_connected", return_value=True), \
+             mock.patch.object(c3b, "_send_tcp", side_effect=lambda p: sent_b.append(p)):
+            self.assertEqual(c3b.start_smart_full_calibration(), "real_lan")
+            for _ in range(4):
+                self.assertEqual(c3b.start_smart_full_calibration(), "busy")
+        self.assertEqual(len(sent_b), 1)
+        self.assertEqual(sent_b[0]["type"], "AUTO_CALIB_REQ")
+        c3b._clear_calib_pending()
+
+        # Kich ban 5: 1 may cam 1 bo Alice le
+        c5 = HermexSessionController()
+        c5.set_role("Alice")
+        c5.set_hw_mode("real", "COM5")
+        errs5 = []
+        c5.error_emitted.connect(errs5.append)
+        self.assertEqual(c5.start_smart_full_calibration(), "real_single_alice")
+        self.assertTrue(errs5)
+
+        # Kich ban 6: 2 may lech che do (real vs virtual)
+        c6 = HermexSessionController()
+        c6.set_role("Alice")
+        c6.set_hw_mode("real", "COM5")
+        c6.peer_info = {"hw_mode": "virtual"}
+        errs6 = []
+        c6.error_emitted.connect(errs6.append)
+        with mock.patch.object(c6, "is_connected", return_value=True):
+            self.assertEqual(c6.start_smart_full_calibration(), "mismatch")
+        self.assertTrue(any("lệch chế độ" in e for e in errs6))
+
+        # 3. Kich ban 4: 1 may cam CA 2 mach ESP32 that Alice + Bob -> tu ghep doi noi bo
+        fd, settings_tmp = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        try:
+            win = MainWindow(initial_role="alice", settings_path=settings_tmp, initial_mode="learn")
+            win.ctrl.set_hw_mode("real", "COM5")
+            win._detected_alice_port = "COM5"
+            win._detected_bob_port = "COM6"
+            with mock.patch.object(win, "start_local_dual_real_sandbox") as m_dual:
+                from hermex.ui.click_guard import reset_guards
+                reset_guards()
+                win._run_quick_env_calib()
+                self.assertEqual(m_dual.call_count, 1)
+                m_dual.assert_called_with(on_connected_action="smart_calib")
+
+            # 4. CalibrationWizardDialog gon 2 tab + co nut btn_auto_all + ten nut <= 22 ky tu
+            dlg = CalibrationWizardDialog(win.ctrl, win)
+            self.assertEqual(dlg._tabs.count(), 2)
+            self.assertTrue(hasattr(dlg, "btn_auto_all"))
+            for b in dlg.findChildren(QPushButton):
+                txt = b.text().replace("&&", "&")
+                self.assertLessEqual(len(txt), 22, f"Ten nut dialog qua dai: {txt!r}")
+            dlg.close()
+            win.close()
+        finally:
+            if os.path.isfile(settings_tmp):
+                os.remove(settings_tmp)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

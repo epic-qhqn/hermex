@@ -803,7 +803,8 @@ class HardwareSessionWorker(QThread):
                 if kind == "alice":
                     _, r_idx, angle, settle_s = task
                     board.send_alice_angle(angle, settle_s=settle_s)
-                    self.alice_angle_done.emit(r_idx)
+                    if r_idx >= 0:
+                        self.alice_angle_done.emit(r_idx)
                 elif kind == "alice_laser":
                     _, r_idx, pwm, settle_s = task
                     actual = board.set_alice_laser(pwm)
