@@ -2,7 +2,7 @@
 import os
 from typing import Optional
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -34,6 +34,22 @@ from .pixel_sprites import get_icon
 from .ux_tour import SpotlightTourOverlay
 
 
+class _BackgroundCall(QThread):
+    """Chay 1 ham cham (arduino-cli, PowerShell, Serial) ngoai luong giao dien."""
+
+    result = pyqtSignal(object)
+
+    def __init__(self, fn, parent=None):
+        super().__init__(parent)
+        self._fn = fn
+
+    def run(self):
+        try:
+            self.result.emit(self._fn())
+        except Exception as exc:  # noqa: BLE001
+            self.result.emit(exc)
+
+
 class Esp32FlasherDialog(QDialog):
     """Cua so 2 tab vuong vuc 0px: Nap Firmware Alice/Bob (tu .ino goc) + Quan ly Driver USB."""
 
@@ -47,6 +63,8 @@ class Esp32FlasherDialog(QDialog):
         self._selftest_worker: Optional[BoardSelfTestWorker] = None
 
         self._tour: Optional[SpotlightTourOverlay] = None
+        self._scan_worker: Optional[_BackgroundCall] = None
+        self._verify_worker: Optional[_BackgroundCall] = None
         self.setWindowTitle("Cài mạch ESP32")
         self.resize(780, 620)
         self._build_ui()
@@ -298,7 +316,26 @@ class Esp32FlasherDialog(QDialog):
 
     def _refresh_all(self):
         self._select_role(self._role)
-        tc = inspect_flash_toolchain()
+        if self._scan_worker is not None and self._scan_worker.isRunning():
+            return
+        self.tool_status_lbl.setText("Đang tìm mạch và công cụ cài...")
+        self._set_busy(True)
+        w = _BackgroundCall(lambda: (inspect_flash_toolchain(), scan_usb_serial_devices()), self)
+        self._scan_worker = w
+        w.result.connect(self._on_scan_done)
+        w.start()
+
+    def _on_scan_done(self, result):
+        busy = any(
+            t is not None and t.isRunning()
+            for t in (self._setup_worker, self._flash_worker, self._selftest_worker)
+        )
+        if not busy:
+            self._set_busy(False)
+        if isinstance(result, Exception):
+            self.tool_status_lbl.setText(f"Không kiểm tra được công cụ: {result}")
+            return
+        tc, scan = result
         cli_txt = "Có sẵn" if tc["arduino_cli_ok"] else "Chưa cài"
         core_txt = "Có" if tc["esp32_core_ok"] else "Chưa"
         lib_txt = "Có" if tc["servo_lib_ok"] else "Chưa"
@@ -309,7 +346,6 @@ class Esp32FlasherDialog(QDialog):
         ready_cli = tc["arduino_cli_ok"] and tc["esp32_core_ok"] and tc["servo_lib_ok"]
         self.btn_setup_tools.setText("Cập nhật công cụ" if ready_cli else "Tải công cụ cài")
 
-        scan = scan_usb_serial_devices()
         self.native_note_lbl.setText(scan["native_usb_note"])
         self.com_combo.clear()
         lines = []
@@ -381,7 +417,18 @@ class Esp32FlasherDialog(QDialog):
         if not port:
             self.log_box.appendPlainText("Chưa có cổng COM để kiểm tra.")
             return
-        res = verify_esp32_after_flash(port, self._role)
+        self._set_busy(True)
+        self.log_box.appendPlainText(f"[Kiểm tra {port}] Đang chờ mạch trả lời...")
+        role = self._role
+        w = _BackgroundCall(lambda: verify_esp32_after_flash(port, role), self)
+        self._verify_worker = w
+        w.result.connect(lambda res: self._on_verify_done(port, res))
+        w.start()
+
+    def _on_verify_done(self, port: str, res):
+        self._set_busy(False)
+        if isinstance(res, Exception):
+            res = {"ok": False, "message": str(res)}
         self.log_box.appendPlainText(f"[Kiểm tra {port}] {res['message']}")
         SFX.play("green_ok" if res["ok"] else "yellow_warn")
 
@@ -466,6 +513,11 @@ class Esp32FlasherDialog(QDialog):
         super().resizeEvent(event)
         if self._tour is not None and self._tour.isVisible():
             self._tour.sync_geometry()
+
+    def done(self, result: int):
+        if self._selftest_worker is not None and self._selftest_worker.isRunning():
+            self._selftest_worker.request_stop()
+        super().done(result)
 
     def closeEvent(self, event):
         if self._selftest_worker is not None and self._selftest_worker.isRunning():
