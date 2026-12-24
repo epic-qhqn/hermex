@@ -1,11 +1,56 @@
 """He thong mau sac 2 tong Alice/Bob & giao dien vuong vuc sac net ban goc cua Hermex."""
+import re
 import time
+from typing import Optional
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import QWidget
 
 ROLE_BG = {"Alice": "#B00E37", "Bob": "#1F2FBF"}
+
+FONT_SCALES = {"small": 0.90, "medium": 1.00, "large": 1.15}
+_ACTIVE_FONT_SCALE_KEY = "medium"
+
+
+def get_font_scale_key() -> str:
+    return _ACTIVE_FONT_SCALE_KEY
+
+
+def get_font_scale() -> float:
+    return FONT_SCALES.get(_ACTIVE_FONT_SCALE_KEY, 1.0)
+
+
+def set_font_scale_key(key: str) -> float:
+    global _ACTIVE_FONT_SCALE_KEY
+    _ACTIVE_FONT_SCALE_KEY = key if key in FONT_SCALES else "medium"
+    return FONT_SCALES[_ACTIVE_FONT_SCALE_KEY]
+
+
+def fs(base_px: float) -> str:
+    """Tra ve chuoi CSS font-size (px) da nhan theo he so co chu nguoi dung chon."""
+    val = round(float(base_px) * get_font_scale(), 1)
+    return f"{val:g}px"
+
+
+def fpt(base_pt: float) -> int:
+    """Tra ve co chu QFont (pt) da nhan theo he so co chu nguoi dung chon."""
+    return max(7, int(round(float(base_pt) * get_font_scale())))
+
+
+def build_hermex_qss(scale_key: Optional[str] = None) -> str:
+    """Tra ve HERMEX_SHARP_QSS da scale toan bo font-size px theo he so co chu."""
+    if scale_key is not None:
+        set_font_scale_key(scale_key)
+    factor = get_font_scale()
+    if abs(factor - 1.0) < 0.001:
+        return HERMEX_SHARP_QSS
+
+    def _repl(m: re.Match) -> str:
+        val = float(m.group(1))
+        return f"font-size: {round(val * factor, 1):g}px"
+
+    return re.sub(r"font-size:\s*([0-9]+(?:\.[0-9]+)?)px", _repl, HERMEX_SHARP_QSS)
 
 HERMEX_SHARP_QSS = """
 QMainWindow {

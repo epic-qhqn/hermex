@@ -1,4 +1,5 @@
 """Hop thoai Nap Firmware ESP32-C3 truc tiep & Cai Driver USB 1 cham (Single Source of Truth tu firmware/)."""
+import atexit
 import os
 from typing import Optional
 
@@ -48,6 +49,40 @@ class _BackgroundCall(QThread):
             self.result.emit(self._fn())
         except Exception as exc:  # noqa: BLE001
             self.result.emit(exc)
+
+
+_ORPHAN_WORKERS: list = []
+
+
+def _detach_worker(w: Optional[QThread]) -> None:
+    """Tach worker nen khi dong dialog de khong bi abort 'QThread: Destroyed while running'."""
+    if w is None or not w.isRunning():
+        return
+    try:
+        if hasattr(w, "result"):
+            w.result.disconnect()
+    except TypeError:
+        pass
+    w.setParent(None)
+    _ORPHAN_WORKERS.append(w)
+
+    def _cleanup(_w=w):
+        if _w in _ORPHAN_WORKERS:
+            _ORPHAN_WORKERS.remove(_w)
+        _w.deleteLater()
+
+    w.finished.connect(_cleanup)
+
+
+def _wait_orphan_workers() -> None:
+    """Cho cac luong quet nen hoan tat truoc khi Python thoat de tranh Qt abort."""
+    for w in list(_ORPHAN_WORKERS):
+        if w is not None and w.isRunning():
+            w.wait(8000)
+    _ORPHAN_WORKERS.clear()
+
+
+atexit.register(_wait_orphan_workers)
 
 
 class Esp32FlasherDialog(QDialog):
@@ -517,12 +552,20 @@ class Esp32FlasherDialog(QDialog):
     def done(self, result: int):
         if self._selftest_worker is not None and self._selftest_worker.isRunning():
             self._selftest_worker.request_stop()
+        _detach_worker(self._scan_worker)
+        _detach_worker(self._verify_worker)
+        self._scan_worker = None
+        self._verify_worker = None
         super().done(result)
 
     def closeEvent(self, event):
         if self._selftest_worker is not None and self._selftest_worker.isRunning():
             self._selftest_worker.request_stop()
             self._selftest_worker.wait(1500)
+        _detach_worker(self._scan_worker)
+        _detach_worker(self._verify_worker)
+        self._scan_worker = None
+        self._verify_worker = None
         for w in (self._setup_worker, self._flash_worker, self._drv_worker):
             if w is not None and w.isRunning():
                 w.wait(1500)

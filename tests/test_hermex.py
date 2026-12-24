@@ -1538,6 +1538,217 @@ class TestRealBoardFixes(unittest.TestCase):
             self.assertEqual(bases, bob.bob_bases)
         bob._finish_task()
 
+    def test_21_simulation_ux_guidance_and_game_polish(self):
+        from PyQt6.QtCore import Qt
+        from hermex.ui.click_guard import reset_guards
+
+        fd, settings_tmp = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        try:
+            reset_guards()
+            win = MainWindow(initial_role="alice", settings_path=settings_tmp, initial_mode="learn")
+            win.resize(1280, 720)
+            win.show()
+            QCoreApplication.processEvents()
+
+            # 1. Phan tach ro 1 may vs 2 may trong Sidebar; chuyen Mach ESP32 tu mo 2 may
+            self.assertEqual(win._link_mode, "solo")
+            self.assertFalse(win.solo_info_box.isHidden())
+            self.assertTrue(win.lan_connect_box.isHidden())
+            win.btn_link_lan.click()
+            QCoreApplication.processEvents()
+            self.assertEqual(win._link_mode, "lan")
+            self.assertFalse(win.lan_connect_box.isHidden())
+            self.assertTrue(win.solo_info_box.isHidden())
+            win._set_hw_mode("real")
+            QCoreApplication.processEvents()
+            self.assertFalse(win.btn_link_solo.isEnabled())
+            self.assertEqual(win._link_mode, "lan")
+            win._set_hw_mode("virtual")
+            QCoreApplication.processEvents()
+            self.assertTrue(win.btn_link_solo.isEnabled())
+            win.btn_link_solo.click()
+            QCoreApplication.processEvents()
+
+            # 2. ContextCoachBar tren ca 3 tab + Bo qua / nut '?' mo lai
+            self.assertFalse(win.bench_coach.isHidden())
+            win.bench_coach.btn_dismiss.click()
+            QCoreApplication.processEvents()
+            self.assertTrue(win._coach_dismissed)
+            self.assertTrue(win.bench_coach.isHidden())
+            self.assertTrue(win.pixel_game.coach_bar.isHidden())
+            self.assertTrue(win.chat_panel.coach_bar.isHidden())
+            win.btn_help_tour.click()
+            QCoreApplication.processEvents()
+            self.assertFalse(win._coach_dismissed)
+            self.assertFalse(win.bench_coach.isHidden())
+            if win._tour is not None:
+                win._tour.btn_skip.click()
+
+            # 3. Solo sandbox: ca 2 vong kinh Alice & Bob cung xoay + khong bao mo khoa som + auto-reply chat
+            seen_angles = []
+            win.start_solo_sandbox()
+            self.assertTrue(_pump_until(lambda: win.ctrl.is_connected(), timeout_s=5.0))
+            self.assertIsNotNone(win._solo_peer)
+            win.ctrl.angle_updated.connect(lambda r, a: seen_angles.append((r, a)))
+            win._solo_peer.angle_updated.connect(lambda r, a: seen_angles.append((r, a)))
+            win.ctrl.angle_updated.emit("Alice", 0)
+            win._solo_peer.angle_updated.emit("Bob", 45)
+            QCoreApplication.processEvents()
+            self.assertEqual(win.bench_2d._target_alice_deg, 0.0)
+            self.assertEqual(win.bench_2d._target_bob_deg, 45.0)
+
+            # Banner khong bao DA MO KHOA khi dang gom khoa chua du bit
+            win.ctrl.session_key_bits = []
+            win.ctrl._fill_origin = True
+            win._on_channel_result({"status": "GREEN", "qber": 2.0, "mean_l": 0.94, "title": "Kenh sach"})
+            self.assertNotIn("ĐÃ MỞ KHÓA", win.status_banner.text())
+            self.assertTrue(win.btn_goto_chat.isHidden())
+            win.ctrl._fill_origin = False
+
+            # Nhan tin 1 may tu phan hoi that tu _solo_peer
+            got_in = []
+            win.ctrl.chat_message.connect(lambda info: got_in.append(info) if info.get("direction") == "in" else None)
+            win.tabs.setCurrentIndex(2)
+            win.chat_panel.input_edit.setText("Chao ban!")
+            win.chat_panel._send_current_text()
+            self.assertTrue(_pump_until(lambda: len(got_in) >= 1, timeout_s=4.0))
+            self.assertIn("tin thường", got_in[0]["text"])
+
+            # 4. PixelGameWidget: coach_bar, def_report co chuan 15%/78%, H2 label, phim A/D/Space & NoFocus
+            win.tabs.setCurrentIndex(1)
+            pg = win.pixel_game
+            pg._select_game_mode("defender")
+            self.assertEqual(pg.btn_plus.focusPolicy(), Qt.FocusPolicy.NoFocus)
+            self.assertEqual(pg.btn_cross.focusPolicy(), Qt.FocusPolicy.NoFocus)
+            self.assertEqual(pg.btn_slow.focusPolicy(), Qt.FocusPolicy.NoFocus)
+            pg.start_defender_stage()
+            self.assertTrue(pg.handle_key(Qt.Key.Key_D))
+            self.assertEqual(pg.arena.bob_basis, "x")
+            self.assertTrue(pg.handle_key(Qt.Key.Key_A))
+            self.assertEqual(pg.arena.bob_basis, "+")
+            pg._enter_defender_stamp()
+            self.assertIn("15%", pg.def_report.text())
+            self.assertIn("78%", pg.def_report.text())
+            self.assertTrue(pg.handle_key(Qt.Key.Key_1))
+            self.assertEqual(pg._phase, "done")
+            pg._select_game_mode("hw")
+            pg._set_hw_sub("h2")
+            pg.h2_sim_slider.setValue(30)
+            self.assertIn("30°", pg.h2_slider_lbl.text())
+
+            # 5. Responsive 4 ty le man hinh
+            for w_sz, h_sz in ((1024, 768), (1280, 720), (1366, 768), (1920, 1080)):
+                win.resize(w_sz, h_sz)
+                for tab_i in range(3):
+                    win.tabs.setCurrentIndex(tab_i)
+                    QCoreApplication.processEvents()
+                    self.assertGreater(win.tabs.width(), 500)
+            win.close()
+        finally:
+            if os.path.isfile(settings_tmp):
+                os.remove(settings_tmp)
+
+    def test_22_story_reset_font_scale_and_endless_game(self):
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtWidgets import QPushButton
+        from unittest import mock
+        from hermex.ui.click_guard import reset_guards
+        from hermex.ui.help_coach import StoryIntroDialog
+        from hermex.ui.theme import build_hermex_qss, get_font_scale_key, set_font_scale_key
+
+        # 1. StoryIntroDialog co checkbox 'Khong hien lai lan sau' mac dinh False
+        sd = StoryIntroDialog()
+        self.assertFalse(sd.chk_dont_show.isChecked())
+        self.assertFalse(sd.dont_show_again)
+        sd.chk_dont_show.setChecked(True)
+        self.assertTrue(sd.dont_show_again)
+        sd.close()
+
+        # 2. He thong co chu toan cuc (small / medium / large)
+        q_small = build_hermex_qss("small")
+        self.assertEqual(get_font_scale_key(), "small")
+        q_large = build_hermex_qss("large")
+        self.assertEqual(get_font_scale_key(), "large")
+        self.assertNotEqual(q_small, q_large)
+        set_font_scale_key("medium")
+
+        fd, settings_tmp = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        try:
+            reset_guards()
+            win = MainWindow(initial_role="alice", settings_path=settings_tmp, initial_mode="learn")
+            win.resize(1280, 720)
+            win.show()
+            QCoreApplication.processEvents()
+
+            # Doi co chu sang Lon & xac nhan luu/responsive + nut <= 18 ky tu
+            win._set_font_scale("large")
+            self.assertEqual(win._font_scale, "large")
+            self.assertTrue(win.act_font_large.isChecked())
+            for w_sz, h_sz in ((1024, 768), (1280, 720), (1366, 768), (1920, 1080)):
+                win.resize(w_sz, h_sz)
+                for tab_i in range(3):
+                    win.tabs.setCurrentIndex(tab_i)
+                    QCoreApplication.processEvents()
+                    self.assertGreater(win.tabs.width(), 500)
+
+            quick_phrases = {"Xin chào từ trạm lượng tử!", "Mật khẩu Lab: 2026", "BB84 chống nghe lén!"}
+            for b in win.findChildren(QPushButton):
+                txt = b.text().replace("&&", "&")
+                if txt in quick_phrases:
+                    continue
+                self.assertLessEqual(len(txt), 18, f"Ten nut qua dai: {txt!r}")
+
+            # Reset huong dan: dat lai co _story_seen/_tour_seen/_game_tour_seen/_coach_dismissed
+            win._story_seen = True
+            win._tour_seen = True
+            win._coach_dismissed = True
+            with mock.patch.object(win, "open_story_intro", return_value=0) as m_open:
+                win._reset_onboarding_cache()
+                self.assertEqual(m_open.call_count, 1)
+            self.assertFalse(win._story_seen)
+            self.assertFalse(win._tour_seen)
+            self.assertFalse(win._coach_dismissed)
+
+            # 3. Game Phuong an B: Che do Sinh ton + Wave 2 + Quet Eve [E] + Top 3 high score
+            win.tabs.setCurrentIndex(1)
+            pg = win.pixel_game
+            pg._select_game_mode("defender")
+            pg._set_defender_submode("endless")
+            pg.start_defender_stage()
+            pg.set_bob_basis("+")
+            for _ in range(8):
+                pg._on_photon_hit("+", 0)
+            self.assertEqual(pg._wave, 2)
+            pg.trigger_eve_sneak()
+            self.assertTrue(pg._eve_sneak_active)
+            sc_before = pg._score
+            self.assertTrue(pg.handle_key(Qt.Key.Key_E))
+            self.assertFalse(pg._eve_sneak_active)
+            self.assertEqual(pg._score, sc_before + 120)
+            pg._end_endless_run("Test xong")
+            self.assertTrue(len(win._game_high_scores) >= 1)
+            self.assertEqual(win._game_high_scores[0]["score"], pg._score)
+
+            # 4. Lam Eve: Ban do nhiet + 3 nhiem vu trinh sat
+            pg._select_game_mode("spy")
+            for val in (0, 450, 225):
+                pg.spy_slider.setValue(val)
+                reset_guards()
+                pg.run_spy_attempt()
+            self.assertEqual(len(pg._spy_missions), 3)
+            self.assertEqual(len(pg.arena.spy_tried), 3)
+            self.assertIn("✓", pg.spy_missions_lbl.text())
+
+            # Khoi phuc medium de khong anh huong test khac
+            win._set_font_scale("medium")
+            win.close()
+        finally:
+            set_font_scale_key("medium")
+            if os.path.isfile(settings_tmp):
+                os.remove(settings_tmp)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

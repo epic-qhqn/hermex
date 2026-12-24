@@ -4,14 +4,15 @@
 **HERMEX** là hệ thống quang - điện tử để bàn (chi phí linh kiện < 1.000.000đ) mô phỏng giao thức phân phối khóa lượng tử **BB84** bằng ánh sáng phân cực thật, phục vụ giáo dục STEM và thực nghiệm bảo mật tầm gần giữa 2 máy tính qua LAN.
 - **Trạm phát (Alice · Hộp DT-7009C #1 · Adapter 5V 2A)**: ESP32-C3 Super Mini điều khiển Servo `MG996R` (`GPIO 4`) xoay phim phân cực 4 góc BB84 (`+`: `0°`=0, `90°`=1; `×`: `45°`=0, `135°`=1) và đóng/cắt/PWM Laser đỏ `MXD1230` (650 nm, 5 mW, DC 3-5V, < 40 mA) qua NPN `S8050` (`E-B-C`) + trở `R1 10Ω` tại `GPIO 3` (LEDC **`500 Hz`**, 8-bit `0-255`, mặc định **`PWM = 5/255`**, watchdog mặc định **`300 s`**; ánh xạ hiển thị 2D `0->0%`, `5->50%`, `255->100%`).
 - **Trạm thu (Bob · Hộp DT-7009C #2 · Adapter 5V 1A + 2000µF)**: ESP32-C3 xoay Servo `MG996R` (`GPIO 4`, bước mềm `4°/20 ms`) chọn cơ sở `+` (`0°`) hoặc `×` (`45°`) và đọc module `LM393` (`AO` -> `GPIO 1`, ADC 12-bit, `ADC_11db`).
-- **Trạng thái ổn định hiện tại (đã vượt 18/18 bài test tích hợp trong `tests/test_hermex.py`)**:
+- **Trạng thái ổn định hiện tại (đã vượt 22/22 bài test tích hợp trong `tests/test_hermex.py`)**:
   1. **Tự hiệu chuẩn môi trường thật trước khi hiển thị ngưỡng**: Mới mở app luôn ẩn ngưỡng số cứng (`15% / 78%`), bắt buộc đo `ADC_dark` + 4 cặp góc `0°/90°/45°/135°` qua cùng 1 đường ống 2D cho cả Mạch thật và Mô phỏng để suy ra `(t_q, t_l, t_block, optimal_wait_ms)` phù hợp căn phòng.
   2. **Tách bạch 3 trạng thái bằng QBER + độ sáng $L$**: **Đèn Xanh** (an toàn), **Đèn Vàng** (vật cản che tia, không báo nhầm Eve), **Đèn Đỏ** (bất thường phân cực - bắt gọn cả góc điểm mù $22,5^\circ$ khi QBER thấp nhưng $L \approx 73\% < t_l$).
   3. **Mật mã khép kín**: Sifting -> Kiểm tra mẫu -> Sửa lỗi Parity -> Băm **SHA-256** -> Mã hóa **AES-256-GCM** cho tin nhắn và tệp tin.
-  4. **Trải nghiệm STEM & Tiện ích 1 chạm**: Game Pixel Art 3 chế độ độc lập, Mini-Lab lượng tử 5 tab, Trình diễn AES-256-GCM 3 chặng (kèm thử ảnh mẫu), âm thanh 8-bit offline, phát Wi-Fi nội bộ 1 chạm (WinRT), và Nạp Firmware + Driver ESP32-C3 trực tiếp từ app.
+  4. **Trải nghiệm STEM & Tiện ích 1 chạm**: Game Pixel Art nâng cấp Phương án B (`5 Màn` + `Sinh tồn` có Timer, Hạt nhiễu Eve, `Quét Eve! [E]`, Bão ánh sáng, Top 3 kỷ lục; `Làm Eve` có Bản đồ nhiệt `0°..90°` + 3 nhiệm vụ trinh sát; `Mạch thật` H1/H2), Mini-Lab lượng tử 5 tab, Trình diễn AES-256-GCM 3 chặng (kèm thử ảnh mẫu), âm thanh 8-bit offline, phát Wi-Fi nội bộ 1 chạm (WinRT), và Nạp Firmware + Driver ESP32-C3 trực tiếp từ app.
   5. **Kết nối ESP32-C3 ổn định & Điều khiển Laser trực tiếp**: Dùng `open_serial_no_reset()` (`dtr=False, rts=False`) để không reset USB-CDC khi mở cổng; gửi `WD:0` khi bật Laser thủ công và `WD:300` khi tắt; thanh trượt PWM `0-255` live (`sliderReleased` gửi ngay `L:<pwm>`).
   6. **Tự nhận diện vai trò Alice/Bob chống xung đột & Giao diện Nâng cao 3 tab**: Cắm 1 mạch khi đang nhàn rỗi sẽ tự chuyển sang đúng vai Alice/Bob; cắm đồng thời 2 mạch trên 1 máy sẽ giữ nguyên vai hiện tại và hiển thị cả 2 cổng COM. Chế độ Nâng cao (`lab_params_box`) được tổ chức gọn thành 3 tab (`Phiên`, `Tia & Lỗi`, `Ghi & Ảo`).
   7. **Tối ưu Firmware ESP32-C3 v2.0 Zero-Heap**: Cả 2 bo dùng `delay(1)` nhường CPU tiết kiệm điện khi nhàn rỗi (độ trễ phản hồi `<= 1 ms`), gộp lệnh PWM trùng và chống spam lệnh Servo (`< 80 ms` phạt nhiệt).
+  8. **Mô phỏng 1 máy / 2 máy rõ ràng, Hướng dẫn ngữ cảnh & Cỡ chữ toàn cục**: Khối 2 tách riêng `1 máy` (tự đóng vai kia, 2 vòng kính 2D cùng xoay, chat AES 2 chiều tự phản hồi) và `2 máy` (hướng dẫn 3 bước theo vai Alice/Bob + PIN 6 số). Tích hợp `ContextCoachBar` + `SpotlightTourOverlay` tự cuộn (luôn có `Bỏ qua`), `StoryIntroDialog` có checkbox `"Không hiện lại lần sau"` (mặc định tắt) + nút **`Đặt lại hướng dẫn`**, và menu **`Cài đặt -> Cỡ chữ`** (`Nhỏ / Vừa / Lớn` qua `theme.py: fs/fpt/build_hermex_qss`) áp dụng live toàn app.
 
 ## 2. Cấu trúc thư mục chuẩn công nghiệp & Nguồn sự thật duy nhất (Single Source of Truth)
 Repo áp dụng chuẩn **Python `src`-layout** kết hợp phân tách rõ Embedded / Hardware / Experiments / Web / Legacy. Khi thêm file mới, bắt buộc đặt đúng vị trí quy định:
@@ -113,7 +114,21 @@ hermex/
 - Hiệu chuẩn 2 trạm đo nền tối khi Laser Alice tắt trước, rồi mới quét 4 cặp góc.
 - Thông số chờ (`alice_settle_ms`, `laser_settle_ms`, `wait_ms`) lấy từ `core/latency.py`; số đã đo hoặc chỉnh tay được ưu tiên hơn gợi ý theo ánh sáng.
 
-## 5. Kiến trúc Teardown 3D (đúc kết từ `elvarofficial/teardown`)
+## 5. Quy tắc cập nhật AGENTS.md & Sổ tay phòng lỗi lặp lại (Bắt buộc cho mọi Agent)
+> **Luật sống**: Mỗi khi dự án có quy tắc mới, đổi phần cứng/kiến trúc, hoặc **phát hiện và sửa một lỗi thực tế**, bắt buộc ghi thẳng vào `AGENTS.md` ngay trong cùng commit trước khi push để mọi AI agent và dev kế nhiệm đọc được và tuyệt đối không lặp lại lỗi cũ.
+
+### Sổ tay 9 lỗi đã sửa cần phòng tránh vĩnh viễn
+1. **Serial ESP32-C3 tự reset USB-CDC & tranh chấp cổng COM**: Luôn mở cổng qua `open_serial_no_reset()` (`dtr=False, rts=False`); mỗi cổng COM chỉ 1 luồng giữ (`SyncESP32Board` tự khóa).
+2. **Lỗi `QThread: Destroyed while thread '' is still running`**: Mọi dialog có luồng nền phải dừng/tách worker trong cả `done()` và `closeEvent()`, không chỉ `closeEvent()`. Với luồng quét nền dài (như `_scan_worker` / `_verify_worker` trong `firmware_dialog.py`), dùng `_detach_worker` + `_ORPHAN_WORKERS` kèm `atexit.register(_wait_orphan_workers)` để tiến trình thoát sạch `EXIT=0`.
+3. **Giật/đơ giao diện do gọi I/O nặng trên UI thread**: Tuyệt đối không gọi `arduino-cli`, PowerShell hay Serial trực tiếp trên luồng giao diện.
+4. **Banner `"ĐÃ MỞ KHÓA"` hiện sớm khi đang gom khóa nhiều lượt**: Trong `_on_channel_result(GREEN)`, nếu `not session_key_bits` và `self.ctrl._fill_origin`, chỉ hiện `"KÊNH SẠCH · GOM KHÓA"` và ẩn `btn_goto_chat`; chỉ chuyển `"AN TOÀN · ĐÃ MỞ KHÓA"` trong `_on_key_state_changed(active=True)`.
+5. **Vòng kính máy kia đứng im trên Sa bàn 2D ở chế độ 1 máy**: Trong `start_solo_sandbox()`, bắt buộc nối `peer.angle_updated.connect(self._on_angle_updated)` và gọi `sp.blockSignals(True)` khi `_stop_solo_peer()`. Khi đổi `2 máy -> 1 máy` lúc đang chờ kết nối, phải dừng `_broadcaster` và `disconnect_lan()` để `lan_chip` về `"Sẵn sàng"`.
+6. **Nút bấm game nuốt phím `Space` / `A` / `D` / `E`**: Mọi nút điều khiển chơi trong `PixelGameWidget` phải đặt `Qt.FocusPolicy.NoFocus`.
+7. **Tràn ngang ở màn `1024x768` khi bật `Cỡ chữ: Lớn`**: Mọi nhãn câu dài trong Dock/Coach (`def_goal`, `def_report`, `ContextCoachBar`, `spy_missions_lbl`) bắt buộc bật `setWordWrap(True)`, `ContextCoachBar` dùng `setMaximumHeight(72)`, và tên mọi `QPushButton` trong `MainWindow` / `StoryIntroDialog` giữ `<= 18` ký tự.
+8. **Cache onboarding trong `Hermex_settings.json` làm mất Câu chuyện dẫn đầu**: Không commit `src/hermex/Hermex_settings.json` mang cờ `_story_seen: true` của máy dev. Trong `StoryIntroDialog`, giữ checkbox `"Không hiện lại lần sau"` mặc định **tắt**, chỉ lưu `_story_seen = True` khi user tự tick; giữ nút `Cài đặt -> Đặt lại hướng dẫn`.
+9. **Dấu gạch dài & linh kiện cũ**: Tuyệt đối cấm `U+2014` / `U+2013` trên toàn bộ mã nguồn hoạt động (`src/hermex/`, `firmware/`, `scripts/`, `tests/`) và `AGENTS.md`; cấm để sót tên transistor NPN đời cũ hay giá trị trở hạn dòng laser cũ (phần cứng chốt: `S8050 E-B-C`, `R1 10Ω`, `MXD1230`, PWM `500 Hz`).
+
+## 6. Kiến trúc Teardown 3D (đúc kết từ `elvarofficial/teardown`)
 Hệ thống tháo lắp 3D được tách module độc lập tại `src/hermex/ui/teardown/` + `src/hermex/assets/hermex_teardown_config.json`, giữ nguyên pipeline **1-pass VBO trên VRAM** của `optical_bench_3d.py` (không FBO, không bloom/GTAO, không cấp phát lại VBO mỗi khung hình):
 - **Tách 4 lớp rõ ràng**:
   1. `model_registry.py` + `hermex_teardown_config.json`: nguồn dữ liệu duy nhất về tầng tháo (`layer: 1..4`), `explode_overrides` (31 chi tiết cơ khí **0 va chạm**, khoảng hở an toàn `>= 4 mm`, Alice/Bob đối xứng), danh sách ẩn `cutaway` / mờ `xray`, mô tả `layer_descriptions`, camera từng cụm, nhãn chỉ dẫn và kịch bản `tour_steps`. Tự tính `bbox`, tâm cụm và camera dự phòng nếu thiếu config.
@@ -124,14 +139,14 @@ Hệ thống tháo lắp 3D được tách module độc lập tại `src/hermex
 - **Đổi model 3D mới không cần sửa code Python**: chỉ cần thay `src/hermex/assets/hermex_model_3d.json` và (tùy chọn) cập nhật `hermex_teardown_config.json`; mọi cụm/chi tiết mới sẽ tự động sinh danh sách cụm, tầng tháo mặc định, camera theo `bbox` và chú thích.
 - **Nguyên tắc giữ nguyên từ `teardown`**: một nguồn số liệu thật điều khiển cả hình học lẫn nhãn; luôn cô lập và mở vỏ phần đang hoạt động; camera mượt & rõ cơ cấu; 1 màu nhấn duy nhất (`#00E5A8` khi cô lập, `#FFD43B` khi tổng thể); dừng toàn bộ `QTimer` trong `hideEvent()`/`closeEvent()`.
 
-## 6. Gợi mở phát triển thêm cho Dev & AI Agents kế nhiệm
+## 7. Gợi mở phát triển thêm cho Dev & AI Agents kế nhiệm
 Các hướng mở rộng an toàn có thể phát triển tiếp mà không phá vỡ lõi hiện tại:
 - **Chẩn đoán căn chỉnh tia laser thực địa**: Bổ sung màn hình hướng dẫn căn chỉnh 2 vít Yaw/Pitch dựa trên đường cong `LiveLdrSparkline` khi góc sáng chưa đạt tương phản tối thiểu.
 - **Nhật ký thí nghiệm lớp học (STEM Lab Report)**: Xuất báo cáo HTML/PDF nhẹ (dùng `QPainter` hoặc HTML thuần, không thêm thư viện nặng) gồm ảnh chụp đồ thị Sifting, QBER, độ sáng $L$ và kết luận cho nhóm học sinh nộp bài thực hành.
 - **Mở rộng chế độ Game & Thử thách**: Thêm màn mô phỏng nhiễu ánh sáng đèn sân khấu động hoặc chế độ thi đấu LAN 2 máy (1 máy làm Alice/Bob, máy kia điều chỉnh góc Eve thời gian thực trong `Đổi vai làm Eve`).
 - **Tối ưu phần cứng ESP32-C3**: Bổ sung lệnh kiểm tra phiên bản firmware (`VER\n`) nếu cập nhật đồng bộ cả `firmware/*.ino` và `firmware_manifest.json`.
 
-## 7. Lệnh chạy nhanh & Checklist trước khi kết thúc
+## 8. Lệnh chạy nhanh & Checklist trước khi kết thúc
 - **Chạy ứng dụng**: `py -3.14 main.py --role alice` và `--role bob` (hoặc `python -m hermex --role alice`, `run.bat`).
 - **Kiểm thử bắt buộc sau mọi thay đổi**: `py -3.14 tests/test_hermex.py` (phải đạt 100% OK, bao gồm test 0 dấu gạch dài, hiệu chuẩn 3 môi trường x 5 kịch bản, Teardown 3D 0 va chạm và Responsive 4 tỷ lệ màn hình).
 - **Dọn dẹp**: Xóa toàn bộ `__pycache__`, `.pyc`, `data/crash.log`, file tạm trước khi commit & push.

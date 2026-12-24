@@ -25,6 +25,7 @@ from ..core.sound_fx import SFX
 from .click_guard import click_ok
 from .pixel_sprites import get_icon, get_sprite
 from .quantum_cards import GAME_QUANTUM_SECRETS
+from .ux_tour import ContextCoachBar
 
 
 @dataclass
@@ -50,6 +51,7 @@ class _PixelPhoton:
     alpha: float = 1.0
     judged: bool = False
     hidden: bool = False
+    eve_glitch: bool = False
     trail: List[Tuple[float, float]] = field(default_factory=list)
 
 
@@ -99,15 +101,15 @@ class _DefenderStage:
 
 
 STAGES: List[_DefenderStage] = [
-    _DefenderStage(1, "Đường sạch", "clean", "GREEN", 6, 0.36, 2.5, 95,
+    _DefenderStage(1, "Đường sạch", "clean", "GREEN", 6, 0.32, 2.5, 95,
                    GAME_QUANTUM_SECRETS["clean"], 1),
-    _DefenderStage(2, "Vật cản", "obstacle", "YELLOW", 5, 0.39, 0.0, 14,
+    _DefenderStage(2, "Vật cản", "obstacle", "YELLOW", 5, 0.34, 0.0, 14,
                    GAME_QUANTUM_SECRETS["obstacle"], 2),
-    _DefenderStage(3, "Eve 45°", "eve_45", "RED", 8, 0.43, 27.0, 50,
+    _DefenderStage(3, "Eve 45°", "eve_45", "RED", 8, 0.37, 27.0, 50,
                    GAME_QUANTUM_SECRETS["eve_45"], 2, True),
-    _DefenderStage(4, "Bẫy 22,5°", "eve_22.5", "RED", 8, 0.46, 10.8, 71,
+    _DefenderStage(4, "Bẫy 22,5°", "eve_22.5", "RED", 8, 0.39, 10.8, 71,
                    GAME_QUANTUM_SECRETS["eve_22.5"], 2, True),
-    _DefenderStage(5, "Bẫy 10°", "eve_10", "RED", 9, 0.48, 3.0, 70,
+    _DefenderStage(5, "Bẫy 10°", "eve_10", "RED", 9, 0.41, 3.0, 70,
                    GAME_QUANTUM_SECRETS["eve_10"], 2, True),
 ]
 
@@ -163,6 +165,13 @@ class PixelArenaCanvas(QWidget):
         # Hieu ung & luat choi
         self.hidden_basis: bool = False
         self.slow_left: float = 0.0
+        self.storm_left: float = 0.0
+        self.time_left: float = 0.0
+        self.time_max: float = 0.0
+        self.eve_steal_count: int = 0
+        self.eve_steal_max: int = 3
+        self.eve_sneak_on: bool = False
+        self.spy_tried: dict = {}  # key=int(round(deg*10)) -> (qber, l_pct)
         self.countdown_text: str = ""
         self.banner_title: str = ""
         self.banner_sub: str = ""
@@ -284,12 +293,12 @@ class PixelArenaCanvas(QWidget):
     def jump_eve(self):
         self._eve_jump_y = -14.0
 
-    def spawn_photon(self, basis: str, angle: int, speed: float = 0.40, bonus: bool = False):
+    def spawn_photon(self, basis: str, angle: int, speed: float = 0.40, bonus: bool = False, eve_glitch: bool = False):
         self.alice_angle = angle
         self._muzzle = 1.0
         # Xuat phat dung mep phai kinh Alice (x_norm=0.28) de khong de len kinh
         self._photons.append(_PixelPhoton(x_norm=0.28, speed=speed, basis=basis, angle=angle, bonus=bonus,
-                                          hidden=self.hidden_basis))
+                                          hidden=self.hidden_basis, eve_glitch=eve_glitch))
         self.update()
 
     def clear_fx(self):
@@ -305,6 +314,9 @@ class PixelArenaCanvas(QWidget):
         self._vig_a = 0.0
         self._muzzle = 0.0
         self.slow_left = 0.0
+        self.storm_left = 0.0
+        self.eve_sneak_on = False
+        self.eve_steal_count = 0
         self.countdown_text = ""
         self.banner_title = ""
         self.banner_sub = ""
@@ -340,6 +352,9 @@ class PixelArenaCanvas(QWidget):
         if self.slow_left > 0.0:
             self.slow_left = max(0.0, self.slow_left - dt)
             dirty = True
+        if self.storm_left > 0.0:
+            self.storm_left = max(0.0, self.storm_left - dt)
+            dirty = True
         edt = dt * (0.45 if self.slow_left > 0.0 else 1.0)
 
         if self.mode == "defender" and not self.paused and self._photons:
@@ -366,8 +381,8 @@ class PixelArenaCanvas(QWidget):
                 if ph.x_norm >= 0.74 and not ph.judged:
                     ph.judged = True
                     matched = (ph.basis == self.bob_basis)
-                    self.photon_reached_bob.emit(ph.basis, ph.angle, ph.bonus)
-                    if not matched:
+                    self.photon_reached_bob.emit("!" if ph.eve_glitch else ph.basis, ph.angle, ph.bonus)
+                    if not matched and not ph.eve_glitch:
                         for vy in (-62.0, 62.0):
                             extras.append(_PixelPhoton(0.74, 0.16, ph.basis, ph.angle, split=True, vy=vy, alpha=0.92))
                     continue  # Tieu bien gon tai tam kinh Bob, khong xuyen qua nguoi Bob!
@@ -867,9 +882,13 @@ class PixelArenaCanvas(QWidget):
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 s2 = gem_half + 3 + 3 * pulse
                 p.drawRect(QRectF(px - s2, py - s2, s2 * 2, s2 * 2))
-            spr = "gem_green" if ph.basis == "+" else "gem_gold"
+            spr = "gem_red" if ph.eve_glitch else ("gem_green" if ph.basis == "+" else "gem_gold")
             p.drawPixmap(int(px - gem_half), int(py - gem_half), get_sprite(spr, scale=gem_scale))
-            reveal = (not ph.hidden) or ph.x_norm >= 0.52 or self.slow_left > 0.0
+            reveal = (not ph.hidden) or ph.x_norm >= 0.40 or self.slow_left > 0.0
+            if ph.eve_glitch and (self._tick_n // 4) % 2 == 0:
+                p.setPen(QPen(QColor("#FF2E55"), 2.5))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRect(QRectF(px - gem_half - 3, py - gem_half - 3, (gem_half + 3) * 2, (gem_half + 3) * 2))
             if reveal:
                 # La ban nho the hien phuong phan cuc cua photon
                 cs = 7.0 * min(k, 1.5)
@@ -879,9 +898,11 @@ class PixelArenaCanvas(QWidget):
                 p.setPen(QPen(QColor("#FFD43B"), 2.0))
                 p.drawLine(QPointF(px - math.sin(rad) * (cs - 1.5), cy2 + math.cos(rad) * (cs - 1.5)),
                            QPointF(px + math.sin(rad) * (cs - 1.5), cy2 - math.cos(rad) * (cs - 1.5)))
-            p.setPen(QColor("#FFD43B" if ph.bonus else "#FFFFFF"))
+            p.setPen(QColor("#FF4D6D" if ph.eve_glitch else ("#FFD43B" if ph.bonus else "#FFFFFF")))
             p.setFont(QFont("JetBrains Mono", int(round(9 * min(k, 1.5))), QFont.Weight.ExtraBold))
-            if reveal:
+            if ph.eve_glitch:
+                tag_p = "EVE!"
+            elif reveal:
                 tag_p = ("+2" if ph.bonus else "") + ("+" if ph.basis == "+" else "×")
             else:
                 tag_p = "?"
@@ -892,6 +913,48 @@ class PixelArenaCanvas(QWidget):
         self._draw_speech(p, x_alice, sp_y, self.speech_left, "#FF2E55")
         self._draw_speech(p, x_mid, sp_y, self.speech_mid, "#FFD43B")
         self._draw_speech(p, x_bob, sp_y, self.speech_right, "#3B82F6")
+
+        # Dong nhac phim tat ngan ngay duoi san trong che do Nguoi gac tia
+        if self.mode == "defender" and w >= 420:
+            p.setFont(QFont("JetBrains Mono", int(round(8.5 * min(k, 1.35))), QFont.Weight.Bold))
+            p.setPen(QColor("#CBD5FF"))
+            p.drawText(
+                QRectF(0, floor_y + 10, w, max(18.0, h - floor_y - 12)),
+                Qt.AlignmentFlag.AlignCenter,
+                "Xanh (+) = A  ·  Vàng (×) = D  ·  Quét Eve = E  ·  Quay chậm = Space",
+            )
+        elif self.mode == "spy" and w >= 420:
+            # Ban do nhiet goc 0..90 deg cho nguoi choi san diem mu
+            hx, hy, hw, hh = w * 0.14, floor_y + 16.0, w * 0.72, 16.0
+            p.fillRect(QRectF(hx, hy, hw, hh), QColor("#050820"))
+            p.setPen(QPen(QColor("#3B82F6"), 1.5))
+            p.drawRect(QRectF(hx, hy, hw, hh))
+            for key_d, (q_v, l_v) in self.spy_tried.items():
+                deg_v = key_d / 10.0
+                mx = hx + (deg_v / 90.0) * hw
+                col_m = QColor("#FFD43B" if (18.0 <= deg_v <= 27.0) else ("#FF2E55" if q_v > 15.0 else "#38BDF8"))
+                p.fillRect(QRectF(mx - 3.0, hy + 2.0, 6.0, hh - 4.0), col_m)
+            p.setFont(QFont("JetBrains Mono", 8, QFont.Weight.Bold))
+            p.setPen(QColor("#CBD5FF"))
+            for deg_lbl in (0, 22.5, 45, 67.5, 90):
+                lx = hx + (deg_lbl / 90.0) * hw
+                p.drawText(QRectF(lx - 22, hy + hh + 2, 44, 14), Qt.AlignmentFlag.AlignCenter, f"{deg_lbl:g}°")
+
+        # Thanh canh bao Eve len vao giua man
+        if self.mode == "defender" and self.eve_sneak_on:
+            bw = 190.0
+            bx = x_mid - bw * 0.5
+            by = max(44.0, beam_y - 98.0)
+            p.fillRect(QRectF(bx, by, bw, 22.0), QColor("#B00E37"))
+            p.setPen(QPen(QColor("#FFD43B"), 1.8))
+            p.drawRect(QRectF(bx, by, bw, 22.0))
+            p.setFont(QFont("JetBrains Mono", 8, QFont.Weight.ExtraBold))
+            p.setPen(QColor("#FFD43B"))
+            p.drawText(
+                QRectF(bx, by, bw, 22.0),
+                Qt.AlignmentFlag.AlignCenter,
+                f"EVE TRỘM {self.eve_steal_count}/{self.eve_steal_max} · BẤM [E]!",
+            )
 
         # 8. Song xung kich, hat no pixel, phao giay & chu noi
         for rg in self._rings:
@@ -932,9 +995,26 @@ class PixelArenaCanvas(QWidget):
         p.end()
 
     def _paint_overlays(self, p: QPainter, w: float, h: float):
-        """Lop phu cuoi cung: lam cham, vien do mat mau, khung chop, dem nguoc, bieu ngu man, con dau hang."""
+        """Lop phu cuoi cung: dong ho phien, bao anh sang, lam cham, vien do mat mau, khung chop, dem nguoc, bieu ngu man, con dau hang."""
         k = self._k()
         kf = min(k, 1.8)
+        if self.mode == "defender" and self.time_max > 0.0 and self.time_left > 0.0:
+            ratio = max(0.0, min(1.0, self.time_left / self.time_max))
+            bar_w = w - 20.0
+            p.fillRect(QRectF(10, 4, bar_w, 6), QColor("#0E154A"))
+            t_col = QColor("#00E5A8" if ratio > 0.45 else ("#FFD43B" if ratio > 0.22 else ("#FF2E55" if (self._tick_n // 4) % 2 == 0 else "#FFFFFF")))
+            p.fillRect(QRectF(10, 4, bar_w * ratio, 6), t_col)
+
+        if self.storm_left > 0.0:
+            pulse_a = int(38 + 26 * (0.5 + 0.5 * math.sin(self._clock * 14.0)))
+            p.fillRect(QRectF(0, 0, w, h), QColor(255, 212, 59, pulse_a))
+            p.fillRect(QRectF(w * 0.5 - 150, 14, 300, 22), QColor("#080B33"))
+            p.setPen(QPen(QColor("#FFD43B"), 1.5))
+            p.drawRect(QRectF(w * 0.5 - 150, 14, 300, 22))
+            p.setFont(QFont("JetBrains Mono", 8, QFont.Weight.ExtraBold))
+            p.setPen(QColor("#FFD43B"))
+            p.drawText(QRectF(w * 0.5 - 150, 14, 300, 22), Qt.AlignmentFlag.AlignCenter, "BÃO ÁNH SÁNG - QUAY CHẬM [SPACE]")
+
         if self.slow_left > 0.0:
             a = min(1.0, self.slow_left / 0.4)
             p.fillRect(QRectF(0, 0, w, h), QColor(56, 189, 248, int(30 * a)))
@@ -1099,6 +1179,7 @@ class PixelGameWidget(QWidget):
     open_minilab_requested = pyqtSignal(int)
     request_real_esp_round = pyqtSignal()
     help_requested = pyqtSignal()
+    high_score_recorded = pyqtSignal(int, int, str)  # score, wave, mode
 
     def __init__(self, ctrl: HermexSessionController, parent=None):
         super().__init__(parent)
@@ -1120,6 +1201,16 @@ class PixelGameWidget(QWidget):
         self._streak_best: int = 0
         self._spy_best: Optional[float] = None
         self._spy_best_deg: float = 0.0
+        self._spy_missions: set = set()  # "edge" | "mid45" | "blind225"
+
+        # Option B: 5 man vs Sinh ton + Timer + Eve len vao + High scores
+        self._def_submode: str = "campaign"  # "campaign" | "endless"
+        self._wave: int = 1
+        self._time_left: float = 0.0
+        self._time_max: float = 24.0
+        self._eve_sneak_active: bool = False
+        self._eve_steal_count: int = 0
+        self._high_scores: List[dict] = []
 
         # Trang thai tro choi ESP32 that (H1 + H2)
         self._hw_submode: str = "h1"         # h1 (Thach do Eve that) | h2 (Xoay kinh bat vung)
@@ -1143,6 +1234,9 @@ class PixelGameWidget(QWidget):
         self._cd_timer = QTimer(self)
         self._cd_timer.setInterval(700)
         self._cd_timer.timeout.connect(self._countdown_step)
+        self._round_timer = QTimer(self)
+        self._round_timer.setInterval(100)
+        self._round_timer.timeout.connect(self._tick_round_timer)
 
         self._build_ui()
         self.arena.photon_reached_bob.connect(self._on_photon_hit)
@@ -1188,6 +1282,10 @@ class PixelGameWidget(QWidget):
         self.btn_game_help.clicked.connect(self.help_requested.emit)
         mode_row.addWidget(self.btn_game_help)
         root.addLayout(mode_row)
+
+        # Thanh huong dan cach choi gon 1 hang (luon co nut Bo qua)
+        self.coach_bar = ContextCoachBar()
+        root.addWidget(self.coach_bar)
 
         # San khau Pixel Art chinh
         frame = QFrame()
@@ -1240,7 +1338,19 @@ class PixelGameWidget(QWidget):
         self.def_score = QLabel("Điểm: 0")
         self.def_score.setStyleSheet("color: #FFFFFF; font-family: 'JetBrains Mono', monospace; font-weight: 800;")
         btn_rst = QPushButton("Chơi lại")
+        btn_rst.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn_rst.clicked.connect(self.reset_defender)
+        self.btn_sub_campaign = QPushButton("5 Màn")
+        self.btn_sub_campaign.setCheckable(True)
+        self.btn_sub_campaign.setChecked(True)
+        self.btn_sub_campaign.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_sub_campaign.clicked.connect(lambda: self._set_defender_submode("campaign"))
+        self.btn_sub_endless = QPushButton("Sinh tồn")
+        self.btn_sub_endless.setCheckable(True)
+        self.btn_sub_endless.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_sub_endless.clicked.connect(lambda: self._set_defender_submode("endless"))
+        hl.addWidget(self.btn_sub_campaign)
+        hl.addWidget(self.btn_sub_endless)
         hl.addWidget(self.def_title)
         hl.addWidget(heart_box)
         hl.addWidget(self.def_bits)
@@ -1257,9 +1367,11 @@ class PixelGameWidget(QWidget):
         l0 = QHBoxLayout(p0)
         l0.setContentsMargins(0, 0, 0, 0)
         self.def_goal = QLabel("")
+        self.def_goal.setWordWrap(True)
         self.def_goal.setStyleSheet("font-weight: 700; color: #080B33;")
         b_go = QPushButton("Bắt đầu chơi")
         b_go.setObjectName("PrimaryBtn")
+        b_go.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         b_go.clicked.connect(self.start_defender_stage)
         l0.addWidget(self.def_goal, stretch=1)
         l0.addWidget(b_go)
@@ -1274,18 +1386,27 @@ class PixelGameWidget(QWidget):
         self.btn_plus.setObjectName("GamePlusBtn")
         self.btn_plus.setCheckable(True)
         self.btn_plus.setChecked(True)
+        self.btn_plus.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_plus.clicked.connect(lambda: self.set_bob_basis("+"))
         self.btn_cross = QPushButton("Chéo × [D]")
         self.btn_cross.setObjectName("GameCrossBtn")
         self.btn_cross.setCheckable(True)
+        self.btn_cross.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_cross.clicked.connect(lambda: self.set_bob_basis("x"))
         self.btn_slow = QPushButton("Quay chậm [Space]")
         self.btn_slow.setObjectName("SoftCobaltBtn")
+        self.btn_slow.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_slow.setEnabled(False)
         self.btn_slow.setToolTip("Hứng đúng liên tục để nạp đầy, bấm để nhìn chậm hướng tia đang bay")
         self.btn_slow.clicked.connect(self.activate_slow)
+        self.btn_scan_eve = QPushButton("Quét Eve! [E]")
+        self.btn_scan_eve.setObjectName("DangerBtn")
+        self.btn_scan_eve.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_scan_eve.setToolTip("Bấm ngay khi thấy Eve lẻn vào giữa tia để bắt quả tang")
+        self.btn_scan_eve.clicked.connect(self.scan_eve_now)
         l1.addWidget(self.btn_plus, stretch=2)
         l1.addWidget(self.btn_cross, stretch=2)
+        l1.addWidget(self.btn_scan_eve, stretch=1)
         l1.addWidget(self.btn_slow, stretch=1)
         self.def_sub.addWidget(p1)
 
@@ -1295,6 +1416,7 @@ class PixelGameWidget(QWidget):
         l2.setContentsMargins(0, 0, 0, 0)
         l2.setSpacing(5)
         self.def_report = QLabel("")
+        self.def_report.setWordWrap(True)
         self.def_report.setStyleSheet("background: #080B33; color: #FFD43B; padding: 6px 8px; font-family: 'JetBrains Mono', monospace; font-weight: 800;")
         l2.addWidget(self.def_report)
         sr = QHBoxLayout()
@@ -1329,6 +1451,7 @@ class PixelGameWidget(QWidget):
         b_why.clicked.connect(lambda: self.open_minilab_requested.emit(STAGES[self._stage_idx].lab_tab))
         self.btn_next_stage = QPushButton("Màn tiếp →")
         self.btn_next_stage.setObjectName("PrimaryBtn")
+        self.btn_next_stage.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_next_stage.clicked.connect(self.next_defender_stage)
         l3.addWidget(self.def_res_lbl, stretch=1)
         l3.addWidget(b_why)
@@ -1354,6 +1477,14 @@ class PixelGameWidget(QWidget):
         top.addWidget(self.spy_angle_lbl)
         lay.addLayout(top)
 
+        self.spy_missions_lbl = QLabel("[ ] 0°/90° (Lộ Lỗi)  ·  [ ] 45° (Lỗi lớn)  ·  [ ] 22,5° (Điểm mù)")
+        self.spy_missions_lbl.setWordWrap(True)
+        self.spy_missions_lbl.setStyleSheet(
+            "background: #EEF1FC; color: #080B33; border: 1.5px solid #080B33; "
+            "padding: 3px 8px; font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 800;"
+        )
+        lay.addWidget(self.spy_missions_lbl)
+
         sl_row = QHBoxLayout()
         self.spy_slider = QSlider(Qt.Orientation.Horizontal)
         self.spy_slider.setRange(0, 900)
@@ -1363,11 +1494,13 @@ class PixelGameWidget(QWidget):
         for txt, v in (("0°", 0), ("22,5°", 225), ("45°", 450), ("90°", 900)):
             b = QPushButton(txt)
             b.setFixedWidth(54)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             b.clicked.connect(lambda _=False, val=v: self.spy_slider.setValue(val))
             sl_row.addWidget(b)
         b_try = QPushButton("Thử rình tia")
         b_try.setIcon(get_icon("eve_0"))
         b_try.setObjectName("DangerBtn")
+        b_try.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         b_try.clicked.connect(self.run_spy_attempt)
         sl_row.addWidget(b_try)
         lay.addLayout(sl_row)
@@ -1449,16 +1582,19 @@ class PixelGameWidget(QWidget):
         self.h2_lbl = QLabel("Cắm bo Bob, bật sẵn tia laser Alice, rồi xoay kính ngoài đời giữ vùng vàng 3 giây.")
         self.h2_lbl.setWordWrap(True)
         self.h2_lbl.setStyleSheet("font-weight: 700; color: #080B33;")
+        self.h2_slider_lbl = QLabel("Thử góc: 45°")
+        self.h2_slider_lbl.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 800; color: #080B33;")
         self.h2_sim_slider = QSlider(Qt.Orientation.Horizontal)
         self.h2_sim_slider.setRange(0, 90)
         self.h2_sim_slider.setValue(45)
         self.h2_sim_slider.setFixedWidth(130)
         self.h2_sim_slider.setToolTip("Kéo thử khi chưa cắm cảm biến Bob thật")
-        self.h2_sim_slider.valueChanged.connect(lambda v: self._update_h2_brightness((math.cos(math.radians(v)) ** 2) * 100.0))
+        self.h2_sim_slider.valueChanged.connect(self._on_h2_sim_slider_changed)
         self.btn_h2_live = QPushButton("Đọc cảm biến")
         self.btn_h2_live.setCheckable(True)
         self.btn_h2_live.clicked.connect(self._toggle_h2_live)
         l2.addWidget(self.h2_lbl, stretch=1)
+        l2.addWidget(self.h2_slider_lbl)
         l2.addWidget(self.h2_sim_slider)
         l2.addWidget(self.btn_h2_live)
         self.hw_stack.addWidget(p_h2)
@@ -1471,16 +1607,32 @@ class PixelGameWidget(QWidget):
         if not active:
             self._spawn_timer.stop()
             self._cd_timer.stop()
+            self._round_timer.stop()
             self._h2_timer.stop()
             self._stop_h2_live()
             self.arena.paused = True
         elif self._active_mode == "hw" and self._hw_submode == "h2":
             self._h2_timer.start()
 
+    def set_high_scores(self, scores: List[dict]):
+        self._high_scores = [s for s in (scores or []) if isinstance(s, dict)][:3]
+        self._refresh_def_hud()
+
+    def _set_defender_submode(self, sub: str):
+        self._def_submode = "endless" if sub == "endless" else "campaign"
+        self.btn_sub_campaign.blockSignals(True)
+        self.btn_sub_endless.blockSignals(True)
+        self.btn_sub_campaign.setChecked(self._def_submode == "campaign")
+        self.btn_sub_endless.setChecked(self._def_submode == "endless")
+        self.btn_sub_campaign.blockSignals(False)
+        self.btn_sub_endless.blockSignals(False)
+        self.reset_defender()
+
     def _select_game_mode(self, mode: str):
         self._active_mode = mode
         self._spawn_timer.stop()
         self._cd_timer.stop()
+        self._round_timer.stop()
         self._h2_timer.stop()
         self._stop_h2_live()
 
@@ -1507,21 +1659,74 @@ class PixelGameWidget(QWidget):
             self.arena.slot_item = "clean"
             self.arena.eve_active = True
             self.arena.eve_angle = self.spy_slider.value() / 10.0
-            self.arena.speech_mid = "Chọn góc rồi bấm Thử nghe lén!"
+            self.arena.speech_mid = "Chọn góc rồi bấm Thử rình tia!"
             self.stack.setCurrentIndex(1)
         else:
             self.stack.setCurrentIndex(2)
             self._set_hw_sub(self._hw_submode)
+        self.refresh_coach_bar()
         self.arena.update()
+
+    def refresh_coach_bar(self):
+        if self._active_mode == "defender":
+            if self._phase == "play":
+                self.coach_bar.set_tip(
+                    "Đang bắn tia: Ngọc xanh (+) -> bấm A  |  Ngọc vàng (×) -> bấm D  |  Đầy năng lượng -> Space (Quay chậm).",
+                    badge="ĐANG CHƠI",
+                )
+            elif self._phase == "stamp":
+                self.coach_bar.set_tip(
+                    "Đọc 2 số bên dưới: Lỗi <= 15% & Sáng >= 78% -> Mở khóa | Sáng < 25% -> Báo vật cản | Còn lại -> Bắt Eve!",
+                    badge="CHỌN KẾT LUẬN",
+                )
+            else:
+                self.coach_bar.set_tip(
+                    "Cách chơi: Ngọc xanh (+) bấm A, Ngọc vàng (×) bấm D để khớp kính Bob. Hứng đủ khóa rồi đoán kênh sạch hay có Eve!",
+                    "Bắt đầu" if self._phase == "idle" else "",
+                    self.start_defender_stage if self._phase == "idle" else None,
+                    badge="CÁCH CHƠI",
+                )
+        elif self._active_mode == "spy":
+            self.coach_bar.set_tip(
+                "Cách chơi: Kéo góc kính (thử 0°, 22,5°, 45°) -> Xem đồng hồ Sáng L & Lỗi -> Bấm Thử rình tia xem có thoát không!",
+                "Thử rình tia",
+                self.run_spy_attempt,
+                badge="LÀM EVE",
+            )
+        else:
+            if self._hw_submode == "h1":
+                if self.ctrl.hw_mode == "virtual":
+                    self.coach_bar.set_tip(
+                        "Đang ở Mô phỏng: vẫn bấm Bắn tia thử được; muốn chơi thật hãy bật Mạch ESP32 ở cột bên.",
+                        "Bắn tia thử",
+                        self._on_h1_run_clicked,
+                        badge="MẠCH THẬT",
+                    )
+                else:
+                    self.coach_bar.set_tip(
+                        "1 bạn bí mật che tay hoặc kẹp kính vào khe giữa 2 hộp ESP32, rồi bấm Bắn tia thật!",
+                        "Bắn tia thật",
+                        self._on_h1_run_clicked,
+                        badge="MẠCH THẬT",
+                    )
+            else:
+                self.coach_bar.set_tip(
+                    "Xoay phim phân cực ngoài đời (hoặc kéo thanh Thử góc xoay bên dưới) để đưa vạch đỏ vào vùng vàng giữ 3 giây!",
+                    badge="GIỮ VÙNG SÁNG",
+                )
 
     # --- CHE DO 1: NGUOI GAC TIA ---
     def reset_defender(self):
         self._spawn_timer.stop()
         self._cd_timer.stop()
+        self._round_timer.stop()
         self._stage_idx = 0
+        self._wave = 1
         self._loop = 0
         self._hearts = 3
         self._score = 0
+        self._eve_sneak_active = False
+        self._eve_steal_count = 0
         self._prepare_defender_idle()
 
     def _stage_hidden(self) -> bool:
@@ -1539,7 +1744,14 @@ class PixelGameWidget(QWidget):
         self._energy = 0.0
         self._countdown = 0
         self._trap_shown = False
+        self._eve_sneak_active = False
+        self._eve_steal_count = 0
+        self._time_max = 30.0 if self._def_submode == "endless" else 24.0
+        self._time_left = 0.0
         self._cd_timer.stop()
+        self._round_timer.stop()
+        self.arena.time_max = self._time_max
+        self.arena.time_left = 0.0
         self.arena.paused = True
         self.arena.slot_item = "clean"
         self.arena.eve_active = False
@@ -1547,11 +1759,18 @@ class PixelGameWidget(QWidget):
         self.arena.alarm_on = False
         self.arena.hidden_basis = self._stage_hidden()
         self.arena.clear_fx()
-        self.arena.speech_left = f"Màn {st.num}: {st.name}"
-        self.arena.speech_right = "Bấm Bắt đầu!"
-        hid = "  Cơ sở photon bị ẩn, chỉ lộ khi bay gần!" if self._stage_hidden() else ""
-        self.def_goal.setText(f"Màn {st.num} · {st.name}: Hứng đủ {st.target_bits} chìa khóa rồi kiểm tra kênh.{hid}")
+        if self._def_submode == "endless":
+            self.arena.speech_left = f"Sinh tồn · Wave {self._wave}"
+            self.arena.speech_right = "Bấm Bắt đầu!"
+            top_txt = f"  Kỷ lục #1: {self._high_scores[0]['score']} điểm" if self._high_scores else ""
+            self.def_goal.setText(f"Chế độ Sinh tồn: Hứng tia giữ thời gian, thấy Eve lẻn vào bấm Quét Eve! [E].{top_txt}")
+        else:
+            self.arena.speech_left = f"Màn {st.num}: {st.name}"
+            self.arena.speech_right = "Bấm Bắt đầu!"
+            hid = "  Cơ sở photon bị ẩn, chỉ lộ khi bay gần!" if self._stage_hidden() else ""
+            self.def_goal.setText(f"Màn {st.num} · {st.name}: Hứng đủ {st.target_bits} chìa khóa rồi kiểm tra kênh.{hid}")
         self.def_sub.setCurrentIndex(0)
+        self.refresh_coach_bar()
         self._refresh_def_hud()
 
     def start_defender_stage(self):
@@ -1562,7 +1781,14 @@ class PixelGameWidget(QWidget):
         self._combo = 0
         self._energy = 0.0
         self._trap_shown = False
+        self._eve_sneak_active = False
+        self._eve_steal_count = 0
+        self._time_max = 30.0 if self._def_submode == "endless" else 24.0
+        self._time_left = self._time_max
+        self.arena.time_max = self._time_max
+        self.arena.time_left = self._time_left
         self._spawn_timer.stop()
+        self._round_timer.stop()
         self.arena.clear_fx()
         self.arena.slot_item = "clean"
         self.arena.eve_active = False
@@ -1574,6 +1800,7 @@ class PixelGameWidget(QWidget):
         self.arena.speech_mid = ""
         self.arena.paused = True
         self.def_sub.setCurrentIndex(1)
+        self.refresh_coach_bar()
         self._refresh_def_hud()
         sub = "Cơ sở photon bị ẩn, chỉ lộ khi bay gần" if self._stage_hidden() else "Xoay kính Bob trùng cơ sở để hứng chìa khóa"
         loop_txt = f"  ·  VÒNG {self._loop + 1}" if self._loop > 0 else ""
@@ -1600,8 +1827,87 @@ class PixelGameWidget(QWidget):
         self.arena.speech_left = "Đang bắn tia..."
         self.arena.paused = False
         self._spawn_next()
-        gap = max(760, int(1150 - 45 * STAGES[self._stage_idx].num - 70 * self._loop))
+        gap = max(720, int(1120 - 45 * (self._wave if self._def_submode == "endless" else STAGES[self._stage_idx].num) - 70 * self._loop))
         self._spawn_timer.start(gap)
+        self._round_timer.start()
+
+    def _tick_round_timer(self):
+        if self._phase != "play" or self.arena.paused:
+            return
+        self._time_left = max(0.0, self._time_left - 0.1)
+        self.arena.time_left = self._time_left
+        if self._time_left <= 0.0:
+            self._round_timer.stop()
+            self._spawn_timer.stop()
+            self._hearts = max(0, self._hearts - 1)
+            self._combo = 0
+            self.arena.paused = True
+            self.arena.pop(0.50, "HẾT GIỜ!", "#FF2E55", shake=5.0, flash=True)
+            SFX.play("red_alarm")
+            if self._def_submode == "endless" or self._hearts <= 0:
+                self._end_endless_run("Hết giờ! Kết thúc lượt Sinh tồn.")
+            else:
+                self._phase = "done"
+                self.def_res_lbl.setText("Hết giờ rồi! Bấm Màn tiếp để chơi lại nhanh hơn nhé.")
+                self.btn_next_stage.setText("Thử lại")
+                self.def_sub.setCurrentIndex(3)
+                self._refresh_def_hud()
+
+    def trigger_eve_sneak(self):
+        if self._phase != "play" or self._eve_sneak_active:
+            return
+        self._eve_sneak_active = True
+        self._eve_steal_count = 0
+        self.arena.eve_active = True
+        self.arena.eve_busted = False
+        self.arena.eve_sneak_on = True
+        self.arena.eve_steal_count = 0
+        self.arena.speech_mid = "Hehe, lẻn vào trộm tia..."
+        self.arena.ring(0.50, "#FF2E55", max_r=44.0)
+        SFX.play("yellow_warn")
+        self._refresh_def_hud()
+
+    def scan_eve_now(self) -> bool:
+        if self._active_mode != "defender" or self._phase != "play":
+            return False
+        if self._eve_sneak_active:
+            self._eve_sneak_active = False
+            self._eve_steal_count = 0
+            self.arena.eve_sneak_on = False
+            self.arena.eve_busted = True
+            self.arena.alarm_on = True
+            self.arena.jump_eve()
+            self._score += 120
+            self._best_score = max(self._best_score, self._score)
+            self._time_left = min(self._time_max, self._time_left + 3.0)
+            self.arena.time_left = self._time_left
+            self.arena.burst(0.50, "#FF2E55", count=14)
+            self.arena.ring(0.50, "#FFD43B", max_r=75.0)
+            self.arena.pop(0.50, "BẮT QUẢ TANG EVE! +120", "#FFD43B", flash=True)
+            self.arena.speech_mid = "Hự! Sao phát hiện nhanh thế!"
+            SFX.play("green_ok")
+            QTimer.singleShot(900, lambda: setattr(self.arena, "alarm_on", False))
+            self._refresh_def_hud()
+            return True
+        self._combo = 0
+        self.arena.pop(0.50, "Không có Eve!", "#9AA6E0")
+        self._refresh_def_hud()
+        return False
+
+    def _end_endless_run(self, msg: str):
+        self._phase = "done"
+        self._spawn_timer.stop()
+        self._round_timer.stop()
+        self._eve_sneak_active = False
+        self.arena.eve_sneak_on = False
+        self.arena.paused = True
+        self.high_score_recorded.emit(self._score, self._wave, self._def_submode)
+        top_str = " | ".join(f"#{i + 1}: {s['score']}" for i, s in enumerate(self._high_scores[:3]))
+        extra = f" (Top 3: {top_str})" if top_str else ""
+        self.def_res_lbl.setText(f"{msg} Điểm: {self._score} · Wave {self._wave}{extra}")
+        self.btn_next_stage.setText("Chơi lại")
+        self.def_sub.setCurrentIndex(3)
+        self._refresh_def_hud()
 
     def activate_slow(self):
         """Lam cham thoi gian 3,5 giay va lo co so cua moi photon (can day thanh nang luong)."""
@@ -1630,24 +1936,54 @@ class PixelGameWidget(QWidget):
             return
         st = STAGES[self._stage_idx]
         self._seen += 1
+        if self._def_submode == "endless":
+            # Su kien bat ngo giua Wave
+            if self._seen >= 4 and not self._eve_sneak_active and random.random() < 0.25:
+                self.trigger_eve_sneak()
+            if self._wave >= 2 and self.arena.storm_left <= 0.0 and random.random() < 0.14:
+                self.arena.storm_left = 2.8
+            ang = random.choice((0, 45, 90, 135))
+            is_bonus = (self._seen % 5 == 0)
+            is_glitch = self._eve_sneak_active and (self._seen % 2 == 0)
+            spd = min(0.58, 0.34 + 0.03 * (self._wave - 1)) * (1.10 if is_bonus else 1.0)
+            self.arena.spawn_photon("+" if ang in (0, 90) else "x", ang, speed=spd, bonus=is_bonus, eve_glitch=is_glitch)
+            return
+
         if not self._trap_shown and self._seen >= 3 and st.item != "clean":
             self._trap_shown = True
             self.arena.slot_item = st.item
             if st.item == "obstacle":
-                self.arena.speech_mid = "Có vật che ngang!"
-                QTimer.singleShot(1100, self._enter_defender_stamp)
+                self.arena.speech_mid = "Vật cản che mất tia rồi!"
+                QTimer.singleShot(1600, self._enter_defender_stamp)
                 return
             else:
-                self.arena.eve_active = True
-                self.arena.speech_mid = "Có bóng đen lướt qua..."
-                self.arena.ring(0.50, "#FF2E55", max_r=40.0)
-                SFX.play("yellow_warn")
+                self.trigger_eve_sneak()
+                if st.num >= 4:
+                    self.arena.storm_left = 2.6
         ang = random.choice((0, 45, 90, 135))
         is_bonus = (self._seen % 4 == 0)
-        self.arena.spawn_photon("+" if ang in (0, 90) else "x", ang, speed=self._stage_speed() * (1.12 if is_bonus else 1.0), bonus=is_bonus)
+        is_glitch = self._eve_sneak_active and (self._seen % 3 == 0)
+        self.arena.spawn_photon("+" if ang in (0, 90) else "x", ang, speed=self._stage_speed() * (1.12 if is_bonus else 1.0), bonus=is_bonus, eve_glitch=is_glitch)
 
     def _on_photon_hit(self, basis: str, _ang: int, is_bonus: bool = False):
         if self._phase != "play":
+            return
+        if basis == "!":
+            # Hat nhieu Eve bay qua ma chua bam Quet Eve!
+            if self._eve_sneak_active:
+                self._eve_steal_count += 1
+                self.arena.eve_steal_count = self._eve_steal_count
+                self.arena.pop(0.50, f"EVE TRỘM {self._eve_steal_count}/3!", "#FF2E55", shake=3.5)
+                SFX.play("red_alarm")
+                if self._eve_steal_count >= 3:
+                    self._hearts = max(0, self._hearts - 1)
+                    self._eve_sneak_active = False
+                    self.arena.eve_sneak_on = False
+                    self.arena.vignette("#FF2E55", 0.45)
+                    if self._hearts <= 0:
+                        self._end_endless_run("Eve đã lấy mất khóa!")
+                        return
+                self._refresh_def_hud()
             return
         if basis == self.arena.bob_basis:
             self._combo += 1
@@ -1659,6 +1995,9 @@ class PixelGameWidget(QWidget):
             self._score += gain_pts
             self._best_score = max(self._best_score, self._score)
             self._energy = min(100.0, self._energy + (34.0 if is_bonus else 22.0))
+            if self._time_max > 0.0:
+                self._time_left = min(self._time_max, self._time_left + 1.2)
+                self.arena.time_left = self._time_left
             self.arena.jump_bob()
             self.arena.burst(0.74, "#FFD43B" if is_bonus else "#00E5A8", count=10 if is_bonus else 7)
             self.arena.ring(0.74, "#FFD43B" if is_bonus else "#00E5A8", max_r=44.0)
@@ -1671,12 +2010,25 @@ class PixelGameWidget(QWidget):
             SFX.play("catch")
         else:
             self._combo = 0
+            if self._time_max > 0.0:
+                self._time_left = max(0.5, self._time_left - 1.5)
+                self.arena.time_left = self._time_left
             self.arena.burst(0.74, "#9AA6E0", count=5)
             self.arena.ring(0.74, "#9AA6E0", max_r=34.0)
-            self.arena.pop(0.74, "50/50!", "#9AA6E0")
+            self.arena.pop(0.74, "LỆCH KÍNH (50/50)", "#9AA6E0")
+            self.arena.speech_right = "Lệch kính - bỏ qua!"
             SFX.play("split")
         self._refresh_def_hud()
-        if self._bits >= STAGES[self._stage_idx].target_bits:
+        if self._def_submode == "endless":
+            if self._bits >= 8:
+                self._wave += 1
+                self._bits = 0
+                self._time_left = min(self._time_max, self._time_left + 8.0)
+                self.arena.time_left = self._time_left
+                self.arena.show_banner(f"WAVE {self._wave}!", "Tia nhanh hơn · Cẩn thận Eve lẻn vào!")
+                SFX.play("green_ok")
+                self._refresh_def_hud()
+        elif self._bits >= STAGES[self._stage_idx].target_bits:
             self._enter_defender_stamp()
 
     def _enter_defender_stamp(self):
@@ -1684,14 +2036,18 @@ class PixelGameWidget(QWidget):
             return
         self._spawn_timer.stop()
         self._cd_timer.stop()
+        self._round_timer.stop()
+        self._eve_sneak_active = False
+        self.arena.eve_sneak_on = False
         self.arena.set_countdown("")
         self.arena.slow_left = 0.0
         self._phase = "stamp"
         self.arena.paused = True
         st = STAGES[self._stage_idx]
-        self.def_report.setText(f"Kết quả: Lỗi {st.qber:.1f}% · Sáng {st.bright}% - Bạn chọn gì?")
+        self.def_report.setText(f"Đo được: Lỗi {st.qber:.1f}% (chuẩn <= 15%) · Sáng {st.bright}% (chuẩn >= 78%) - Bạn chọn gì?")
         self.arena.speech_right = "An toàn hay có Eve?"
         self.def_sub.setCurrentIndex(2)
+        self.refresh_coach_bar()
 
     def submit_defender_stamp(self, chosen: str):
         if self._phase != "stamp":
@@ -1733,6 +2089,7 @@ class PixelGameWidget(QWidget):
         last = len(STAGES) - 1
         self.btn_next_stage.setText("Chơi lại" if self._hearts <= 0 else ("Vòng mới →" if self._stage_idx >= last else "Màn tiếp →"))
         self.def_sub.setCurrentIndex(3)
+        self.refresh_coach_bar()
         self._refresh_def_hud()
 
     def next_defender_stage(self):
@@ -1748,21 +2105,32 @@ class PixelGameWidget(QWidget):
 
     def _refresh_def_hud(self):
         st = STAGES[self._stage_idx]
-        loop_txt = f" · Vòng {self._loop + 1}" if self._loop > 0 else ""
-        self.def_title.setText(f"Màn {st.num}: {st.name}{loop_txt}")
+        if self._def_submode == "endless":
+            self.def_title.setText(f"Wave {self._wave}")
+            target_n = 8
+        else:
+            loop_txt = f" · Vòng {self._loop + 1}" if self._loop > 0 else ""
+            self.def_title.setText(f"Màn {st.num}: {st.name}{loop_txt}")
+            target_n = st.target_bits
         for i, lbl in enumerate(self._heart_lbls):
             lbl.setPixmap(get_sprite("heart" if i < self._hearts else "heart_empty", scale=1))
-        self.def_bits.setText(f"Khóa: {self._bits}/{st.target_bits}")
-        best_txt = f" · Kỷ lục: {self._best_score}" if self._best_score > 0 else ""
+        self.def_bits.setText(f"Khóa: {self._bits}/{target_n}")
+        top_sc = self._high_scores[0]["score"] if self._high_scores else self._best_score
+        best_txt = f" · Kỷ lục: {top_sc}" if top_sc > 0 else ""
         self.def_score.setText(f"Điểm: {self._score}{best_txt}")
         self.arena.combo_count = self._combo
         self.arena.bits_done = self._bits
-        self.arena.bits_target = st.target_bits
-        self.arena.stage_label = f"MÀN {st.num}"
+        self.arena.bits_target = target_n
+        self.arena.stage_label = f"WAVE {self._wave}" if self._def_submode == "endless" else f"MÀN {st.num}"
         self.arena.energy = self._energy
         ready = self._energy >= 99.9 and self._phase == "play" and not self.arena.paused and self.arena.slow_left <= 0.0
         self.btn_slow.setEnabled(ready)
         self.btn_slow.setText("Làm chậm  [Space]" if ready else f"Nạp {int(self._energy)}%")
+        if hasattr(self, "btn_scan_eve"):
+            if self._eve_sneak_active:
+                self.btn_scan_eve.setStyleSheet("background: #FF2E55; color: #FFFFFF; border: 2px solid #FFD43B; font-weight: 800;")
+            else:
+                self.btn_scan_eve.setStyleSheet("")
         self.arena.update()
 
     # --- CHE DO 2: DOI VAI LAM PIXEL EVE ---
@@ -1777,6 +2145,14 @@ class PixelGameWidget(QWidget):
         self.arena.eve_busted = False
         self.arena.alarm_on = False
         self.spy_angle_lbl.setText(f"Góc Eve: {deg:g}°")
+        if deg <= 3.0 or deg >= 87.0:
+            self.arena.speech_mid = "Góc này dễ lệch tia chéo × lắm!"
+        elif 18.0 <= deg <= 27.0:
+            self.arena.speech_mid = "Góc 22,5°: lỗi thấp, nhưng sáng L tụt!"
+        elif 40.0 <= deg <= 50.0:
+            self.arena.speech_mid = "Góc 45°: QBER nhảy vọt, rất dễ lộ!"
+        else:
+            self.arena.speech_mid = f"Thử rình tia ở góc {deg:g}° xem!"
         self.arena.update()
 
     def run_spy_attempt(self):
@@ -1819,6 +2195,26 @@ class PixelGameWidget(QWidget):
             self.spy_status.setText(f"BỊ TÓM! Độ sáng trung bình 2 cơ sở chỉ còn {l_pct}% (< {tl_pct}%) - không thể trộm không dấu vết!")
             self.arena.speech_mid = "Không giấu nổi dấu vết!"
         self.arena.pop(0.50, "BỊ BẮT QUẢ TANG!", "#FF2E55", shake=4.5, flash=True)
+        # Ghi ban do nhiet & cap nhat 3 nhiem vu trinh sat
+        self.arena.spy_tried[int(round(deg * 10))] = (qber, float(l_pct))
+        prev_n = len(self._spy_missions)
+        if deg <= 3.0 or deg >= 87.0:
+            self._spy_missions.add("edge")
+        if 40.0 <= deg <= 50.0:
+            self._spy_missions.add("mid45")
+        if 18.0 <= deg <= 27.0:
+            self._spy_missions.add("blind225")
+        if hasattr(self, "spy_missions_lbl"):
+            m_e = "✓" if "edge" in self._spy_missions else " "
+            m_45 = "✓" if "mid45" in self._spy_missions else " "
+            m_22 = "✓" if "blind225" in self._spy_missions else " "
+            self.spy_missions_lbl.setText(
+                f"[{m_e}] 0°/90° (Lộ Lỗi)  ·  [{m_45}] 45° (Lỗi lớn)  ·  [{m_22}] 22,5° (Điểm mù)"
+            )
+        if prev_n < 3 and len(self._spy_missions) == 3:
+            self.arena.confetti_burst(32)
+            self.arena.show_stamp("HIỂU RÕ BẪY 22,5°", "#00E5A8")
+
         extra = f"  |  Lần thử: {self._eve_attempts}  |  Ít lộ nhất: {self._spy_best:.0f}% ở {self._spy_best_deg:g}°"
         self.spy_status.setText(self.spy_status.text() + extra)
 
@@ -1873,6 +2269,7 @@ class PixelGameWidget(QWidget):
             self.arena.mode = "hw_target"
             self._apply_h2_goal()
             self._h2_timer.start()
+        self.refresh_coach_bar()
         self.arena.update()
 
     def _on_real_channel_result(self, info: dict):
@@ -1910,6 +2307,11 @@ class PixelGameWidget(QWidget):
         self.arena.hw_hold_ratio = 0.0
         self.h2_lbl.setText(f"Nhiệm vụ: {name} trong 3 giây!")
         self.hw_score_lbl.setText(f"Điểm xoay kính: {self._hw_score_h2}")
+
+    def _on_h2_sim_slider_changed(self, v: int):
+        if hasattr(self, "h2_slider_lbl"):
+            self.h2_slider_lbl.setText(f"Thử góc: {v}°")
+        self._update_h2_brightness((math.cos(math.radians(v)) ** 2) * 100.0)
 
     def _update_h2_brightness(self, pct: float):
         self.arena.hw_bright_pct = max(0.0, min(100.0, pct))
@@ -1994,6 +2396,19 @@ class PixelGameWidget(QWidget):
                 return True
             if key == Qt.Key.Key_Space:
                 self.activate_slow()
+                return True
+            if key in (Qt.Key.Key_E, Qt.Key.Key_W):
+                self.scan_eve_now()
+                return True
+        elif self._active_mode == "defender" and self._phase == "stamp":
+            if key == Qt.Key.Key_1:
+                self.submit_defender_stamp("GREEN")
+                return True
+            if key == Qt.Key.Key_2:
+                self.submit_defender_stamp("YELLOW")
+                return True
+            if key == Qt.Key.Key_3:
+                self.submit_defender_stamp("RED")
                 return True
         elif self._active_mode == "spy":
             if key in (Qt.Key.Key_A, Qt.Key.Key_Left):

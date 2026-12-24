@@ -3,9 +3,10 @@ from typing import Callable, List, Tuple
 
 from PyQt6.QtCore import QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from ..core.sound_fx import SFX
+from .theme import fs
 
 
 class SpotlightTourOverlay(QWidget):
@@ -33,18 +34,18 @@ class SpotlightTourOverlay(QWidget):
         hdr = QHBoxLayout()
         self.step_badge = QLabel("1/4")
         self.step_badge.setStyleSheet(
-            "background: #FFD43B; color: #080B33; padding: 2px 6px; "
-            "font-family: 'JetBrains Mono', monospace; font-size: 10.5px; font-weight: 800;"
+            f"background: #FFD43B; color: #080B33; padding: 2px 6px; "
+            f"font-family: 'JetBrains Mono', monospace; font-size: {fs(11.5)}; font-weight: 800;"
         )
         self.title_lbl = QLabel("")
-        self.title_lbl.setStyleSheet("color: #FFD43B; font-size: 13px; font-weight: 800;")
+        self.title_lbl.setStyleSheet(f"color: #FFD43B; font-size: {fs(15)}; font-weight: 800;")
         hdr.addWidget(self.step_badge)
         hdr.addWidget(self.title_lbl, stretch=1)
         cl.addLayout(hdr)
 
         self.body_lbl = QLabel("")
         self.body_lbl.setWordWrap(True)
-        self.body_lbl.setStyleSheet("color: #E2E8F0; font-size: 12px;")
+        self.body_lbl.setStyleSheet(f"color: #E2E8F0; font-size: {fs(13.5)};")
         cl.addWidget(self.body_lbl)
 
         btn_row = QHBoxLayout()
@@ -75,7 +76,13 @@ class SpotlightTourOverlay(QWidget):
         btn_row.addWidget(self.btn_prev)
         btn_row.addWidget(self.btn_next)
         cl.addLayout(btn_row)
-        self.card.setFixedWidth(340)
+
+        self.hint_lbl = QLabel("Enter / →: Tiếp  |  ←: Trước  |  Esc: Bỏ qua")
+        self.hint_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.hint_lbl.setStyleSheet(f"color: #9AA6E0; font-size: {fs(11)}; font-weight: 600;")
+        cl.addWidget(self.hint_lbl)
+
+        self.card.setFixedWidth(360)
 
         self.sync_geometry()
 
@@ -92,6 +99,14 @@ class SpotlightTourOverlay(QWidget):
         if p is not None:
             self.setGeometry(p.rect())
         self._position_card()
+
+    def _ensure_target_scrolled_visible(self, w: QWidget):
+        cur = w.parentWidget()
+        while cur is not None:
+            if isinstance(cur, QScrollArea):
+                cur.ensureWidgetVisible(w, 12, 16)
+                break
+            cur = cur.parentWidget()
 
     def _target_rect(self) -> QRectF:
         if not self._steps or self._idx < 0 or self._idx >= len(self._steps):
@@ -128,7 +143,10 @@ class SpotlightTourOverlay(QWidget):
 
     def _apply_step(self):
         n = len(self._steps)
-        _, title, body = self._steps[self._idx]
+        getter, title, body = self._steps[self._idx]
+        w = getter()
+        if w is not None and w.isVisible():
+            self._ensure_target_scrolled_visible(w)
         self.step_badge.setText(f"{self._idx + 1}/{n}")
         self.title_lbl.setText(title)
         self.body_lbl.setText(body)
@@ -171,6 +189,13 @@ class SpotlightTourOverlay(QWidget):
             return
         super().keyPressEvent(ev)
 
+    def mousePressEvent(self, ev):
+        if ev.button() == Qt.MouseButton.LeftButton and not self.card.geometry().contains(ev.pos()):
+            self._finish(False)
+            ev.accept()
+            return
+        super().mousePressEvent(ev)
+
     def paintEvent(self, _ev):
         p = QPainter(self)
         outer = QPainterPath()
@@ -187,3 +212,88 @@ class SpotlightTourOverlay(QWidget):
         else:
             p.fillPath(outer, QColor(4, 7, 28, 178))
         p.end()
+
+
+class ContextCoachBar(QFrame):
+    """Thanh goi y ngu canh gon 1 hang (co the bo qua bat cu luc nao, vuong 0px)."""
+
+    dismissed = pyqtSignal()
+
+    def __init__(self, parent: QWidget = None):
+        super().__init__(parent)
+        self.setObjectName("ContextCoachBar")
+        self.setStyleSheet(
+            "QFrame#ContextCoachBar { background-color: #080B33; border: 1.5px solid #2E3BA8; "
+            "border-left: 4px solid #FFD43B; border-radius: 0px; }"
+            "QFrame#ContextCoachBar QLabel { color: #E2E8F0; border: none; background: transparent; }"
+        )
+        self._action_cb: Callable[[], None] = lambda: None
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(8, 4, 6, 4)
+        lay.setSpacing(8)
+
+        self.badge_lbl = QLabel("HƯỚNG DẪN")
+        lay.addWidget(self.badge_lbl)
+
+        self.text_lbl = QLabel("")
+        self.text_lbl.setWordWrap(True)
+        lay.addWidget(self.text_lbl, stretch=1)
+
+        self.btn_action = QPushButton("")
+        self.btn_action.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_action.setVisible(False)
+        self.btn_action.clicked.connect(self._on_action)
+        lay.addWidget(self.btn_action)
+
+        self.btn_dismiss = QPushButton("Bỏ qua")
+        self.btn_dismiss.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_dismiss.clicked.connect(self._on_dismiss)
+        lay.addWidget(self.btn_dismiss)
+
+        self.setMaximumHeight(72)
+        self.apply_font_scale()
+
+    def apply_font_scale(self):
+        self.badge_lbl.setStyleSheet(
+            f"background-color: #FFD43B; color: #080B33; padding: 2px 6px; "
+            f"font-family: 'JetBrains Mono', monospace; font-size: {fs(10.5)}; font-weight: 800;"
+        )
+        self.text_lbl.setStyleSheet(f"color: #F1F5F9; font-size: {fs(12.5)}; font-weight: 600;")
+        self.btn_action.setStyleSheet(
+            f"QPushButton {{ background-color: #00E5A8; color: #080B33; border: 1.5px solid #080B33; "
+            f"border-radius: 0px; padding: 2px 8px; font-size: {fs(11.5)}; font-weight: 800; }}"
+            f"QPushButton:hover {{ background-color: #5CF2C8; }}"
+        )
+        self.btn_dismiss.setStyleSheet(
+            f"QPushButton {{ background-color: transparent; color: #9AA6E0; border: 1.5px solid #3B47B8; "
+            f"border-radius: 0px; padding: 2px 8px; font-size: {fs(11.5)}; font-weight: 700; }}"
+            f"QPushButton:hover {{ background-color: #1A237E; color: #FFFFFF; }}"
+        )
+
+    def set_tip(
+        self,
+        text: str,
+        action_text: str = "",
+        action_cb: Callable[[], None] = None,
+        badge: str = "HƯỚNG DẪN",
+    ):
+        self.badge_lbl.setText(badge)
+        self.text_lbl.setText(text)
+        if action_text and action_cb is not None:
+            self._action_cb = action_cb
+            self.btn_action.setText(action_text)
+            self.btn_action.setVisible(True)
+        else:
+            self._action_cb = lambda: None
+            self.btn_action.setVisible(False)
+
+    def _on_action(self):
+        SFX.play("click")
+        if self._action_cb is not None:
+            self._action_cb()
+
+    def _on_dismiss(self):
+        SFX.play("click")
+        self.hide()
+        self.dismissed.emit()

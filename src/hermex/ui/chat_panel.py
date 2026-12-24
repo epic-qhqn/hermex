@@ -1,7 +1,7 @@
 """Tab Nhan tin: San khau minh hoa 3 chang AES-256-GCM + Chat 2 che do + Pixel Eve."""
 import os
 
-from PyQt6.QtCore import Qt, QUrl
+from PyQt6.QtCore import Qt, QUrl, pyqtSignal
 from PyQt6.QtGui import QDesktopServices, QPixmap
 from PyQt6.QtWidgets import (
     QFileDialog,
@@ -21,10 +21,14 @@ from ..core.sound_fx import SFX
 from .aes_visualizer import AesVisualizerWidget
 from .click_guard import click_ok
 from .pixel_sprites import get_icon, get_sprite
+from .ux_tour import ContextCoachBar
 
 
 class ChatPanelWidget(QWidget):
     """Khung nhan tin & gui anh truc quan hoa truc tiep qua trinh Ma hoa AES-256-GCM."""
+
+    request_goto_keygen = pyqtSignal()
+    request_auto_solo_chat = pyqtSignal(str, bool)  # text, secure
 
     def __init__(self, ctrl: HermexSessionController, parent=None):
         super().__init__(parent)
@@ -41,7 +45,10 @@ class ChatPanelWidget(QWidget):
     def _build_ui(self):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(10, 8, 10, 8)
-        outer.setSpacing(8)
+        outer.setSpacing(6)
+
+        self.coach_bar = ContextCoachBar()
+        outer.addWidget(self.coach_bar)
 
         # 1. San khau minh hoa 3 chang AES-256-GCM (Ban goc -> Ma AES / Anh nhieu tuyet -> Giai ma + Pixel Eve)
         self.aes_viz = AesVisualizerWidget()
@@ -142,6 +149,23 @@ class ChatPanelWidget(QWidget):
         cc_lay.addLayout(comp_row)
         outer.addWidget(chat_card, stretch=1)
         self._refresh_mode_styles()
+        self.refresh_coach_bar()
+
+    def refresh_coach_bar(self):
+        if self._has_key:
+            self.coach_bar.set_tip(
+                "Đã có khóa ánh sáng! Gõ tin nhắn rồi nhấn Enter để xem nội dung biến thành mã AES trước khi đi qua Wi-Fi.",
+                "Thử ảnh mẫu",
+                self._demo_sample_image_aes,
+                badge="SẴN SÀNG",
+            )
+        else:
+            self.coach_bar.set_tip(
+                "Bạn vẫn gõ 'Gửi thường' để thử ngay (app tự nối thử 1 máy). Muốn 'Gửi mã hóa' thì tạo khóa trước nhé!",
+                "Tạo khóa",
+                self.request_goto_keygen.emit,
+                badge="HƯỚNG DẪN",
+            )
 
     def _build_welcome_empty_state(self) -> QFrame:
         box = QFrame()
@@ -211,6 +235,8 @@ class ChatPanelWidget(QWidget):
         if self.ctrl.is_connected():
             use_sec = self._secure_mode and self._has_key
             self.ctrl.send_chat(phrase, secure=use_sec)
+        elif self.ctrl.hw_mode == "virtual" and not self._secure_mode:
+            self.request_auto_solo_chat.emit(phrase, False)
         else:
             self._demo_text_transfer(self._has_key, custom_text=phrase)
 
@@ -263,8 +289,10 @@ class ChatPanelWidget(QWidget):
 
     def _on_lan_state(self, state: str, _detail: str):
         connected = (state == "connected")
-        self.send_btn.setEnabled(connected)
+        # O che do Mo phong, luon cho phep bam Gui (app tu noi thu 1 may neu chua noi)
+        self.send_btn.setEnabled(connected or self.ctrl.hw_mode == "virtual")
         self.attach_btn.setEnabled(connected and self._has_key)
+        self.refresh_coach_bar()
 
     def _on_key_state_changed(self, active: bool, n_bits: int, fp: str, reason: str):
         self._has_key = active
@@ -288,6 +316,7 @@ class ChatPanelWidget(QWidget):
             if reason:
                 self._add_system_note(reason)
         self._refresh_mode_styles()
+        self.refresh_coach_bar()
 
     def _insert_widget(self, w: QWidget):
         idx = max(0, self.feed_lay.count() - 1)
@@ -395,6 +424,18 @@ class ChatPanelWidget(QWidget):
     def _send_current_text(self):
         txt = self.input_edit.text().strip()
         if not txt:
+            return
+        if not self.ctrl.is_connected():
+            if self.ctrl.hw_mode == "virtual":
+                if self._secure_mode and not self._has_key:
+                    self._add_system_note("Chưa có khóa ánh sáng - đang gửi thử tin thường để bạn xem trước nhé!")
+                    self.request_auto_solo_chat.emit(txt, False)
+                    self.input_edit.clear()
+                    return
+                self.request_auto_solo_chat.emit(txt, self._secure_mode)
+                self.input_edit.clear()
+                return
+            self._add_system_note("Chế độ Mạch thật: hãy nối 2 máy Alice và Bob trước khi gửi tin.")
             return
         if self.ctrl.send_chat(txt, secure=self._secure_mode):
             self.input_edit.clear()

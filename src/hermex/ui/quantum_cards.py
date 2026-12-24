@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayou
 
 from ..core.sound_fx import SFX
 from .pixel_sprites import get_icon
+from .theme import fs
 
 HONEST_SCIENCE_NOTE = (
     "Lưu ý nhỏ: HERMEX dùng tia laser đỏ thường (rất nhiều hạt sáng đi cùng lúc) để bạn dễ nhìn cách BB84 "
@@ -390,12 +391,7 @@ class QuantumFactCard(QFrame):
         top = QHBoxLayout()
         top.setSpacing(4)
         self.tag_lbl = QLabel("")
-        self.tag_lbl.setStyleSheet(
-            "background: #FFD43B; color: #080B33; padding: 1px 5px; "
-            "font-size: 9px; font-weight: 800; border: 1px solid #080B33;"
-        )
         self.count_lbl = QLabel(f"1/{len(QUANTUM_CONCEPTS)}")
-        self.count_lbl.setStyleSheet("color: #9AA6E0; font-family: 'JetBrains Mono', monospace; font-size: 10px; font-weight: 700;")
         top.addWidget(self.tag_lbl)
         top.addStretch(1)
         top.addWidget(self.count_lbl)
@@ -403,12 +399,10 @@ class QuantumFactCard(QFrame):
 
         self.title_lbl = QLabel("")
         self.title_lbl.setWordWrap(True)
-        self.title_lbl.setStyleSheet("color: #FFFFFF; font-size: 11.5px; font-weight: 800;")
         lay.addWidget(self.title_lbl)
 
         self.body_lbl = QLabel("")
         self.body_lbl.setWordWrap(True)
-        self.body_lbl.setStyleSheet("color: #DCE2FF; font-size: 10.5px; line-height: 1.25;")
         lay.addWidget(self.body_lbl)
 
         foot = QHBoxLayout()
@@ -434,7 +428,25 @@ class QuantumFactCard(QFrame):
         foot.addWidget(self.btn_try)
         lay.addLayout(foot)
 
+        self.apply_font_scale()
         self._render()
+
+    def apply_font_scale(self):
+        self.tag_lbl.setStyleSheet(
+            f"background: #FFD43B; color: #080B33; padding: 1px 5px; "
+            f"font-size: {fs(10)}; font-weight: 800; border: 1px solid #080B33;"
+        )
+        self.count_lbl.setStyleSheet(
+            f"color: #9AA6E0; font-family: 'JetBrains Mono', monospace; font-size: {fs(11)}; font-weight: 700;"
+        )
+        self.title_lbl.setStyleSheet(f"color: #FFFFFF; font-size: {fs(13)}; font-weight: 800;")
+        self._render_body_style()
+
+    def _render_body_style(self):
+        if not self._revealed:
+            self.body_lbl.setStyleSheet(f"color: #FFE58F; font-size: {fs(12)}; font-weight: 700; line-height: 1.28;")
+        else:
+            self.body_lbl.setStyleSheet(f"color: #DCE2FF; font-size: {fs(12)}; font-weight: 500; line-height: 1.28;")
 
     def _step(self, delta: int):
         SFX.play("click")
@@ -461,12 +473,12 @@ class QuantumFactCard(QFrame):
         self.title_lbl.setText(str(c["title"]))
         if not self._revealed:
             self.body_lbl.setText(f"Đố bạn: {c['hook']}")
-            self.body_lbl.setStyleSheet("color: #FFE58F; font-size: 10.5px; font-weight: 700; line-height: 1.25;")
+            self._render_body_style()
             self.btn_flip.setIcon(get_icon("gem_gold"))
             self.btn_flip.setText("Xem đáp án")
         else:
             self.body_lbl.setText(str(c["plain"]))
-            self.body_lbl.setStyleSheet("color: #DCE2FF; font-size: 10.5px; font-weight: 500; line-height: 1.25;")
+            self._render_body_style()
             self.btn_flip.setIcon(get_icon("key"))
             self.btn_flip.setText("Tìm hiểu sâu")
 

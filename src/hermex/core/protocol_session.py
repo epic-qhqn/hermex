@@ -1897,7 +1897,8 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             f"{who} Đã gom {len(self.key_pool)}/{self.key_target_bits} bit khóa. Chạy thêm lượt để đủ."
         )
         if self._fill_origin and self._fill_args and self._fill_count < 8 and self.last_channel_status == "GREEN":
-            QTimer.singleShot(600, self._refill_once)
+            delay_ms = 260 if self.hw_mode == "virtual" else 600
+            QTimer.singleShot(delay_ms, self._refill_once)
 
     def _refill_once(self):
         if not self._fill_origin or self._active_task != "idle" or not self.is_connected() or not self._fill_args:
