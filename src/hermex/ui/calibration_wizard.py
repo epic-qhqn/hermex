@@ -26,6 +26,7 @@ from ..core.calibration import (
     update_calib_tuning,
 )
 from ..core.hardware import DarkMeasureWorker, LiveLdrMonitorWorker, QuickHwTestWorker
+from ..core.latency import DEFAULT_TIMING, TIMING_LIMITS
 from ..core.protocol_session import HermexSessionController
 from ..core.qkd_engine import (
     DEFAULT_LASER_PWM,
@@ -139,6 +140,7 @@ class CalibrationWizardDialog(QDialog):
         self.ctrl.live_adc_sample.connect(self._on_live_sample)
         self.ctrl.progress_changed.connect(self._on_ctrl_progress)
         self.ctrl.busy_changed.connect(self._on_ctrl_busy)
+        self.ctrl.timing_changed.connect(self._show_timing)
 
     def _build_ui(self):
         root = QVBoxLayout(self)
@@ -160,6 +162,7 @@ class CalibrationWizardDialog(QDialog):
         self._tabs.setObjectName("WorkspaceTabs")
         self._tabs.addTab(self._build_sensor_tab(), "Cảm biến sáng")
         self._tabs.addTab(self._build_servo_laser_tab(), "Góc xoay && Laser")
+        self._tabs.addTab(self._build_latency_tab(), "Độ trễ")
         root.addWidget(self._tabs, stretch=1)
 
         foot = QHBoxLayout()
@@ -342,7 +345,7 @@ class CalibrationWizardDialog(QDialog):
         l2 = QVBoxLayout(c2)
         l2.setContentsMargins(12, 10, 12, 10)
         l2.setSpacing(8)
-        h2 = QLabel("Độ sáng tia laser & thời gian chờ")
+        h2 = QLabel("Độ sáng tia laser")
         h2.setObjectName("SidebarHeading")
         l2.addWidget(h2)
 
@@ -368,12 +371,6 @@ class CalibrationWizardDialog(QDialog):
         ls_btns.addWidget(b_lon)
         ls_btns.addWidget(b_loff)
         ls_btns.addStretch(1)
-        ls_btns.addWidget(QLabel("Chờ servo:"))
-        self.wait_spin = QSpinBox()
-        self.wait_spin.setRange(150, 500)
-        self.wait_spin.setSingleStep(25)
-        self.wait_spin.setSuffix(" ms")
-        ls_btns.addWidget(self.wait_spin)
         l2.addLayout(ls_btns)
 
         self.hw_test_status = QLabel("Sẵn sàng kiểm tra mạch ESP32.")
@@ -423,6 +420,95 @@ class CalibrationWizardDialog(QDialog):
         lay.addStretch(1)
         return w
 
+    def _build_latency_tab(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(10)
+
+        card = QFrame()
+        card.setObjectName("LightCard")
+        box = QVBoxLayout(card)
+        box.setContentsMargins(12, 10, 12, 10)
+        box.setSpacing(8)
+        head = QLabel("Tự đo độ trễ mạch thật")
+        head.setObjectName("SidebarHeading")
+        box.addWidget(head)
+        note = QLabel("Ghép đôi 2 máy ở chế độ Mạch thật, chỉnh tia vào đúng cảm biến rồi bấm đo.")
+        note.setWordWrap(True)
+        box.addWidget(note)
+        self.lat_btn = QPushButton("Tự đo độ trễ")
+        self.lat_btn.setObjectName("PrimaryBtn")
+        self.lat_btn.clicked.connect(self._run_latency_test)
+        box.addWidget(self.lat_btn)
+        self.lat_report = QLabel("Chưa đo.")
+        self.lat_report.setWordWrap(True)
+        self.lat_report.setStyleSheet("background: #080B33; color: #FFD43B; padding: 7px 10px; font-weight: 700;")
+        box.addWidget(self.lat_report)
+        lay.addWidget(card)
+
+        edit = QFrame()
+        edit.setObjectName("SoftBox")
+        grid = QGridLayout(edit)
+        grid.setContentsMargins(12, 8, 12, 8)
+        grid.setSpacing(6)
+
+        def _spin(row: int, text: str, key: str) -> QSpinBox:
+            lo, hi = TIMING_LIMITS[key]
+            sp = QSpinBox()
+            sp.setRange(lo, hi)
+            sp.setSingleStep(10)
+            sp.setSuffix(" ms")
+            grid.addWidget(QLabel(text), row, 0)
+            grid.addWidget(sp, row, 1)
+            return sp
+
+        self.alice_settle_spin = _spin(0, "Chờ servo Alice:", "alice_settle_ms")
+        self.laser_settle_spin = _spin(1, "Chờ Laser và cảm biến:", "laser_settle_ms")
+        self.wait_spin = _spin(2, "Chờ servo Bob:", "wait_ms")
+        apply_btn = QPushButton("Áp dụng số đang nhập")
+        apply_btn.setObjectName("SoftCobaltBtn")
+        apply_btn.clicked.connect(self._apply_timing)
+        grid.addWidget(apply_btn, 3, 0, 1, 2)
+        lay.addWidget(edit)
+        lay.addStretch(1)
+        return w
+
+    def _run_latency_test(self):
+        if not click_ok("dlg_latency", 1500):
+            return
+        SFX.play("click")
+        self._stop_live()
+        if self.ctrl.start_latency_test():
+            self.lat_report.setText("Đang đo, chờ khoảng 15 giây...")
+        else:
+            self.lat_report.setText("Chưa đo được: cần ghép đôi 2 máy cùng ở chế độ Mạch thật.")
+
+    def _timing_from_ui(self) -> dict:
+        return {
+            "alice_settle_ms": self.alice_settle_spin.value(),
+            "laser_settle_ms": self.laser_settle_spin.value(),
+            "wait_ms": self.wait_spin.value(),
+        }
+
+    def _timing_edited(self) -> bool:
+        return any(self.ctrl.timing[k] != v for k, v in self._timing_from_ui().items())
+
+    def _apply_timing(self):
+        SFX.play("green_ok")
+        self.ctrl.set_timing(self._timing_from_ui(), source="manual")
+        self.lat_report.setText("Đã áp dụng số bạn nhập cho cả 2 máy.")
+
+    def _show_timing(self, timing: dict):
+        self.alice_settle_spin.setValue(int(timing["alice_settle_ms"]))
+        self.laser_settle_spin.setValue(int(timing["laser_settle_ms"]))
+        self.wait_spin.setValue(int(timing["wait_ms"]))
+        report = timing.get("report")
+        if report:
+            self.lat_report.setText("\n".join(
+                f"{name}: {'không đo được, giữ số cũ' if ms is None else f'{ms} ms'}" for name, ms in report
+            ))
+
     def _set_net_mode_ui(self, mode: str):
         SFX.play("click")
         self.ctrl.set_net_config(mode=mode, extra_margin_ms=self.sl_net_margin.value())
@@ -463,7 +549,9 @@ class CalibrationWizardDialog(QDialog):
         self.sl_trim_a.setValue(get_servo_trim(cal, "Alice"))
         self.sl_trim_b.setValue(get_servo_trim(cal, "Bob"))
         self.pwm_slider.setValue(int(cal.get("laser_pwm", self.ctrl.laser_pwm)))
-        self.wait_spin.setValue(int(cal.get("optimal_wait_ms", self.ctrl.wait_ms)))
+        self._show_timing(self.ctrl.timing)
+        if self.ctrl.timing["source"] == "default":
+            self.wait_spin.setValue(int(cal.get("optimal_wait_ms", self.ctrl.wait_ms)))
         self.sl_net_margin.setValue(int(self.ctrl.net_extra_margin_ms))
         self._set_net_mode_ui(self.ctrl.net_mode)
 
@@ -503,10 +591,14 @@ class CalibrationWizardDialog(QDialog):
         self.sl_trim_a.setValue(0)
         self.sl_trim_b.setValue(0)
         self.pwm_slider.setValue(255)
+        self.alice_settle_spin.setValue(int(DEFAULT_TIMING["alice_settle_ms"]))
+        self.laser_settle_spin.setValue(int(DEFAULT_TIMING["laser_settle_ms"]))
         self.wait_spin.setValue(DEFAULT_WAIT_MS)
 
     def _save_and_apply(self):
         SFX.play("green_ok")
+        if self._timing_edited():
+            self.ctrl.set_timing(self._timing_from_ui(), source="manual")
         updated = update_calib_tuning(
             self.ctrl.calib_2d,
             servo_trim_alice=self.sl_trim_a.value(),
@@ -669,6 +761,7 @@ class CalibrationWizardDialog(QDialog):
 
     def _on_ctrl_busy(self, busy: bool, _task: str):
         self.scan_btn.setEnabled(not busy)
+        self.lat_btn.setEnabled(not busy)
         self.dark_btn.setEnabled(not busy)
 
     def _on_calib_updated(self, _calib: dict, _analysis: dict):

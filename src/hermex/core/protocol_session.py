@@ -11,6 +11,7 @@ from typing import Dict, List, Optional, Tuple
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
+from .latency import LatencyFlowMixin, clamp_timing
 from .calibration import (
     ROOT_DIR,
     analyze_environment,
@@ -55,7 +56,8 @@ from .qkd_engine import (
 )
 
 
-class HermexSessionController(QObject):
+class HermexSessionController(LatencyFlowMixin, QObject):
+    timing_changed = pyqtSignal(dict)
     """State machine thong nhat cho ca Alice va Bob tren ket noi LAN duy tri lien tuc."""
 
     log_emitted = pyqtSignal(str)
@@ -161,6 +163,11 @@ class HermexSessionController(QObject):
         # Bien tam BB84 / Calib
         self._reset_run_buffers()
 
+        # Thong so cho theo do tre that cua linh kien
+        self._init_latency((self.calib_2d or {}).get("timing"))
+        if self.timing["source"] != "default":
+            self.wait_ms = int(self.timing["wait_ms"])
+
     def _reset_run_buffers(self):
         self.alice_bits: List[int] = []
         self.alice_bases: List[str] = []
@@ -176,7 +183,7 @@ class HermexSessionController(QObject):
         self._cur_sim_alice_angle: Optional[int] = None
         self._session_laser_pwm: int = self.laser_pwm
         self._session_dark_diff: bool = False
-        self._laser_phase: str = "idle"  # off_for_dark | on_for_light | idle
+        self._laser_phase: str = "idle"  # off_for_dark | on_for_light | calib_dark | calib_light | idle
 
         self.matched_indices: List[int] = []
         self.sample_indices: List[int] = []
@@ -326,10 +333,15 @@ class HermexSessionController(QObject):
         else:
             comp = f"Mới chốt: Lỗi <= {new_tq:.0f}%, Sáng >= {new_tl * 100:.0f}%"
         enriched = dict(adaptive)
+        if self.timing["source"] != "default":
+            enriched["optimal_wait_ms"] = int(self.timing["wait_ms"])
         enriched["comparison"] = comp
         self.t_q = new_tq
         self.t_l = new_tl
         self.t_block_l = float(adaptive.get("t_block", self.t_block_l))
+        if self.timing["source"] != "default":
+            # So da do/chinh tay tren mach that duoc uu tien hon goi y theo anh sang
+            adaptive = dict(adaptive, optimal_wait_ms=int(self.timing["wait_ms"]))
         if "optimal_wait_ms" in adaptive:
             self.wait_ms = int(adaptive["optimal_wait_ms"])
         self.env_calib_info = enriched
@@ -626,6 +638,10 @@ class HermexSessionController(QObject):
         self.hw.bob_dark_done.connect(self._on_bob_dark_done)
         self.hw.bob_measure_done.connect(self._on_bob_measure_done)
         self.hw.error_occurred.connect(self._on_hw_error)
+        self.hw.lat_armed.connect(self._on_lat_armed)
+        self.hw.lat_measured.connect(self._on_lat_measured)
+        self.hw.lat_ramp.connect(self._on_lat_ramp)
+        self.hw.light_settle_s = self.timing["laser_settle_ms"] / 1000.0
         self.hw.start()
 
     def _on_hw_ready(self, supports_f1: bool):
@@ -658,6 +674,7 @@ class HermexSessionController(QObject):
 
     def _finish_task(self, note: str = ""):
         self._clear_retry()
+        self._lat_timer.stop()
         self._active_task = "idle"
         self._pending_task_cb = None
         self._stop_hw_worker()
@@ -934,6 +951,19 @@ class HermexSessionController(QObject):
     # XU LY GOI TIN DEN
     # ------------------------------------------------------------------
 
+    def _save_calib(self, calib: dict):
+        save_calib_2d(calib)
+
+    def _adopt_timing(self, calib: dict):
+        """Giu so do tre cua may nay neu bang hieu chuan tu may kia khong co."""
+        remote = calib.get("timing")
+        if isinstance(remote, dict) and remote.get("source", "default") != "default":
+            self.timing = clamp_timing(remote)
+            self.wait_ms = int(self.timing["wait_ms"])
+            self.timing_changed.emit(dict(self.timing))
+        elif self.timing["source"] != "default":
+            calib["timing"] = dict(self.timing)
+
     def _on_message_received(self, msg: dict, nbytes: int):
         """Vo an toan: goi la hoac thieu truong chi bi bo qua, khong bao gio lam sap app."""
         try:
@@ -970,6 +1000,7 @@ class HermexSessionController(QObject):
         if mtype == "CALIB_SYNC":
             new_cal = msg.get("calib_2d")
             if isinstance(new_cal, dict):
+                self._adopt_timing(new_cal)
                 if self.hw_mode == "real":
                     save_calib_2d(new_cal)
                 self.calib_2d = new_cal
@@ -1064,6 +1095,9 @@ class HermexSessionController(QObject):
             )
             return
 
+        if self._dispatch_latency(mtype, msg):
+            return
+
         # --- CALIBRATION ---
         if self.role == "Alice" and mtype == "CALIB_REQUEST":
             if not self.is_busy():
@@ -1073,7 +1107,25 @@ class HermexSessionController(QObject):
             self._bob_on_calib_init(msg)
             return
         if self.role == "Alice" and mtype == "CALIB_READY":
-            self._alice_start_calib_step(0)
+            if self.hw and self.hw.supports_laser_pwm:
+                self._laser_phase = "calib_dark"
+                self.laser_pwm_changed.emit(0)
+                self.hw.enqueue_alice_laser(0, 0)
+            else:
+                self._alice_start_calib_step(0)
+            return
+        if self.role == "Bob" and mtype == "CALIB_DARK":
+            if self._active_task == "calib" and self.hw:
+                wait = max(400, self._calib_wait_ms, int(self.timing["laser_settle_ms"]))
+                self.hw.enqueue_bob_move_and_dark(0, 0, wait, n_samples=9)
+            return
+        if self.role == "Alice" and mtype == "CALIB_DARK_ACK":
+            if self._active_task == "calib" and self.hw:
+                self._laser_phase = "calib_light"
+                self.laser_pwm_changed.emit(self._session_laser_pwm)
+                self.hw.enqueue_alice_laser(
+                    0, self._session_laser_pwm, settle_s=self.timing["laser_settle_ms"] / 1000.0
+                )
             return
         if self.role == "Bob" and mtype == "CALIB_STEP":
             self._bob_on_calib_step(int(msg["step"]), int(msg["alice_angle"]), int(msg["bob_angle"]))
@@ -1178,7 +1230,7 @@ class HermexSessionController(QObject):
         a_ang, _ = self._calib_pairs[step_idx]
         self.angle_updated.emit("Alice", a_ang)
         if self.hw:
-            self.hw.enqueue_alice_angle(step_idx, a_ang)
+            self.hw.enqueue_alice_angle(step_idx, a_ang, settle_s=self.timing["alice_settle_ms"] / 1000.0)
 
     def _bob_on_calib_init(self, msg: dict):
         self._reset_run_buffers()
@@ -1210,6 +1262,7 @@ class HermexSessionController(QObject):
     def _alice_on_calib_done(self, msg: dict):
         new_calib = msg.get("calib_2d")
         if isinstance(new_calib, dict):
+            self._adopt_timing(new_calib)
             if self.hw_mode == "real":
                 save_calib_2d(new_calib)
             self.calib_2d = new_calib
@@ -1248,9 +1301,14 @@ class HermexSessionController(QObject):
         ang = self.alice_angles[r_idx]
         self.angle_updated.emit("Alice", ang)
         if self.hw:
-            self.hw.enqueue_alice_angle(r_idx, ang)
+            self.hw.enqueue_alice_angle(r_idx, ang, settle_s=self.timing["alice_settle_ms"] / 1000.0)
 
     def _on_alice_angle_done(self, r_idx: int):
+        if self._active_task == "latency":
+            cb, self._lat_angle_cb = self._lat_angle_cb, None
+            if cb is not None:
+                cb()
+            return
         if self._active_task == "calib":
             a_ang, b_ang = self._calib_pairs[r_idx]
             self._send_tcp({"type": "CALIB_STEP", "step": r_idx, "alice_angle": a_ang, "bob_angle": b_ang})
@@ -1269,7 +1327,13 @@ class HermexSessionController(QObject):
     def _on_alice_laser_done(self, r_idx: int, pwm: int):
         if r_idx < 0:
             return
-        if self._laser_phase == "off_for_dark":
+        if self._laser_phase == "calib_dark":
+            self._laser_phase = "idle"
+            self._send_tcp({"type": "CALIB_DARK"})
+        elif self._laser_phase == "calib_light":
+            self._laser_phase = "idle"
+            self._alice_start_calib_step(0)
+        elif self._laser_phase == "off_for_dark":
             self._laser_phase = "idle"
             payload: Dict[str, object] = {"type": "ROUND_READY", "round": r_idx, "dark_first": True}
             if self.hw_mode == "virtual" and self.peer_info.get("hw_mode") == "virtual":
@@ -1330,7 +1394,7 @@ class HermexSessionController(QObject):
         if dark_first:
             self.laser_pwm_changed.emit(0)
             self.hw.enqueue_bob_move_and_dark(
-                r_idx, ang, self.wait_ms, n_samples=self.n_samples, sim_alice_angle=self._cur_sim_alice_angle
+                r_idx, ang, max(self.wait_ms, int(self.timing["laser_settle_ms"])), n_samples=self.n_samples, sim_alice_angle=self._cur_sim_alice_angle
             )
         else:
             self._cur_round_dark_adc = None
@@ -1340,6 +1404,12 @@ class HermexSessionController(QObject):
             )
 
     def _on_bob_dark_done(self, r_idx: int, adc_dark: int):
+        if self._active_task == "calib":
+            self.dark_sd = self.dark_sd if self.dark_measured else 0.0
+            self.set_dark_baseline(float(adc_dark), self.dark_sd)
+            self.live_adc_sample.emit(int(adc_dark))
+            self._send_tcp({"type": "CALIB_DARK_ACK", "adc_dark": int(adc_dark)})
+            return
         self._cur_round_dark_adc = int(adc_dark)
         self._send_tcp({"type": "ROUND_DARK_ACK", "round": r_idx, "adc_dark": self._cur_round_dark_adc})
 
@@ -1381,6 +1451,7 @@ class HermexSessionController(QObject):
                     laser_pwm=self._session_laser_pwm,
                     dark_sd=self.dark_sd,
                 )
+                self._adopt_timing(new_calib)
                 if self.hw_mode == "real":
                     save_calib_2d(new_calib)
                 self.calib_2d = new_calib

@@ -131,7 +131,7 @@ def update_calib_tuning(
     if t_block is not None:
         out["t_block"] = round(float(t_block), 2)
     if optimal_wait_ms is not None:
-        out["optimal_wait_ms"] = max(150, min(600, int(optimal_wait_ms)))
+        out["optimal_wait_ms"] = max(150, min(2000, int(optimal_wait_ms)))
     out["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     return out
 

@@ -594,7 +594,7 @@ class MainWindow(QMainWindow):
         self.keybits_spin.setToolTip("Đủ số bit này mới mở khóa. Ít hơn thì nhanh hơn nhưng yếu hơn.")
         self.keybits_spin.valueChanged.connect(lambda v: setattr(self.ctrl, "key_target_bits", int(v)))
         self.wait_spin = QSpinBox()
-        self.wait_spin.setRange(150, 500)
+        self.wait_spin.setRange(150, 2000)
         self.wait_spin.setSingleStep(25)
         self.wait_spin.setValue(DEFAULT_WAIT_MS)
         self.wait_spin.setSuffix(" ms")
@@ -1026,11 +1026,13 @@ class MainWindow(QMainWindow):
         self.ctrl.channel_result.connect(self._on_channel_result)
         self.ctrl.key_state_changed.connect(self._on_key_state_changed)
         self.ctrl.key_pool_changed.connect(self._on_key_pool_changed)
+        self.ctrl.timing_changed.connect(self._on_timing_changed)
         self.ctrl.env_calibration_state_changed.connect(self._on_env_calibration_changed)
         self.ctrl.challenge_event.connect(self._on_challenge_event)
         self.ctrl.error_emitted.connect(self._on_ctrl_error)
 
     def _restore_initial_state(self):
+        QTimer.singleShot(0, lambda: self.ctrl.timing["source"] != "default" and self._on_timing_changed(self.ctrl.timing))
         saved = load_settings(self.settings_path)
         self._story_seen = bool(saved.get("_story_seen", False))
         self._tour_seen = bool(saved.get("_tour_seen", False))
@@ -1657,6 +1659,9 @@ class MainWindow(QMainWindow):
             self.l_bar.set_calibrated(False)
             self._update_next_step_guidance()
 
+    def _on_timing_changed(self, timing: dict):
+        self.wait_spin.setValue(int(timing["wait_ms"]))
+
     def _open_esp32_flasher(self):
         self.pixel_game.stop_hardware_monitors()
         SFX.play("click")
@@ -1734,7 +1739,8 @@ class MainWindow(QMainWindow):
         key = self.env_combo.currentData()
         for _, p_key, w_ms, n_smp, tq, tl in ENVIRONMENT_PROFILES:
             if p_key == key:
-                self.wait_spin.setValue(w_ms)
+                if self.ctrl.timing["source"] == "default":
+                    self.wait_spin.setValue(w_ms)
                 self.samples_spin.setValue(n_smp)
                 self.tq_spin.setValue(tq)
                 self.tl_spin.setValue(tl)

@@ -1447,5 +1447,42 @@ class TestHermexV3(unittest.TestCase):
                 os.remove(settings_tmp)
 
 
+class TestRealBoardFixes(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication(sys.argv)
+
+    def test_19_latency_math_and_manual_timing(self):
+        from hermex.core.latency import build_timing, clamp_timing, response_times, settle_time_ms
+
+        base = [1000] * 10
+        ramp = [(t, max(400, 1000 - max(0, t - 100) * 6)) for t in range(0, 600, 10)]
+        onset, dur = response_times(base, ramp)
+        self.assertTrue(100 <= onset <= 120, onset)
+        self.assertTrue(70 <= dur <= 110, dur)
+        self.assertIsNone(response_times(base, [(t, 1003) for t in range(0, 600, 10)]))
+        self.assertIsNone(settle_time_ms(1000, [(t, 1000) for t in range(0, 600, 10)]))
+
+        cur = clamp_timing(None)
+        out = build_timing(
+            {"bob_servo": 200.0, "laser_on": 40.0, "laser_off": 130.0, "alice_servo": 300.0},
+            {"laser_on": 50.0, "alice_servo": 60.0},
+            160.0,
+            cur,
+        )
+        self.assertEqual(out["wait_ms"], 275)
+        self.assertEqual(out["laser_settle_ms"], 170)
+        self.assertEqual(out["alice_settle_ms"], 190)
+        self.assertEqual(out["source"], "measured")
+        # Khong do duoc gi thi giu nguyen so cu
+        self.assertEqual(build_timing({}, {}, None, cur)["source"], "default")
+
+        ctrl = HermexSessionController()
+        ctrl.set_timing({"wait_ms": 525, "laser_settle_ms": 9999}, source="manual", broadcast=False)
+        self.assertEqual(ctrl.timing["laser_settle_ms"], 1500)
+        ctrl.apply_calibrated_thresholds({"t_q": 12.0, "t_l": 0.8, "optimal_wait_ms": 200})
+        self.assertEqual(ctrl.wait_ms, 525)
+        self.assertEqual(ctrl.env_calib_info["optimal_wait_ms"], 525)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

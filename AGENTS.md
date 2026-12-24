@@ -107,6 +107,12 @@ hermex/
 4. **Giao thức Serial ESP32-C3 (Firmware v2.0 Zero-Heap) & Phụ thuộc**: Giữ nguyên lệnh v1 `<angle>\n` -> `OK:<angle>`, `L:<pwm>` / `LON` / `LOFF` -> `LASER:<pwm>` (Alice, LEDC `500 Hz`, `DEFAULT_LASER_PWM = 5`, `DEFAULT_LASER_WD_SEC = 300`) và `<angle>,<wait_ms>\n` / `R\n` -> `LDR:<val>` (Bob); bổ sung lệnh bảo vệ/chẩn đoán v2 `VER`, `PING`, `STAT`, `STOP`, `DETACH`, `BL:0/1`, `TEST`, `WD:<sec>` (Alice) và `RS` (Bob). Luôn mở cổng qua `open_serial_no_reset()` để tránh reset USB-CDC. Chỉ dùng thư viện trong `requirements.txt` (`py -3.14`), không thêm dependency nặng như `PyQt6-WebEngine`.
 5. **Trung thực khoa học**: Luôn nêu rõ HERMEX mô phỏng BB84 bằng laser cổ điển (chưa phải nguồn photon đơn lẻ).
 
+### Lưu ý khi chạy mạch thật (bổ sung)
+- Mỗi cổng COM chỉ một luồng được giữ (`SyncESP32Board` tự khóa). Hộp thoại có đọc Serial phải dừng luồng trong `done()`, không chỉ `closeEvent()`.
+- Không gọi `arduino-cli`, PowerShell hay Serial trực tiếp trên luồng giao diện.
+- Hiệu chuẩn 2 trạm đo nền tối khi Laser Alice tắt trước, rồi mới quét 4 cặp góc.
+- Thông số chờ (`alice_settle_ms`, `laser_settle_ms`, `wait_ms`) lấy từ `core/latency.py`; số đã đo hoặc chỉnh tay được ưu tiên hơn gợi ý theo ánh sáng.
+
 ## 5. Kiến trúc Teardown 3D (đúc kết từ `elvarofficial/teardown`)
 Hệ thống tháo lắp 3D được tách module độc lập tại `src/hermex/ui/teardown/` + `src/hermex/assets/hermex_teardown_config.json`, giữ nguyên pipeline **1-pass VBO trên VRAM** của `optical_bench_3d.py` (không FBO, không bloom/GTAO, không cấp phát lại VBO mỗi khung hình):
 - **Tách 4 lớp rõ ràng**:

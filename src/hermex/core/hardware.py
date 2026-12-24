@@ -10,6 +10,7 @@ from PyQt6.QtCore import QThread, pyqtSignal
 import serial
 import serial.tools.list_ports
 
+from .latency import response_times, settle_time_ms
 from .qkd_engine import DEFAULT_LASER_PWM, pwm_to_visual_brightness
 
 
@@ -586,6 +587,9 @@ class HardwareSessionWorker(QThread):
     bob_measure_done = pyqtSignal(int, int)   # round_idx, adc_median
     bob_dark_done = pyqtSignal(int, int)      # round_idx, adc_dark_median
     error_occurred = pyqtSignal(str)
+    lat_armed = pyqtSignal(str)               # Bob da ghi xong muc nen, cho Alice tac dong
+    lat_measured = pyqtSignal(str, float, float)  # probe, ms (-1 = khong thay tin hieu doi), luc bat dau doi
+    lat_ramp = pyqtSignal(float)              # Alice: thoi gian tu luc gui goc den khi mach bao OK
 
     def __init__(
         self,
@@ -603,6 +607,7 @@ class HardwareSessionWorker(QThread):
         self.supports_laser_pwm = True if virtual_cfg is not None else False
         self.cmd_queue: "queue.Queue[tuple]" = queue.Queue()
         self._stop_flag = False
+        self.light_settle_s = 0.06
 
     def enqueue_alice_angle(self, round_idx: int, angle: int, settle_s: float = 0.04):
         self.cmd_queue.put(("alice", round_idx, angle, settle_s))
@@ -642,6 +647,40 @@ class HardwareSessionWorker(QThread):
     ):
         """Tuong thich che do doc 1 lan (firmware cu hoac khong chop tat Laser)."""
         self.cmd_queue.put(("bob", round_idx, angle, wait_ms, n_samples, sim_alice_angle))
+
+    def enqueue_alice_timed_angle(self, angle: int):
+        self.cmd_queue.put(("alice_timed", angle))
+
+    def enqueue_bob_latency(self, probe: str, window_s: float):
+        self.cmd_queue.put(("latency", probe, window_s))
+
+    def _trace(self, board: "SyncESP32Board", seconds: float) -> List[Tuple[float, int]]:
+        t0 = time.monotonic()
+        out: List[Tuple[float, int]] = []
+        while not self._stop_flag and time.monotonic() - t0 < seconds:
+            v = board.read_bob_fast()
+            out.append(((time.monotonic() - t0) * 1000.0, v))
+            time.sleep(0.004)
+        return out
+
+    def _run_latency(self, board: "SyncESP32Board", probe: str, window_s: float):
+        if not board.supports_f1:
+            raise SerialConnectionError("Firmware Bob cu, hay nap ban moi de do do tre.")
+        if probe == "bob_servo":
+            results = []
+            board.measure_bob_median(0, wait_ms=900, n_samples=1)
+            for angle in (45, 0):
+                before = board.read_bob_median_fast(5)
+                board.measure_bob_median(angle, wait_ms=0, n_samples=1)
+                results.append(settle_time_ms(before, self._trace(board, 1.2)))
+            good = [r for r in results if r is not None]
+            self.lat_measured.emit(probe, max(good) if good else -1.0, 0.0)
+            return
+        baseline = [v for _, v in self._trace(board, 0.2)]
+        self.lat_armed.emit(probe)
+        times = response_times(baseline, self._trace(board, window_s))
+        onset, value = times if times is not None else (0.0, -1.0)
+        self.lat_measured.emit(probe, value, onset)
 
     def stop(self):
         self._stop_flag = True
@@ -753,9 +792,15 @@ class HardwareSessionWorker(QThread):
                     self.bob_dark_done.emit(r_idx, first)
                 elif kind == "bob_light":
                     _, r_idx, _angle, n_samples, _sim_a, _sim_pwm = task
-                    time.sleep(0.06)  # cho LDR dap ung sau khi bat Laser
+                    time.sleep(self.light_settle_s)  # cho LDR dap ung sau khi bat Laser
                     adc = board.read_bob_median_fast(n_samples=n_samples) if board.supports_f1 else board.measure_bob_median(_angle, wait_ms=80, n_samples=1)
                     self.bob_measure_done.emit(r_idx, adc)
+                elif kind == "alice_timed":
+                    t0 = time.monotonic()
+                    board.send_alice_angle(task[1], settle_s=0.0)
+                    self.lat_ramp.emit((time.monotonic() - t0) * 1000.0)
+                elif kind == "latency":
+                    self._run_latency(board, task[1], task[2])
                 elif kind == "bob":
                     _, r_idx, angle, wait_ms, n_samples, _sim_a = task
                     adc = board.measure_bob_median(angle, wait_ms=wait_ms, n_samples=n_samples)
