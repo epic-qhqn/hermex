@@ -1,4 +1,5 @@
 """Chong bam lap: bo qua cac cu bam lien tuc vao cung 1 nut trong khoang thoi gian ngan."""
+from PyQt6.QtCore import QThread, QTimer
 import time
 from typing import Dict
 
@@ -18,3 +19,12 @@ def click_ok(key: str, cooldown_ms: int = 700) -> bool:
 def reset_guards() -> None:
     """Xoa moc thoi gian (dung trong kiem thu de cac phep bam lien tiep khong bi chan)."""
     _last_hit.clear()
+
+
+def dispose_dialog(dlg) -> None:
+    """Huy hop thoai da dong de khong tich luy (cho luong nen chay xong roi moi huy)."""
+    running = [t for t in dlg.findChildren(QThread) if t.isRunning()]
+    if running:
+        running[0].finished.connect(lambda: QTimer.singleShot(50, lambda: dispose_dialog(dlg)))
+        return
+    dlg.deleteLater()

@@ -816,6 +816,11 @@ class CalibrationWizardDialog(QDialog):
         if self._tour is not None and self._tour.isVisible():
             self._tour.sync_geometry()
 
+    def done(self, result: int):
+        # "Đóng", "Lưu", Esc khong goi closeEvent: phai nha cong COM o day
+        self._stop_live()
+        super().done(result)
+
     def closeEvent(self, event):
         self._stop_live()
         if self._dark_worker is not None and self._dark_worker.isRunning():

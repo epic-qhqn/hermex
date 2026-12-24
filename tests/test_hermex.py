@@ -1517,6 +1517,15 @@ class TestRealBoardFixes(unittest.TestCase):
             again.connect(wait_boot_s=0)  # cong phai duoc nha sau disconnect
             again.disconnect()
 
+        # Nut "Dong" goi accept(): van phai dung luong doc cam bien de nha cong COM
+        ctrl = HermexSessionController()
+        dlg = CalibrationWizardDialog(ctrl)
+        dlg._start_live()
+        worker = dlg._live_worker
+        dlg.accept()
+        self.assertIsNone(dlg._live_worker)
+        self.assertFalse(worker.isRunning())
+
         # Alice gui lai SESSION_INIT khi mach Bob mo cham: khong duoc khoi dong lai tu dau
         bob = HermexSessionController()
         bob.set_role("Bob")

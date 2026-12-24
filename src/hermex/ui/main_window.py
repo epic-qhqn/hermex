@@ -61,7 +61,7 @@ from ..core.wifi_hotspot import HotspotInfo, HotspotWorker
 from .calibration_wizard import CalibrationWizardDialog
 from .chat_panel import ChatPanelWidget
 from .circuit_viewer import CircuitDiagramsDialog
-from .click_guard import click_ok
+from .click_guard import click_ok, dispose_dialog
 from .firmware_dialog import Esp32FlasherDialog
 from .help_coach import ConceptHelpButton, StemMiniLabDialog, StoryIntroDialog
 from .optical_bench_2d import OpticalBench2DWidget
@@ -1659,13 +1659,24 @@ class MainWindow(QMainWindow):
             self.l_bar.set_calibrated(False)
             self._update_next_step_guidance()
 
+    def _exec_dialog(self, dlg) -> None:
+        """Mo hop thoai: giam nhip sa ban phia sau cho do giat, dong xong thi huy han."""
+        timer = self.bench_2d._timer
+        prev = timer.interval()
+        timer.setInterval(120)
+        try:
+            dlg.exec()
+        finally:
+            timer.setInterval(prev)
+            dispose_dialog(dlg)
+
     def _on_timing_changed(self, timing: dict):
         self.wait_spin.setValue(int(timing["wait_ms"]))
 
     def _open_esp32_flasher(self):
         self.pixel_game.stop_hardware_monitors()
         SFX.play("click")
-        Esp32FlasherDialog(self.ctrl.role, self.com_combo.currentText(), self).exec()
+        self._exec_dialog(Esp32FlasherDialog(self.ctrl.role, self.com_combo.currentText(), self))
         self._refresh_com_ports()
 
     def _toggle_low_power_fps(self, low_power: bool):
@@ -1677,7 +1688,7 @@ class MainWindow(QMainWindow):
         dlg = CalibrationWizardDialog(self.ctrl, self)
         dlg.apply_profile_requested.connect(self._apply_profile_key)
         dlg.tuning_applied.connect(self._on_sensor_tuning_applied)
-        dlg.exec()
+        self._exec_dialog(dlg)
         self.pwm_slider.setValue(self.ctrl.laser_pwm)
 
     def _on_sensor_tuning_applied(self, cfg: dict):
@@ -1700,13 +1711,13 @@ class MainWindow(QMainWindow):
         self.sensor_summary_lbl.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 10.5px; font-weight: 800; color: #047857;")
 
     def _open_circuit_dialog(self):
-        CircuitDiagramsDialog(self).exec()
+        self._exec_dialog(CircuitDiagramsDialog(self))
 
     def _open_minilab_dialog(self, initial_tab: int = 0):
         tl_pct = round(float(self.ctrl.t_l) * 100.0) if self.ctrl.env_calibrated else 78.0
         dlg = StemMiniLabDialog(self._completed_challenges, initial_tab=initial_tab, t_l_pct=tl_pct, parent=self)
         dlg.try_scenario_requested.connect(self._on_try_stem_scenario)
-        dlg.exec()
+        self._exec_dialog(dlg)
 
     def _open_full_3d_dialog(self):
         """Mo 3D khong chan cua so chinh de vua tao khoa vua xem mo hinh chay."""
@@ -1721,6 +1732,10 @@ class MainWindow(QMainWindow):
             return
         dlg = Model3DInspectorDialog(self, ctrl=self.ctrl)
         dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        timer = self.bench_2d._timer
+        prev = timer.interval()
+        timer.setInterval(100)  # nhuong luong giao dien cho khung 3D
+        dlg.finished.connect(lambda *_: timer.setInterval(prev))
         dlg.destroyed.connect(lambda *_: setattr(self, "_dlg_3d", None))
         self._dlg_3d = dlg
         dlg.sync_from_bench(self.bench_2d)
