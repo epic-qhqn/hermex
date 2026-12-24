@@ -184,6 +184,8 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         self._session_laser_pwm: int = self.laser_pwm
         self._session_dark_diff: bool = False
         self._laser_phase: str = "idle"  # off_for_dark | on_for_light | calib_dark | calib_light | idle
+        self._rounds_started = False
+        self._session_sid = ""
 
         self.matched_indices: List[int] = []
         self.sample_indices: List[int] = []
@@ -926,8 +928,10 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             self.log_emitted.emit(
                 f"[Alice] Khởi chạy BB84 {self.n_rounds} lượt | Q <= {self.t_q:.0f}%, L >= {self.t_l * 100:.0f}% | PWM={self.laser_pwm}{mode_note}..."
             )
+            self._session_sid = f"{random.getrandbits(48):012x}"
             init_msg = {
                 "type": "SESSION_INIT",
+                "sid": self._session_sid,
                 "n_rounds": self.n_rounds,
                 "wait_ms": self.wait_ms,
                 "t_q": self.t_q,
@@ -1154,10 +1158,19 @@ class HermexSessionController(LatencyFlowMixin, QObject):
                 self._begin_alice_bb84()
             return
         if self.role == "Bob" and mtype == "SESSION_INIT":
+            sid = str(msg.get("sid", ""))
+            if sid and self._active_task == "bb84" and sid == self._session_sid:
+                # Alice gui lai vi mach that mo cham: khong mo lai tu dau
+                if self._hw_ready and not self.bob_bits:
+                    self._send_tcp({"type": "SESSION_READY", "n_rounds": self.n_rounds, "i_dark": self.i_dark_session})
+                return
             self._bob_on_session_init(msg)
             return
         if self.role == "Alice" and mtype == "SESSION_READY":
             self._clear_retry()
+            if self._rounds_started:
+                return
+            self._rounds_started = True
             if self._session_batch_mode and self.can_use_virtual_batch():
                 self._alice_send_next_batch(0)
             else:
@@ -1352,6 +1365,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
     def _bob_on_session_init(self, msg: dict):
         self._reset_run_buffers()
         self._active_task = "bb84"
+        self._session_sid = str(msg.get("sid", ""))
         self.n_rounds = int(msg["n_rounds"])
         self.wait_ms = int(msg["wait_ms"])
         self.t_q = float(msg["t_q"])

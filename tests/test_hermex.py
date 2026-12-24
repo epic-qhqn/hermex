@@ -1517,5 +1517,18 @@ class TestRealBoardFixes(unittest.TestCase):
             again.connect(wait_boot_s=0)  # cong phai duoc nha sau disconnect
             again.disconnect()
 
+        # Alice gui lai SESSION_INIT khi mach Bob mo cham: khong duoc khoi dong lai tu dau
+        bob = HermexSessionController()
+        bob.set_role("Bob")
+        msg = {"type": "SESSION_INIT", "sid": "abc", "n_rounds": 8, "wait_ms": 200, "t_q": 15, "t_l": 0.78}
+        with mock.patch.object(bob, "_ensure_hw_started") as start:
+            bob._dispatch_message(msg, 1)
+            bases = list(bob.bob_bases)
+            bob._dispatch_message(msg, 1)
+            self.assertEqual(start.call_count, 1)
+            self.assertEqual(bases, bob.bob_bases)
+        bob._finish_task()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
