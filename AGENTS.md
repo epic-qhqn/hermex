@@ -206,7 +206,7 @@ Phạm vi: chạy app thật (2 cửa sổ Alice/Bob trên Linux, 2 bo ESP32-C3 
     - Cách sửa: 1 hàm duy nhất `qkd_engine.eve_expected(góc)` trả về (QBER, L), dùng Malus 2 lần lọc + hao hụt kính + ngưỡng nhận bit. Kết quả lý thuyết: 0° và 45° khoảng 25% lỗi, 22,5° khoảng 0% lỗi và sáng 67%, 90° khoảng 50% lỗi và sáng 12% (Đèn Vàng). Phiên thật chỉ lấy ít bit mẫu nên QBER dao động quanh các số này.
     - Luật: không chép công thức vật lý ra chỗ khác; đổi `VirtualBenchConfig` thì phải chạy `test_31` để so lại.
 37. **Kính 45° bị gọi là "góc khéo 22,5°" [M11]**: tiêu đề chọn theo ngưỡng, không xét góc đã ước lượng. Sửa: `refine_eve_case()` chỉ giữ tên "22,5°" khi góc đo nằm trong 15°-30°. Test: `test_31`.
-38. **Nhãn laser trong mô hình 3D sai [M9]**: ghi `SYD1230 (Class 2)`, `< 1 mW` trong khi phần cứng chốt `MXD1230`, 5 mW. Đã sửa ở `hermex_model_3d.json`, `web/js/mo-hinh-data.js` và `scripts/export_3d_model.py`, đồng thời bỏ dấu `U+2013`. Luật: sửa nhãn mô hình phải sửa cả 3 file; khóa `ref_laser_syd1230` chỉ là mã nội bộ, giữ nguyên. **Còn mở**: `web/index.html` và hồ sơ KHKT vẫn ghi Class 2, dưới 1 mW; nhóm cần đo hoặc xem nhãn module thật rồi thống nhất một số.
+38. **Nhãn laser trong mô hình 3D sai [M9]**: ghi `SYD1230 (Class 2)`, `< 1 mW` trong khi phần cứng chốt `MXD1230`, 5 mW. Đã sửa ở `hermex_model_3d.json`, `web/js/mo-hinh-data.js`, `scripts/export_3d_model.py` và `web/index.html`, đồng thời bỏ dấu `U+2013`. Luật: sửa nhãn mô hình phải sửa cả 3 file mô hình và `web/index.html`; khóa `ref_laser_syd1230` chỉ là mã nội bộ, giữ nguyên. Hồ sơ KHKT ngoài repo cần nhóm đồng bộ cùng một số.
 39. **Các lỗi nhỏ của game**: nút `22,5°` không còn bị cắt [U8]; kiểu chơi đang chọn có nền vàng [U9]; `Giữ tia sáng` chỉ tính giờ sau khi kính được xoay, và ghi "Độ sáng thử" khi không đọc cảm biến [U10]; bỏ số phần trăm vượt 100 ở "ít lộ nhất" [U11]; ngưỡng trong game lấy theo phòng đã đo [U12]; chữ "THỜI GIAN CHẬM LẠI" dời lên trên [U17].
 
 #### Nhóm 5: Bố cục, hướng dẫn và ghi nhớ
@@ -220,6 +220,15 @@ Phạm vi: chạy app thật (2 cửa sổ Alice/Bob trên Linux, 2 bo ESP32-C3 
     - [U13] Lớp hướng dẫn giữ phím Tab, bước 1 chỉ vào cả cặp nút `1 máy | 2 máy`.
     - [U18] Kéo thanh PWM gửi 52 gói. Sửa: `_vsync_timer` gom lại còn 1 gói mỗi 120 ms, và luôn gửi trước gói giao thức kế tiếp.
     - Test: `test_32`, `test_34`.
+41. **Không phát hiện máy kia mất kết nối trên Windows khi đang gửi tệp lớn**:
+    - Triệu chứng: `test_28` thất bại trên Windows (`disconnected` không phát trong 8 giây) khi máy kia ngừng đọc trong lúc gửi gói 6 MB.
+    - Nguyên nhân: trên Winsock2, chỉ gọi `shutdown(SHUT_RDWR)` không đánh thức luồng `recv()` khi máy kia im lặng và bộ đệm gửi đã đầy.
+    - Cách sửa: `_heartbeat_loop` và `_sender_loop` trong `lan_transport.py` đổi sang gọi `_close_quietly()` (gồm cả `close()`).
+    - Luật: luôn dùng `_close_quietly()` khi cưỡng bức ngắt socket đang chờ `recv`/`sendall` trên Windows. Test: `test_28`.
+42. **Dò cổng COM (nhánh dự phòng v1) nháy Laser 100% (`L:255`)**:
+    - Triệu chứng: khi không có phản hồi `VER`, `probe_esp32_port()` và `SyncESP32Board._probe_laser_pwm()` gửi `L:255\n`, nếu quá hạn thì không kịp gửi `L:0\n`, có nguy cơ giữ tia sáng tối đa.
+    - Cách sửa: đổi cả hai sang gửi `L:0\n` (firmware vẫn trả `LASER:0` để xác nhận hỗ trợ PWM mà không tự bật tia).
+    - Luật: không bao giờ gửi `L:255` khi dò/nhận diện cổng COM. Test: `test_33`.
 
 #### Việc còn phải kiểm bằng tay
 - Chạy lại trên Windows: phát Wi-Fi, tường lửa, nạp firmware, âm thanh, bấm chọn chi tiết 3D.

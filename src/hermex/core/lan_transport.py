@@ -339,7 +339,7 @@ class PersistentTcpWorker(QThread):
             except OSError as e:
                 if self._running:
                     self.status_note.emit(f"[Mạng] Không gửi được gói tin: {e}")
-                    self._shutdown_socket(sock)  # luong doc se bao mat ket noi
+                    self._close_quietly(sock)  # dong han tren Windows de luong doc bao mat ket noi ngay
                 return
 
     @staticmethod
@@ -393,7 +393,7 @@ class PersistentTcpWorker(QThread):
                 break
             if time.monotonic() - self._last_rx > PEER_SILENT_S:
                 self.status_note.emit(f"[Mạng] Máy kia im lặng quá {PEER_SILENT_S:.0f} giây - coi như mất kết nối.")
-                self._shutdown_socket(self._sock)
+                self._close_quietly(self._sock)
                 break
             self._last_ping_sent = time.monotonic()
             self._send_raw({"type": "__PING__", "ts": self._last_ping_sent})

@@ -133,15 +133,13 @@ def probe_esp32_port(port_name: str, baudrate: int = 115200) -> Tuple[Optional[s
                     break
         else:
             ser.reset_input_buffer()
-            ser.write(b"L:255\n")
+            ser.write(b"L:0\n")
             ser.flush()
             deadline = time.monotonic() + 1.2
             while time.monotonic() < deadline:
                 line = ser.readline().decode("utf-8", errors="ignore").strip()
                 if line.startswith("LASER:"):
                     supports_ext = True
-                    ser.write(b"L:0\n")  # do xong thi tat ngay, khong de tia sang het co
-                    ser.flush()
                     break
                 if line.startswith("ERR:"):
                     break
@@ -366,7 +364,7 @@ class SyncESP32Board:
         try:
             ser = self._require()
             ser.reset_input_buffer()
-            ser.write(b"L:255\n")
+            ser.write(b"L:0\n")
             ser.flush()
             self._read_matching("LASER:", max_wait_s=1.2)
             return True

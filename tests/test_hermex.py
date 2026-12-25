@@ -2041,22 +2041,28 @@ class TestQaRegression(unittest.TestCase):
         """H2 + H7: gui tep lon tra ve ngay; may kia bien mat thi tu nhan ra."""
         from hermex.core import lan_transport as lt
         srv = socket.socket()
-        srv.bind(("127.0.0.1", 0))
-        srv.listen(1)
-        with mock.patch.object(lt, "PEER_SILENT_S", 1.0):
-            w = lt.PersistentTcpWorker("Bob", "127.0.0.1", srv.getsockname()[1])
-            gone = []
-            w.disconnected.connect(lambda: gone.append(1))
-            w.start()
-            cli, _ = srv.accept()  # noi roi im lang, khong doc cung khong tra loi
-            self.assertTrue(_pump_until(w.is_connected, 4.0))
-            t0 = time.monotonic()
-            self.assertGreater(w.send({"type": "X", "d": "0" * 6_000_000}), 0)
-            self.assertLess(time.monotonic() - t0, 0.5)
-            self.assertTrue(_pump_until(lambda: bool(gone), 8.0))
-            w.stop()
-        cli.close()
-        srv.close()
+        cli = None
+        w = None
+        try:
+            srv.bind(("127.0.0.1", 0))
+            srv.listen(1)
+            with mock.patch.object(lt, "PEER_SILENT_S", 1.0):
+                w = lt.PersistentTcpWorker("Bob", "127.0.0.1", srv.getsockname()[1])
+                gone = []
+                w.disconnected.connect(lambda: gone.append(1))
+                w.start()
+                cli, _ = srv.accept()  # noi roi im lang, khong doc cung khong tra loi
+                self.assertTrue(_pump_until(w.is_connected, 4.0))
+                t0 = time.monotonic()
+                self.assertGreater(w.send({"type": "X", "d": "0" * 6_000_000}), 0)
+                self.assertLess(time.monotonic() - t0, 0.5)
+                self.assertTrue(_pump_until(lambda: bool(gone), 8.0))
+        finally:
+            if w is not None:
+                w.stop()
+            if cli is not None:
+                cli.close()
+            srv.close()
 
     def test_29_files_keep_names_ack_and_warn(self):
         """H7 + M12: bao da gui chi khi may kia xac nhan, trung ten khong ghi de."""
@@ -2182,6 +2188,50 @@ class TestQaRegression(unittest.TestCase):
         self.assertFalse(win.ctrl.manual_laser_on)
         win.ctrl.hw_mode, win.ctrl._laser_off_worker = "virtual", None
         dlg.deleteLater()
+
+        # Do cong COM nhanh du phong v1 tuyet doi khong nhay L:255
+        from hermex.core import hardware as hw
+        sent_cmds = []
+
+        class FakeV1Ser:
+            is_open = True
+
+            def __init__(self):
+                self._queue = []
+
+            def reset_input_buffer(self):
+                self._queue.clear()
+
+            def write(self, data):
+                sent_cmds.append(data)
+                if data == b"VER\n":
+                    self._queue.append(b"ERR:UNKNOWN\n")
+                elif data == b"0\n":
+                    self._queue.append(b"OK:0\n")
+                elif data == b"L:0\n":
+                    self._queue.append(b"LASER:0\n")
+
+            def flush(self):
+                pass
+
+            def readline(self):
+                return self._queue.pop(0) if self._queue else b""
+
+            def close(self):
+                self.is_open = False
+
+        with mock.patch.object(hw, "open_serial_no_reset", return_value=FakeV1Ser()):
+            role, ext = hw.probe_esp32_port("COM99")
+        self.assertEqual((role, ext), ("alice", True))
+        self.assertIn(b"L:0\n", sent_cmds)
+        self.assertNotIn(b"L:255\n", sent_cmds)
+
+        sent_cmds.clear()
+        board = hw.SyncESP32Board("COM99")
+        board._ser = FakeV1Ser()
+        self.assertTrue(board._probe_laser_pwm())
+        self.assertIn(b"L:0\n", sent_cmds)
+        self.assertNotIn(b"L:255\n", sent_cmds)
 
     def test_34_chat_plain_text_fonts_and_memory(self):
         """M3 + M4 + M13 + M14 + U18."""
