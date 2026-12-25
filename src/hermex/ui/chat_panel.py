@@ -1,7 +1,7 @@
 """Tab Nhan tin: San khau minh hoa 3 chang AES-256-GCM + Chat 2 che do + Pixel Eve."""
 import os
 
-from PyQt6.QtCore import Qt, QUrl
+from PyQt6.QtCore import Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QDesktopServices, QPixmap
 from PyQt6.QtWidgets import (
     QFileDialog,
@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -16,21 +17,45 @@ from PyQt6.QtWidgets import (
 )
 
 from ..core.protocol_session import HermexSessionController
-from ..core.qkd_engine import is_image_file
+from ..core.qkd_engine import is_image_file, is_risky_file, strip_invisible
 from ..core.sound_fx import SFX
 from .aes_visualizer import AesVisualizerWidget
 from .click_guard import click_ok
 from .pixel_sprites import get_icon, get_sprite
+from .theme import clear_inline_style, scale_inline_qss
+from .ux_tour import ContextCoachBar
+
+
+MAX_FEED_ITEMS = 200  # khung chat chi giu 200 dong gan nhat de chay lau khong cham
+
+
+def _soft_wrap(text: str, every: int = 24) -> str:
+    """Chen diem ngat vo hinh vao chuoi dai khong co dau cach de khong bi cat mat chu trong bong chat."""
+    out = []
+    run = 0
+    for ch in text:
+        out.append(ch)
+        run = 0 if ch.isspace() else run + 1
+        if run >= every:
+            out.append("\u200b")
+            run = 0
+    return "".join(out)
 
 
 class ChatPanelWidget(QWidget):
     """Khung nhan tin & gui anh truc quan hoa truc tiep qua trinh Ma hoa AES-256-GCM."""
+
+    request_goto_keygen = pyqtSignal()
+    request_auto_solo_chat = pyqtSignal(str, bool)  # text, secure
 
     def __init__(self, ctrl: HermexSessionController, parent=None):
         super().__init__(parent)
         self.ctrl = ctrl
         self._secure_mode: bool = False
         self._has_key: bool = False
+        self.allow_auto_solo: bool = True  # dang chon "2 may" thi khong tu noi thu 1 may
+        self._last_note: str = ""
+        self._file_titles: dict = {}  # xfer_id -> (nhan tieu de, ten tep)
         self._build_ui()
 
         self.ctrl.key_state_changed.connect(self._on_key_state_changed)
@@ -41,7 +66,10 @@ class ChatPanelWidget(QWidget):
     def _build_ui(self):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(10, 8, 10, 8)
-        outer.setSpacing(8)
+        outer.setSpacing(6)
+
+        self.coach_bar = ContextCoachBar()
+        outer.addWidget(self.coach_bar)
 
         # 1. San khau minh hoa 3 chang AES-256-GCM (Ban goc -> Ma AES / Anh nhieu tuyet -> Giai ma + Pixel Eve)
         self.aes_viz = AesVisualizerWidget()
@@ -99,6 +127,11 @@ class ChatPanelWidget(QWidget):
         self.feed_lay.addWidget(self.welcome_card)
         self.feed_lay.addStretch(1)
         self.scroll.setWidget(self.feed_host)
+        # Cuon xuong cuoi SAU khi khung da tinh lai chieu cao (cuon ngay luc chen se thieu 1 tin)
+        self._stick_bottom = True
+        sb = self.scroll.verticalScrollBar()
+        sb.rangeChanged.connect(lambda _lo, hi: sb.setValue(hi) if self._stick_bottom else None)
+        sb.valueChanged.connect(self._on_feed_scrolled)
         cc_lay.addWidget(self.scroll, stretch=1)
 
         # Hang mau cau gui nhanh 1 cham
@@ -107,8 +140,13 @@ class ChatPanelWidget(QWidget):
         ql = QLabel("Gửi nhanh:")
         ql.setStyleSheet("font-size: 11px; font-weight: 800; color: #4D5682;")
         quick_row.addWidget(ql)
-        for phrase in ("Xin chào từ trạm lượng tử!", "Mật khẩu Lab: 2026", "BB84 chống nghe lén!"):
-            qb = QPushButton(phrase)
+        for short, phrase in (
+            ("Xin chào!", "Xin chào từ trạm lượng tử!"),
+            ("Mật khẩu Lab", "Mật khẩu Lab: 2026"),
+            ("Chống nghe lén", "BB84 chống nghe lén!"),
+        ):
+            qb = QPushButton(short)
+            qb.setToolTip(phrase)
             qb.setStyleSheet("padding: 3px 8px; font-size: 11px; font-weight: 700;")
             qb.clicked.connect(lambda _=False, p=phrase: self._quick_send_phrase(p))
             quick_row.addWidget(qb)
@@ -142,6 +180,27 @@ class ChatPanelWidget(QWidget):
         cc_lay.addLayout(comp_row)
         outer.addWidget(chat_card, stretch=1)
         self._refresh_mode_styles()
+        self.refresh_coach_bar()
+
+    def refresh_coach_bar(self):
+        if self._has_key:
+            self.coach_bar.set_tip(
+                "Đã có khóa ánh sáng! Gõ tin nhắn rồi nhấn Enter để xem nội dung biến thành mã AES trước khi đi qua Wi-Fi.",
+                "Thử ảnh mẫu",
+                self._demo_sample_image_aes,
+                badge="SẴN SÀNG",
+            )
+        else:
+            self.coach_bar.set_tip(
+                (
+                    "Bạn vẫn gõ 'Gửi thường' để thử ngay (app tự nối thử 1 máy). Muốn 'Gửi mã hóa' thì tạo khóa trước nhé!"
+                    if self.allow_auto_solo or self.ctrl.is_connected()
+                    else "Đang chọn 2 máy: hãy nối Alice với Bob trước, rồi tạo khóa để gửi tin mã hóa nhé!"
+                ),
+                "Tạo khóa",
+                self.request_goto_keygen.emit,
+                badge="HƯỚNG DẪN",
+            )
 
     def _build_welcome_empty_state(self) -> QFrame:
         box = QFrame()
@@ -211,6 +270,8 @@ class ChatPanelWidget(QWidget):
         if self.ctrl.is_connected():
             use_sec = self._secure_mode and self._has_key
             self.ctrl.send_chat(phrase, secure=use_sec)
+        elif self.ctrl.hw_mode == "virtual" and not self._secure_mode:
+            self.request_auto_solo_chat.emit(phrase, False)
         else:
             self._demo_text_transfer(self._has_key, custom_text=phrase)
 
@@ -252,19 +313,21 @@ class ChatPanelWidget(QWidget):
 
         if self._secure_mode:
             self.btn_secure.setStyleSheet("background: #00E5A8; color: #080B33; border: 2px solid #080B33; font-weight: 800;")
-            self.btn_plain.setStyleSheet("")
+            clear_inline_style(self.btn_plain)
             self.input_edit.setPlaceholderText("Nhập tin nhắn bí mật...")
             self.send_btn.setText("Gửi mật")
         else:
             self.btn_plain.setStyleSheet("background: #FFD43B; color: #080B33; border: 2px solid #080B33; font-weight: 800;")
-            self.btn_secure.setStyleSheet("")
+            clear_inline_style(self.btn_secure)
             self.input_edit.setPlaceholderText("Nhập tin nhắn thường...")
             self.send_btn.setText("Gửi thường")
 
     def _on_lan_state(self, state: str, _detail: str):
         connected = (state == "connected")
-        self.send_btn.setEnabled(connected)
+        # O che do Mo phong, luon cho phep bam Gui (app tu noi thu 1 may neu chua noi)
+        self.send_btn.setEnabled(connected or self.ctrl.hw_mode == "virtual")
         self.attach_btn.setEnabled(connected and self._has_key)
+        self.refresh_coach_bar()
 
     def _on_key_state_changed(self, active: bool, n_bits: int, fp: str, reason: str):
         self._has_key = active
@@ -288,15 +351,39 @@ class ChatPanelWidget(QWidget):
             if reason:
                 self._add_system_note(reason)
         self._refresh_mode_styles()
+        self.refresh_coach_bar()
 
     def _insert_widget(self, w: QWidget):
         idx = max(0, self.feed_lay.count() - 1)
+        for child in (w, *w.findChildren(QWidget)):
+            if "font-size" in child.styleSheet():
+                child.setStyleSheet(scale_inline_qss(child.styleSheet()))
+        self._stick_bottom = True
         self.feed_lay.insertWidget(idx, w)
-        sb = self.scroll.verticalScrollBar()
-        sb.setValue(sb.maximum())
+        while self.feed_lay.count() - 2 > MAX_FEED_ITEMS:  # -2: the chao dau va khoang dan cuoi
+            old = self.feed_lay.takeAt(1).widget()
+            if old is not None:
+                old.deleteLater()
+        QTimer.singleShot(0, self._scroll_to_bottom)
+
+    def _scroll_to_bottom(self):
+        if self._stick_bottom:
+            sb = self.scroll.verticalScrollBar()
+            sb.setValue(sb.maximum())
+
+    def _on_feed_scrolled(self, val: int):
+        # Nguoi dung keo len doc tin cu thi khong giat ve cuoi khi khung co gian
+        self._stick_bottom = val >= self.scroll.verticalScrollBar().maximum() - 4
+
+    def show_note(self, text: str):
+        """Bao loi/chi dan ngay trong khung chat (khong lap lai cung 1 cau lien tiep)."""
+        if text and text != self._last_note:
+            self._add_system_note(text)
 
     def _add_system_note(self, text: str):
-        lbl = QLabel(text)
+        self._last_note = text
+        lbl = QLabel(_soft_wrap(text))
+        lbl.setTextFormat(Qt.TextFormat.PlainText)
         lbl.setWordWrap(True)
         lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl.setStyleSheet(
@@ -306,6 +393,10 @@ class ChatPanelWidget(QWidget):
         self._insert_widget(lbl)
 
     def _on_chat_message(self, info: dict):
+        if info.get("direction") == "note":
+            self.show_note(str(info.get("text", "")))
+            return
+        self._last_note = ""
         if self.welcome_card.isVisible():
             self.welcome_card.setVisible(False)
         is_out = info.get("direction") == "out"
@@ -331,7 +422,9 @@ class ChatPanelWidget(QWidget):
         tag = "Mã hóa AES" if is_sec else "Gửi thường"
         head = QLabel(f"{info.get('sender', '')} · {info.get('ts', '')} · {tag}")
         head.setStyleSheet(f"font-size: 10.5px; font-weight: 800; color: {'#047857' if is_sec else '#B45309'}; border: none; background: transparent;")
-        body = QLabel(txt)
+        head.setTextFormat(Qt.TextFormat.PlainText)
+        body = QLabel(_soft_wrap(txt))
+        body.setTextFormat(Qt.TextFormat.PlainText)  # khong cho tin nhan chen the HTML
         body.setWordWrap(True)
         body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         body.setStyleSheet("font-size: 13px; color: #080B33; border: none; background: transparent;")
@@ -354,6 +447,9 @@ class ChatPanelWidget(QWidget):
         if kind == "error":
             self._add_system_note(f"Lỗi gửi file: {info.get('error', '')}")
             return
+        if kind in ("delivered", "failed"):
+            self._on_file_result(info, kind == "delivered")
+            return
         is_out = kind == "sent"
         fname = str(info.get("filename", ""))
         fpath = str(info.get("path", ""))
@@ -369,7 +465,12 @@ class ChatPanelWidget(QWidget):
         c_lay = QVBoxLayout(card)
         c_lay.setContentsMargins(10, 7, 10, 7)
         c_lay.setSpacing(4)
-        title = QLabel(f"{'Đã gửi' if is_out else 'Đã nhận'}: {fname}")
+        verb = ("Đang gửi" if info.get("pending") else "Đã gửi") if is_out else "Đã nhận"
+        title = QLabel(_soft_wrap(f"{verb}: {fname}"))
+        title.setTextFormat(Qt.TextFormat.PlainText)
+        title.setWordWrap(True)
+        if is_out and info.get("xfer_id") is not None:
+            self._file_titles[info["xfer_id"]] = (title, fname)
         title.setStyleSheet("font-weight: 800; color: #065F46; border: none; background: transparent;")
         c_lay.addWidget(title)
         if fpath and os.path.isfile(fpath) and is_image_file(fname):
@@ -381,7 +482,7 @@ class ChatPanelWidget(QWidget):
                 c_lay.addWidget(il)
         if fpath and os.path.isfile(fpath):
             ob = QPushButton("Mở file")
-            ob.clicked.connect(lambda _=False, p=fpath: QDesktopServices.openUrl(QUrl.fromLocalFile(p)))
+            ob.clicked.connect(lambda _=False, p=fpath: self._open_file(p))
             c_lay.addWidget(ob)
         card.setMaximumWidth(360)
         if is_out:
@@ -392,9 +493,50 @@ class ChatPanelWidget(QWidget):
             r_lay.addStretch(1)
         self._insert_widget(row)
 
+    def _on_file_result(self, info: dict, ok: bool):
+        """May kia xac nhan (hoac khong) da mo duoc tep: luc nay moi doi thanh "Da gui"."""
+        title, fname = self._file_titles.pop(info.get("xfer_id"), (None, str(info.get("filename", ""))))
+        try:
+            if title is not None:
+                title.setText(_soft_wrap(f"{'Đã gửi xong' if ok else 'Gửi không thành công'}: {fname}"))
+                title.setStyleSheet(
+                    f"font-weight: 800; color: {'#065F46' if ok else '#B00E37'}; border: none; background: transparent;"
+                )
+        except RuntimeError:  # the da bi don khoi khung chat
+            pass
+        if not ok:
+            self._add_system_note(f"{fname}: {info.get('error', '')}")
+
+    def _open_file(self, path: str):
+        if is_risky_file(path):
+            ans = QMessageBox.warning(
+                self,
+                "Tệp có thể chạy lệnh",
+                f"{os.path.basename(path)} là tệp chương trình. Chỉ mở nếu bạn tin người gửi.\nBạn vẫn muốn mở?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if ans != QMessageBox.StandardButton.Yes:
+                return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
     def _send_current_text(self):
         txt = self.input_edit.text().strip()
-        if not txt:
+        if not strip_invisible(txt):
+            self.input_edit.clear()
+            return
+        if not self.ctrl.is_connected():
+            if self.ctrl.hw_mode == "virtual":
+                if self._secure_mode and not self._has_key and self.allow_auto_solo:
+                    self._add_system_note("Chưa có khóa ánh sáng - đang gửi thử tin thường để bạn xem trước nhé!")
+                    self.request_auto_solo_chat.emit(txt, False)
+                    self.input_edit.clear()
+                    return
+                self.request_auto_solo_chat.emit(txt, self._secure_mode)
+                if self.allow_auto_solo:
+                    self.input_edit.clear()
+                return
+            self._add_system_note("Chế độ Mạch thật: hãy nối 2 máy Alice và Bob trước khi gửi tin.")
             return
         if self.ctrl.send_chat(txt, secure=self._secure_mode):
             self.input_edit.clear()

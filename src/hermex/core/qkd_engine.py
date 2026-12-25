@@ -5,6 +5,7 @@ import math
 import os
 import random
 import statistics
+import unicodedata
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -232,6 +233,88 @@ def identify_channel_case(
             "Có dấu hiệu bị đặt kính nghe lén nên máy đã hủy khóa để tránh lộ tin."
         ),
     }
+
+
+def refine_eve_case(case: Dict[str, str], eve_est: Dict[str, object]) -> Dict[str, str]:
+    """Chi goi la "goc khéo ~22,5 do" khi uoc luong goc thuc su nam quanh 22,5 do."""
+    if case.get("code") != "RED_EVE_22_5" or not eve_est.get("ok"):
+        return case
+    deg = eve_est.get("angle_deg")
+    if deg is None or 15.0 <= float(deg) <= 30.0:
+        return case
+    return dict(
+        case,
+        code="RED_EVE_DIM",
+        title=f"ĐỎ - Phát hiện kính nghe lén (góc ~{float(deg):.0f}°)",
+    )
+
+
+def eve_expected(eve_deg: float) -> Tuple[float, float]:
+    """Du doan (QBER %, do sang L % cua bit 0) khi Eve dat kinh o goc eve_deg.
+
+    Dung chung cho game Lam Eve va Mini-Lab, cung cong thuc voi sa ban ao (VirtualBenchConfig):
+    bit sai khi do sang sau 2 lan loc roi sang phia ben kia nguong. Nguong ADC nam giua sang va toi,
+    doi ra do truyen qua chi khoang 33% vi quang tro khong tuyen tinh.
+    """
+    leak, loss, noise, thr = 0.035, 0.91, 0.03, 0.33
+
+    def _trans(a: float, b: float) -> float:
+        t1 = leak + (1.0 - leak) * math.cos(math.radians(a - eve_deg)) ** 2
+        t2 = leak + (1.0 - leak) * math.cos(math.radians(eve_deg - b)) ** 2
+        return loss * t1 * t2
+
+    errs: List[float] = []
+    lights: List[float] = []
+    for basis in ("+", "x"):
+        for bit in (0, 1):
+            tr = _trans(ALICE_ANGLE_MAP[(basis, bit)], BOB_ANGLE_MAP[basis])
+            p_bright = 0.5 * (1.0 + math.erf((tr - thr) / (noise * math.sqrt(2.0))))
+            errs.append((1.0 - p_bright) if bit == 0 else p_bright)
+            if bit == 0:
+                lights.append(tr)
+    return 100.0 * sum(errs) / len(errs), 100.0 * min(1.0, sum(lights) / len(lights))
+
+
+def strip_invisible(text: str) -> str:
+    """Bo khoang trang va ky tu vo hinh (zero-width...) de biet tin co noi dung that khong."""
+    return "".join(ch for ch in text if not ch.isspace() and unicodedata.category(ch) not in ("Cf", "Cc", "Cs"))
+
+
+RISKY_EXTS = (
+    ".exe", ".msi", ".bat", ".cmd", ".com", ".scr", ".ps1", ".vbs", ".js", ".jse", ".wsf",
+    ".lnk", ".jar", ".hta", ".reg", ".pif", ".cpl", ".sh",
+)
+
+
+def is_risky_file(name: str) -> bool:
+    """Tep co the chay lenh khi mo: giao dien phai canh bao truoc."""
+    return str(name).lower().rstrip(". ").endswith(RISKY_EXTS)
+
+
+def safe_received_name(raw: str) -> str:
+    """Ten tep an toan de luu: bo duong dan, ky tu cam cua Windows va ten thiet bi dac biet."""
+    name = str(raw).replace("\\", "/").rsplit("/", 1)[-1]
+    name = "".join("_" if (ch in '<>:"|?*' or ord(ch) < 32) else ch for ch in name).strip().rstrip(". ")
+    if not name or not name.strip("."):
+        return "tep_nhan.bin"
+    stem = name.split(".", 1)[0].upper()
+    if stem in ("CON", "PRN", "AUX", "NUL") or (len(stem) == 4 and stem[:3] in ("COM", "LPT") and stem[3].isdigit()):
+        name = "_" + name
+    if len(name) > 120:
+        base, ext = os.path.splitext(name)
+        name = base[: 120 - len(ext[:16])] + ext[:16]
+    return name
+
+
+def unique_path(folder: str, name: str) -> str:
+    """Trung ten thi them (2), (3)... de khong ghi de tep da nhan truoc do."""
+    path = os.path.join(folder, name)
+    base, ext = os.path.splitext(name)
+    k = 2
+    while os.path.exists(path):
+        path = os.path.join(folder, f"{base} ({k}){ext}")
+        k += 1
+    return path
 
 
 def parity_of(bits: Sequence[int]) -> int:

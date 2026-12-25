@@ -60,6 +60,7 @@ from PyQt6.QtWidgets import QApplication
 
 from hermex.core.calibration import SETTINGS_PATH
 from hermex.ui.main_window import MainWindow
+from hermex.ui.theme import fit_to_screen
 
 
 def _apply_light_palette(app: QApplication) -> None:
@@ -79,8 +80,39 @@ def _apply_light_palette(app: QApplication) -> None:
 
 def _install_crash_guard() -> None:
     """Loi bat ngo trong slot Qt khong lam app thoat: ghi nhat ky va bao ngan gon."""
+    import threading
     import traceback
     from datetime import datetime
+
+    from PyQt6.QtCore import QObject, pyqtSignal
+    from PyQt6.QtWidgets import QMessageBox
+
+    class _Notifier(QObject):
+        """Dua hop thoai bao loi ve dung luong giao dien (mo tu luong mang se lam app thoat dot ngot)."""
+
+        crashed = pyqtSignal()
+
+        def __init__(self):
+            super().__init__()
+            self._shown = False
+            self.crashed.connect(self._show)
+
+        def _show(self):
+            if self._shown:  # loi lap lai lien tuc cung chi hien 1 hop thoai
+                return
+            self._shown = True
+            box = QMessageBox(
+                QMessageBox.Icon.Warning,
+                "HERMEX",
+                "Có lỗi nhỏ vừa xảy ra, app vẫn chạy tiếp.\nChi tiết nằm trong data/crash.log.",
+            )
+            box.finished.connect(lambda _r: setattr(self, "_shown", False))
+            box.finished.connect(box.deleteLater)
+            box.setModal(False)
+            self._box = box
+            box.show()
+
+    notifier = _Notifier()
 
     def _hook(exc_type, exc, tb):
         try:
@@ -89,15 +121,13 @@ def _install_crash_guard() -> None:
             with open(os.path.join(log_dir, "crash.log"), "a", encoding="utf-8") as f:
                 f.write(f"\n[{datetime.now():%Y-%m-%d %H:%M:%S}]\n")
                 f.write("".join(traceback.format_exception(exc_type, exc, tb)))
-            from PyQt6.QtWidgets import QMessageBox
-
-            QMessageBox.warning(
-                None, "HERMEX", "Có lỗi nhỏ vừa xảy ra, app vẫn chạy tiếp.\nChi tiết nằm trong data/crash.log."
-            )
+            if threading.current_thread() is threading.main_thread():
+                notifier.crashed.emit()
         except Exception:  # noqa: BLE001
             pass
 
     sys.excepthook = _hook
+    _install_crash_guard.notifier = notifier  # giu tham chieu, tranh bi don mat
 
 
 def main():
@@ -113,6 +143,7 @@ def main():
     _apply_light_palette(app)
     app.setFont(QFont("Be Vietnam Pro", 10))
     win = MainWindow(initial_role=args.role, settings_path=args.settings, initial_mode=args.mode)
+    fit_to_screen(win)
     win.show()
     sys.exit(app.exec())
 

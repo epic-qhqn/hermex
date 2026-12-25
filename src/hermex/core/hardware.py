@@ -5,7 +5,7 @@ import random
 import statistics
 import threading
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from PyQt6.QtCore import QThread, pyqtSignal
 import serial
@@ -29,6 +29,17 @@ class SerialConnectionError(Exception):
 
 class SerialNotConnectedError(Exception):
     pass
+
+
+def friendly_hw_error(port: str, exc: BaseException) -> str:
+    """Doi loi Serial/Windows thanh cau tieng Viet de hieu, khong lo ma loi tho cho hoc sinh."""
+    if isinstance(exc, (SerialConnectionError, SerialNotConnectedError)):
+        return str(exc)
+    where = f" ở cổng {port}" if port else ""
+    raw = str(exc).lower()
+    if "denied" in raw or "busy" in raw or "13" in raw.split():
+        return f"Mạch{where} đang bị chương trình khác giữ. Đóng Arduino IDE hoặc Serial Monitor rồi thử lại."
+    return f"Mất kết nối với mạch ESP32{where}. Cắm lại cáp USB-C rồi bấm Quét lại nhé."
 
 
 def list_available_ports() -> List[str]:
@@ -129,6 +140,8 @@ def probe_esp32_port(port_name: str, baudrate: int = 115200) -> Tuple[Optional[s
                 line = ser.readline().decode("utf-8", errors="ignore").strip()
                 if line.startswith("LASER:"):
                     supports_ext = True
+                    ser.write(b"L:0\n")  # do xong thi tat ngay, khong de tia sang het co
+                    ser.flush()
                     break
                 if line.startswith("ERR:"):
                     break
@@ -144,7 +157,7 @@ def probe_esp32_port(port_name: str, baudrate: int = 115200) -> Tuple[Optional[s
         lock.release()
 
 
-def auto_detect_esp32_ports(baudrate: int = 115200) -> Dict[str, object]:
+def auto_detect_esp32_ports(baudrate: int = 115200, should_stop: Optional[Callable[[], bool]] = None) -> Dict[str, object]:
     result: Dict[str, object] = {
         "alice": None,
         "bob": None,
@@ -153,6 +166,8 @@ def auto_detect_esp32_ports(baudrate: int = 115200) -> Dict[str, object]:
         "ports": list_available_ports(),
     }
     for port in result["ports"]:  # type: ignore[union-attr]
+        if should_stop is not None and should_stop():
+            break
         role, ext = probe_esp32_port(str(port), baudrate=baudrate)
         if role == "alice" and result["alice"] is None:
             result["alice"] = port
@@ -186,7 +201,7 @@ class SyncESP32Board:
     ) -> None:
         lock = _port_lock(self.port)
         if not lock.acquire(timeout=4.0):
-            raise SerialConnectionError(f"Cong {self.port} dang duoc chuc nang khac su dung.")
+            raise SerialConnectionError(f"Cổng {self.port} đang được chức năng khác sử dụng.")
         self._held_lock = lock
         try:
             self._ser = open_serial_no_reset(
@@ -194,7 +209,7 @@ class SyncESP32Board:
             )
         except Exception as e:
             self._release_port()
-            raise SerialConnectionError(f"Khong mo duoc cong {self.port}: {e}") from e
+            raise SerialConnectionError(f"Không mở được cổng {self.port}. Rút cắm lại cáp USB-C rồi bấm Quét lại.") from e
         if wait_boot_s > 0:
             time.sleep(wait_boot_s)
         self._ser.reset_input_buffer()
@@ -319,7 +334,7 @@ class SyncESP32Board:
 
     def _require(self) -> serial.Serial:
         if self._ser is None or not self._ser.is_open:
-            raise SerialNotConnectedError(f"Cong {self.port} chua ket noi.")
+            raise SerialNotConnectedError(f"Cổng {self.port} chưa kết nối.")
         return self._ser
 
     def _read_matching(self, prefix: str, max_wait_s: float = 3.5) -> str:
@@ -333,8 +348,8 @@ class SyncESP32Board:
             if line.startswith(prefix):
                 return line
             if line.startswith("ERR:"):
-                raise SerialConnectionError(f"ESP32 bao loi: {line}")
-        raise SerialConnectionError(f"Het thoi gian cho phan hoi '{prefix}' tu {self.port}")
+                raise SerialConnectionError(f"Mạch ESP32 báo lỗi ({line}).")
+        raise SerialConnectionError(f"Mạch ở cổng {self.port} không trả lời. Kiểm tra cáp hoặc nạp lại chương trình cho mạch.")
 
     def _probe_fast_read(self) -> bool:
         try:
@@ -502,11 +517,20 @@ class AutoDetectComWorker(QThread):
     finished_detect = pyqtSignal(dict)
     error_occurred = pyqtSignal(str)
 
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._stop_flag = False
+
+    def request_stop(self):
+        self._stop_flag = True
+
     def run(self):
         try:
-            self.finished_detect.emit(auto_detect_esp32_ports())
+            res = auto_detect_esp32_ports(should_stop=lambda: self._stop_flag)
+            if not self._stop_flag:
+                self.finished_detect.emit(res)
         except Exception as e:
-            self.error_occurred.emit(str(e))
+            self.error_occurred.emit(friendly_hw_error("", e))
 
 
 class DarkMeasureWorker(QThread):
@@ -556,7 +580,7 @@ class DarkMeasureWorker(QThread):
             sd = float(statistics.stdev(vals)) if len(vals) > 1 else 0.0
             self.finished_dark.emit(round(med, 2), round(sd, 2))
         except Exception as e:
-            self.error_occurred.emit(f"Lỗi đo nền tối trên {self.port}: {e}")
+            self.error_occurred.emit(friendly_hw_error(self.port, e))
         finally:
             board.disconnect()
 
@@ -598,7 +622,7 @@ class LiveLdrMonitorWorker(QThread):
                 time.sleep(0.10)
         except Exception as e:
             if not self._stop_flag:
-                self.error_occurred.emit(f"Không đọc được LDR trực tiếp ({self.port}): {e}")
+                self.error_occurred.emit(friendly_hw_error(self.port, e))
         finally:
             board.disconnect()
 
@@ -690,7 +714,7 @@ class HardwareSessionWorker(QThread):
 
     def _run_latency(self, board: "SyncESP32Board", probe: str, window_s: float):
         if not board.supports_f1:
-            raise SerialConnectionError("Firmware Bob cu, hay nap ban moi de do do tre.")
+            raise SerialConnectionError("Mạch Bob đang chạy bản cũ, hãy nạp bản mới để đo độ trễ.")
         if probe == "bob_servo":
             results = []
             board.measure_bob_median(0, wait_ms=900, n_samples=1)
@@ -788,7 +812,7 @@ class HardwareSessionWorker(QThread):
                 board.measure_bob_median(0, wait_ms=200, n_samples=1)
                 self.board_ready.emit(board.supports_f1)
         except Exception as e:
-            self.error_occurred.emit(f"Không mở được ESP32 tại {self.port}: {e}")
+            self.error_occurred.emit(friendly_hw_error(self.port, e))
             return
 
         try:
@@ -803,7 +827,8 @@ class HardwareSessionWorker(QThread):
                 if kind == "alice":
                     _, r_idx, angle, settle_s = task
                     board.send_alice_angle(angle, settle_s=settle_s)
-                    self.alice_angle_done.emit(r_idx)
+                    if r_idx >= 0:
+                        self.alice_angle_done.emit(r_idx)
                 elif kind == "alice_laser":
                     _, r_idx, pwm, settle_s = task
                     actual = board.set_alice_laser(pwm)
@@ -831,7 +856,7 @@ class HardwareSessionWorker(QThread):
                     adc = board.measure_bob_median(angle, wait_ms=wait_ms, n_samples=n_samples)
                     self.bob_measure_done.emit(r_idx, adc)
         except Exception as e:
-            self.error_occurred.emit(f"Lỗi phần cứng giữa phiên ({self.port}): {e}")
+            self.error_occurred.emit(friendly_hw_error(self.port, e))
         finally:
             board.disconnect(send_stop=True)
 
@@ -885,6 +910,6 @@ class QuickHwTestWorker(QThread):
                 parts.append(f"Laser PWM={val}")
             self.finished_msg.emit(True, " · ".join(parts) or "Đã kiểm tra xong")
         except Exception as exc:
-            self.finished_msg.emit(False, f"Không gửi được lệnh tới {self.port}: {exc}")
+            self.finished_msg.emit(False, friendly_hw_error(self.port, exc))
         finally:
             board.disconnect(send_stop=False)

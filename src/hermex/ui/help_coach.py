@@ -7,6 +7,7 @@ from typing import Dict
 from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import (
+    QCheckBox,
     QDialog,
     QFrame,
     QGridLayout,
@@ -23,7 +24,9 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from ..core.qkd_engine import eve_expected
 from .pixel_sprites import get_icon, get_sprite
+from .theme import fit_to_screen, fpt, fs
 
 from .quantum_cards import (
     CURIOSITY_QUIZZES,
@@ -165,9 +168,7 @@ class _EveCurveCanvas(QWidget):
         path = QPainterPath()
         for i in range(91):
             deg = float(i)
-            lp = math.cos(math.radians(deg)) ** 4
-            lc = math.cos(math.radians(abs(45.0 - deg))) ** 4
-            avg = 0.5 * (lp + lc) * 100.0
+            avg = eve_expected(deg)[1]
             px = ml + (deg / 90.0) * pw
             py = mt + ph * (1.0 - avg / 100.0)
             if i == 0:
@@ -178,9 +179,7 @@ class _EveCurveCanvas(QWidget):
         p.drawPath(path)
 
         # Cham do danh dau vi tri Eve dang keo
-        lp_e = math.cos(math.radians(self._eve_deg)) ** 4
-        lc_e = math.cos(math.radians(abs(45.0 - self._eve_deg))) ** 4
-        avg_e = 0.5 * (lp_e + lc_e) * 100.0
+        avg_e = eve_expected(self._eve_deg)[1]
         ex = ml + (self._eve_deg / 90.0) * pw
         ey = mt + ph * (1.0 - avg_e / 100.0)
         p.setPen(QPen(QColor("#FF2E55"), 2.0))
@@ -270,23 +269,23 @@ class _StoryStageWifi(QWidget):
         a_spr = get_sprite("alice_act" if self._prog > 0.0 and not self._done else "alice_0", scale=3)
         p.drawPixmap(int(ax - a_spr.width() * 0.5), int(wire_y - 34), a_spr)
         p.drawPixmap(int(ax + 12), int(wire_y + 12), get_sprite("laptop_red", scale=2))
-        p.setFont(QFont("Be Vietnam Pro", 9, QFont.Weight.Bold))
+        p.setFont(QFont("Be Vietnam Pro", fpt(10), QFont.Weight.Bold))
         p.setPen(QColor("#FF8FA3"))
-        p.drawText(QRectF(20, wire_y - 62, 160, 20), Qt.AlignmentFlag.AlignCenter, "ALICE (Gửi)")
+        p.drawText(QRectF(20, wire_y - 62, 160, 22), Qt.AlignmentFlag.AlignCenter, "ALICE (Gửi)")
 
         # Bob (phai)
         b_spr = get_sprite("bob_act" if self._done else "bob_0", scale=3)
         p.drawPixmap(int(bx - b_spr.width() * 0.5), int(wire_y - 34), b_spr)
         p.drawPixmap(int(bx - 42), int(wire_y + 12), get_sprite("laptop_blue", scale=2))
         p.setPen(QColor("#93C5FD"))
-        p.drawText(QRectF(w - 180, wire_y - 62, 160, 20), Qt.AlignmentFlag.AlignCenter, "BOB (Nhận)")
+        p.drawText(QRectF(w - 180, wire_y - 62, 160, 22), Qt.AlignmentFlag.AlignCenter, "BOB (Nhận)")
 
         # Eve (giua, nup duoi day Wi-Fi)
         pop_y = -18.0 if self._stolen else 0.0
         e_spr = get_sprite("eve_1" if self._stolen else "eve_0", scale=3)
         p.drawPixmap(int(ex - e_spr.width() * 0.5), int(wire_y + 10 + pop_y), e_spr)
         p.setPen(QColor("#FF6B86"))
-        p.drawText(QRectF(ex - 70, wire_y + 56 + pop_y, 140, 18), Qt.AlignmentFlag.AlignCenter, "EVE (Ngồi bàn bên)")
+        p.drawText(QRectF(ex - 90, wire_y + 56 + pop_y, 180, 20), Qt.AlignmentFlag.AlignCenter, "EVE (Ngồi bàn bên)")
 
         # Goi tin dang bay
         if self._prog > 0.0:
@@ -296,22 +295,22 @@ class _StoryStageWifi(QWidget):
 
         # Bong bong loi doc trom cua Eve
         if self._stolen:
-            p.fillRect(QRectF(ex - 110, 12, 220, 30), QColor("#B00E37"))
+            p.fillRect(QRectF(ex - 125, 10, 250, 32), QColor("#B00E37"))
             p.setPen(QPen(QColor("#FFD43B"), 1.8))
-            p.drawRect(QRectF(ex - 110, 12, 220, 30))
-            p.setFont(QFont("JetBrains Mono", 9, QFont.Weight.Bold))
+            p.drawRect(QRectF(ex - 125, 10, 250, 32))
+            p.setFont(QFont("JetBrains Mono", fpt(10), QFont.Weight.Bold))
             p.setPen(QColor("#FFFFFF"))
-            p.drawText(QRectF(ex - 106, 12, 212, 30), Qt.AlignmentFlag.AlignCenter, "EVE ĐỌC: MAT KHAU 2026!")
+            p.drawText(QRectF(ex - 121, 10, 242, 32), Qt.AlignmentFlag.AlignCenter, "EVE ĐỌC: MAT KHAU 2026!")
 
         if self._done:
-            p.setFont(QFont("Be Vietnam Pro", 9, QFont.Weight.Bold))
+            p.setFont(QFont("Be Vietnam Pro", fpt(10), QFont.Weight.Bold))
             p.setPen(QColor("#FFD43B"))
-            p.drawText(QRectF(w - 220, 12, 204, 24), Qt.AlignmentFlag.AlignRight, "Bob vẫn tưởng tin an toàn!")
+            p.drawText(QRectF(w - 245, 12, 229, 26), Qt.AlignmentFlag.AlignRight, "Bob vẫn tưởng tin an toàn!")
         else:
-            p.setFont(QFont("Be Vietnam Pro", 9))
+            p.setFont(QFont("Be Vietnam Pro", fpt(10)))
             p.setPen(QColor("#CBD5FF"))
             if not self._stolen:
-                p.drawText(QRectF(20, 12, w - 40, 22), Qt.AlignmentFlag.AlignCenter, "Bấm 'Thử gửi tin' bên dưới xem chuyện gì xảy ra trên Wi-Fi thường.")
+                p.drawText(QRectF(20, 12, w - 40, 24), Qt.AlignmentFlag.AlignCenter, "Bấm 'Thử gửi tin' bên dưới xem chuyện gì xảy ra trên Wi-Fi thường.")
         p.end()
 
 
@@ -473,9 +472,9 @@ class _StoryStageBB84(QWidget):
         dx, dy = math.sin(rad) * (r - 6), -math.cos(rad) * (r - 6)
         p.setPen(QPen(QColor("#FFD43B"), 3.2))
         p.drawLine(QPointF(cx - dx, cy - dy), QPointF(cx + dx, cy + dy))
-        p.setFont(QFont("Be Vietnam Pro", 8, QFont.Weight.Bold))
+        p.setFont(QFont("Be Vietnam Pro", fpt(9.5), QFont.Weight.Bold))
         p.setPen(QColor(rim))
-        p.drawText(QRectF(cx - 72, cy - r - 22, 144, 18), Qt.AlignmentFlag.AlignCenter, label)
+        p.drawText(QRectF(cx - 86, cy - r - 24, 172, 20), Qt.AlignmentFlag.AlignCenter, label)
 
     def paintEvent(self, _ev):
         p = QPainter(self)
@@ -514,13 +513,13 @@ class _StoryStageBB84(QWidget):
 
         p.drawPixmap(int(mx), 102, get_sprite("key" if same_basis else "shield", scale=2))
         verdict = "KHỚP KIỂU -> GIỮ LÀM KHÓA!" if same_basis else "LỆCH KIỂU (50/50)\nBỎ LƯỢT NÀY ĐI!"
-        p.setFont(QFont("Be Vietnam Pro", 9, QFont.Weight.Bold))
+        p.setFont(QFont("Be Vietnam Pro", fpt(10), QFont.Weight.Bold))
         p.setPen(QColor(fill_c))
-        p.drawText(QRectF(mx + 38, 100, mw - 38, 44), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, verdict)
+        p.drawText(QRectF(mx + 38, 98, mw - 38, 48), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, verdict)
 
-        p.setFont(QFont("Be Vietnam Pro", 8))
+        p.setFont(QFont("Be Vietnam Pro", fpt(9.5)))
         p.setPen(QColor("#CBD5FF"))
-        p.drawText(QRectF(20, 146, w - 40, 18), Qt.AlignmentFlag.AlignCenter, "Thử bấm Thẳng + hoặc Chéo × rồi Đổi tia Alice để tự cảm nhận quy tắc lọc khóa BB84!")
+        p.drawText(QRectF(20, 148, w - 40, 22), Qt.AlignmentFlag.AlignCenter, "Thử bấm Thẳng + hoặc Chéo × rồi Đổi tia Alice để tự cảm nhận quy tắc lọc khóa BB84!")
         p.end()
 
 
@@ -603,7 +602,7 @@ class StoryIntroDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Câu chuyện lượng tử - Khởi đầu cùng HERMEX")
-        self.resize(760, 540)
+        self.resize(840, 610)
         self._idx = 0
         self.selected_start_tab = 0
 
@@ -645,15 +644,15 @@ class StoryIntroDialog(QDialog):
         cl.setContentsMargins(12, 10, 12, 10)
         cl.setSpacing(6)
         self.title_lbl = QLabel("")
-        self.title_lbl.setStyleSheet("font-size: 15px; font-weight: 800; color: #080B33;")
+        self.title_lbl.setStyleSheet(f"font-size: {fs(18)}; font-weight: 800; color: #080B33;")
         self.body_lbl = QLabel("")
         self.body_lbl.setWordWrap(True)
-        self.body_lbl.setStyleSheet("font-size: 12.5px; color: #1E2447;")
+        self.body_lbl.setStyleSheet(f"font-size: {fs(15)}; color: #1E2447;")
         self.takeaway_lbl = QLabel("")
         self.takeaway_lbl.setWordWrap(True)
         self.takeaway_lbl.setStyleSheet(
-            "background: #FFF9DB; color: #080B33; border: 1.5px solid #080B33; "
-            "padding: 5px 8px; font-size: 11.5px; font-weight: 800;"
+            f"background: #FFF9DB; color: #080B33; border: 1.5px solid #080B33; "
+            f"padding: 7px 10px; font-size: {fs(13.5)}; font-weight: 800;"
         )
         cl.addWidget(self.title_lbl)
         cl.addWidget(self.body_lbl)
@@ -662,6 +661,9 @@ class StoryIntroDialog(QDialog):
 
         foot = QHBoxLayout()
         foot.setSpacing(8)
+        self.chk_dont_show = QCheckBox("Không hiện lại lần sau")
+        self.chk_dont_show.setChecked(False)
+        self.chk_dont_show.setStyleSheet(f"font-size: {fs(12.5)}; font-weight: 700; color: #080B33;")
         self.btn_skip = QPushButton("Bỏ qua")
         self.btn_skip.clicked.connect(self.reject)
         self.btn_prev = QPushButton("Trước")
@@ -669,6 +671,8 @@ class StoryIntroDialog(QDialog):
         self.btn_next = QPushButton("Tiếp ->")
         self.btn_next.setObjectName("PrimaryBtn")
         self.btn_next.clicked.connect(self._next)
+        foot.addWidget(self.chk_dont_show)
+        foot.addSpacing(8)
         foot.addWidget(self.btn_skip)
         foot.addStretch(1)
         foot.addWidget(self.btn_prev)
@@ -676,6 +680,10 @@ class StoryIntroDialog(QDialog):
         lay.addLayout(foot)
 
         self._render()
+
+    @property
+    def dont_show_again(self) -> bool:
+        return bool(self.chk_dont_show.isChecked())
 
     def _on_start_tab_picked(self, tab_idx: int):
         self.selected_start_tab = int(tab_idx)
@@ -1057,7 +1065,7 @@ class StemMiniLabDialog(QDialog):
     def __init__(self, completed: Dict[str, bool], initial_tab: int = 0, t_l_pct: float = 78.0, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Khám phá Vật lý Lượng tử & Mini-Lab STEM")
-        self.resize(900, 650)
+        self.resize(960, 700)
         self._completed = completed
         self._t_l_pct = t_l_pct
 
@@ -1078,8 +1086,8 @@ class StemMiniLabDialog(QDialog):
         note = QLabel(HONEST_SCIENCE_NOTE)
         note.setWordWrap(True)
         note.setStyleSheet(
-            "background: #FFF9DB; color: #080B33; border: 1.5px solid #080B33; "
-            "padding: 6px 8px; font-size: 11px; font-weight: 700;"
+            f"background: #FFF9DB; color: #080B33; border: 1.5px solid #080B33; "
+            f"padding: 7px 10px; font-size: {fs(12.5)}; font-weight: 700;"
         )
         lay.addWidget(note)
 
@@ -1089,7 +1097,7 @@ class StemMiniLabDialog(QDialog):
         lbl.setWordWrap(True)
         lbl.setStyleSheet(
             f"background: #EEF1FC; color: #080B33; border: 1.5px solid #080B33; "
-            f"border-left: 5px solid {accent}; padding: 6px 10px; font-size: 11.5px; font-weight: 700;"
+            f"border-left: 5px solid {accent}; padding: 7px 11px; font-size: {fs(13.5)}; font-weight: 700;"
         )
         return lbl
 
@@ -1135,24 +1143,24 @@ class StemMiniLabDialog(QDialog):
             "background: #FFD43B; color: #080B33; border: 1.5px solid #080B33; "
             "padding: 4px 8px; font-size: 10.5px; font-weight: 800;"
         )
-        btn_story.clicked.connect(lambda: StoryIntroDialog(self).exec())
+        btn_story.clicked.connect(self._open_story)
 
         c_title = QLabel("")
-        c_title.setStyleSheet("font-weight: 800; font-size: 14px; color: #080B33;")
+        c_title.setStyleSheet(f"font-weight: 800; font-size: {fs(16)}; color: #080B33;")
         c_plain = QLabel("")
         c_plain.setWordWrap(True)
-        c_plain.setStyleSheet("font-size: 12px; color: #1E2447;")
+        c_plain.setStyleSheet(f"font-size: {fs(14)}; color: #1E2447;")
         btn_sci = QPushButton("Xem chi tiết khoa học")
         btn_sci.setCheckable(True)
         btn_sci.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_sci.setStyleSheet(
-            "QPushButton { background: #EEF1FC; color: #080B33; border: 1.5px solid #080B33; padding: 3px 10px; font-weight: 700; font-size: 11px; }"
+            f"QPushButton {{ background: #EEF1FC; color: #080B33; border: 1.5px solid #080B33; padding: 4px 10px; font-weight: 700; font-size: {fs(12.5)}; }}"
             "QPushButton:checked { background: #080B33; color: #FFD43B; }"
         )
         c_sci = QLabel("")
         c_sci.setWordWrap(True)
         c_sci.setVisible(False)
-        c_sci.setStyleSheet("background: #F4F6FF; color: #080B33; border: 1px solid #C5CCF0; padding: 8px; font-size: 11.5px;")
+        c_sci.setStyleSheet(f"background: #F4F6FF; color: #080B33; border: 1px solid #C5CCF0; padding: 9px; font-size: {fs(13.5)};")
         btn_sci.toggled.connect(lambda on: (c_sci.setVisible(on), btn_sci.setText("Thu gọn" if on else "Xem chi tiết khoa học")))
 
         def _pick_topic(idx: int):
@@ -1316,7 +1324,7 @@ class StemMiniLabDialog(QDialog):
         el.setContentsMargins(12, 10, 12, 10)
         el.setSpacing(6)
         et = QLabel("Hiểu chồng chập trong 3 bước ngắn gọn:")
-        et.setStyleSheet("font-weight: 800; font-size: 13px; color: #080B33;")
+        et.setStyleSheet(f"font-weight: 800; font-size: {fs(15)}; color: #080B33;")
         eb = QLabel(
             "1. Chồng chập là gì? Khi hạt sáng nghiêng 45° bay tới kính thẳng (chỉ hiểu đứng 0° hoặc ngang 90°), "
             "nó không hẳn thuộc bên nào mà nằm đúng lưng chừng 50/50.\n"
@@ -1325,7 +1333,7 @@ class StemMiniLabDialog(QDialog):
             "3. Sao tia laser HERMEX lại đo ra 50%? Bấm 'Bắn 20 hạt' (giống chùm laser gồm hàng tỉ hạt), tỉ lệ lọt qua tiến sát đúng cos²(45°) = 50% - đó chính là định luật Malus!"
         )
         eb.setWordWrap(True)
-        eb.setStyleSheet("font-size: 11.5px; color: #1E2447;")
+        eb.setStyleSheet(f"font-size: {fs(13.5)}; color: #1E2447;")
         el.addWidget(et)
         el.addWidget(eb)
         lay.addWidget(exp)
@@ -1341,10 +1349,10 @@ class StemMiniLabDialog(QDialog):
         grid.setSpacing(8)
         left_lbl = QLabel("Tia laser đỏ trên bàn\n- Rất nhiều hạt sáng đi cùng lúc nên dễ nhìn.\n- Đủ để học quy tắc xoay kính và lọc khóa BB84.")
         left_lbl.setWordWrap(True)
-        left_lbl.setStyleSheet("background: #EEF1FC; color: #080B33; border: 1.5px solid #080B33; padding: 6px; font-size: 11px;")
+        left_lbl.setStyleSheet(f"background: #EEF1FC; color: #080B33; border: 1.5px solid #080B33; padding: 7px; font-size: {fs(12.5)};")
         right_lbl = QLabel("Nguồn photon đơn ngoài thực tế\n- Phát từng hạt riêng lẻ, không chia đôi được.\n- Ngăn luôn kiểu nghe lén tách một phần rất nhỏ ánh sáng.")
         right_lbl.setWordWrap(True)
-        right_lbl.setStyleSheet("background: #FFF9DB; color: #080B33; border: 1.5px solid #080B33; padding: 6px; font-size: 11px;")
+        right_lbl.setStyleSheet(f"background: #FFF9DB; color: #080B33; border: 1.5px solid #080B33; padding: 7px; font-size: {fs(12.5)};")
         grid.addWidget(left_lbl, 0, 0)
         grid.addWidget(right_lbl, 0, 1)
         cl.addLayout(grid)
@@ -1353,6 +1361,11 @@ class StemMiniLabDialog(QDialog):
         lay.addStretch(1)
         sc.setWidget(w)
         return sc
+
+    def _open_story(self):
+        dlg = StoryIntroDialog(self)
+        fit_to_screen(dlg)
+        dlg.exec()
 
     def _build_eve225_tab(self) -> QWidget:
         sc = QScrollArea()
@@ -1417,15 +1430,16 @@ class StemMiniLabDialog(QDialog):
         lay.addLayout(gauges)
 
         why_box = QLabel(
-            "Vì sao lại như vậy? Khi Eve kẹp thêm một tấm kính vào giữa, tia sáng phải qua 2 lần lọc góc nên độ sáng giảm theo cos⁴(22,5°) ≈ 73%. "
+            "Vì sao lại như vậy? Khi Eve kẹp thêm một tấm kính vào giữa, tia sáng phải qua 2 lần lọc góc nên độ sáng giảm theo cos⁴(22,5°) ≈ 73%, trừ thêm phần kính hút bớt thì còn khoảng 67%. "
             "Dù lỗi đọc bit còn thấp, cảm biến của Bob vẫn thấy tia tối đi rõ rệt và bật Đèn Đỏ hủy khóa."
         )
         why_box.setWordWrap(True)
-        why_box.setStyleSheet("background: #FFFFFF; color: #1E2447; border: 1.5px solid #080B33; border-left: 4px solid #FF2E55; padding: 8px 10px; font-size: 11.5px;")
+        why_box.setStyleSheet(f"background: #FFFFFF; color: #1E2447; border: 1.5px solid #080B33; border-left: 4px solid #FF2E55; padding: 9px 11px; font-size: {fs(13.5)};")
         lay.addWidget(why_box)
 
         # Nut mo/thu gon bang so lieu do thuc te
-        btn_tbl = QPushButton("Xem bảng số liệu đo thật (Bảng 3.2 && 3.3)")
+        btn_tbl = QPushButton("Xem số liệu đo thật")
+        btn_tbl.setToolTip("Bảng 3.2 và 3.3 trong báo cáo")
         btn_tbl.setCheckable(True)
         btn_tbl.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_tbl.setStyleSheet(
@@ -1468,24 +1482,25 @@ class StemMiniLabDialog(QDialog):
         el.addLayout(sc_grid)
         lay.addWidget(exp_box)
 
-        btn_tbl.toggled.connect(lambda on: (exp_box.setVisible(on), btn_tbl.setText("Ẩn bảng số liệu đo thật" if on else "Xem bảng số liệu đo thật (Bảng 3.2 && 3.3)")))
+        btn_tbl.toggled.connect(lambda on: (exp_box.setVisible(on), btn_tbl.setText("Ẩn bảng số liệu" if on else "Xem số liệu đo thật")))
 
         def _upd():
             deg = sl_e.value() / 10.0
-            lp = (math.cos(math.radians(deg)) ** 4) * 100.0
-            lc = (math.cos(math.radians(45.0 - deg)) ** 4) * 100.0
-            avg_l = (lp + lc) / 2.0
-            q_est = 50.0 * (math.sin(math.radians(2.0 * deg)) ** 2) * 0.52
+            q_est, avg_l = eve_expected(deg)
             curve.set_state(deg, self._t_l_pct)
             lbl_e.setText(f"Góc kính Eve đang đặt: {deg:.1f}°")
-            if q_est <= 15.0:
+            if avg_l < 40.0:
+                lbl_q_val.setText(f"~{q_est:.1f}%  (Tia quá tối nên số này không tin được)")
+                lbl_q_val.setStyleSheet(f"color: #FFD43B; font-family: 'JetBrains Mono', monospace; font-size: {fs(11)}; font-weight: 800; border: none;")
+            elif q_est <= 15.0:
                 lbl_q_val.setText(f"~{q_est:.1f}%  (Thấp - dễ bỏ sót nếu chỉ đếm lỗi!)")
                 lbl_q_val.setStyleSheet("color: #00E5A8; font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 800; border: none;")
             else:
                 lbl_q_val.setText(f"~{q_est:.1f}%  (Cao - BÁO ĐỎ ngay!)")
                 lbl_q_val.setStyleSheet("color: #FF6B86; font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 800; border: none;")
             if avg_l < self._t_l_pct:
-                lbl_l_val.setText(f"~{avg_l:.1f}%  (< ngưỡng {self._t_l_pct:.0f}% - BÁO ĐỎ!)")
+                verdict = "tối như bị che - ĐÈN VÀNG!" if avg_l < 40.0 else f"< ngưỡng {self._t_l_pct:.0f}% - BÁO ĐỎ!"
+                lbl_l_val.setText(f"~{avg_l:.1f}%  ({verdict})")
                 lbl_l_val.setStyleSheet("color: #FF6B86; font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 800; border: none;")
             else:
                 lbl_l_val.setText(f"~{avg_l:.1f}%  (Còn tương đối sáng)")
@@ -1534,7 +1549,7 @@ class StemMiniLabDialog(QDialog):
 
         q_text = QLabel("")
         q_text.setWordWrap(True)
-        q_text.setStyleSheet("font-size: 12px; font-weight: 700; color: #080B33;")
+        q_text.setStyleSheet(f"font-size: {fs(14)}; font-weight: 700; color: #080B33;")
         ql.addWidget(q_text)
 
         opt_row = QHBoxLayout()
@@ -1648,9 +1663,9 @@ class StemMiniLabDialog(QDialog):
             txt_col = QVBoxLayout()
             txt_col.setSpacing(2)
             lbl = QLabel(f"[{tag}]  {title}")
-            lbl.setStyleSheet(f"font-weight: 800; color: {color}; font-size: 12px;")
+            lbl.setStyleSheet(f"font-weight: 800; color: {color}; font-size: {fs(13.5)};")
             sub = QLabel(watch)
-            sub.setStyleSheet("color: #4D5682; font-size: 11px;")
+            sub.setStyleSheet(f"color: #4D5682; font-size: {fs(12.5)};")
             txt_col.addWidget(lbl)
             txt_col.addWidget(sub)
 

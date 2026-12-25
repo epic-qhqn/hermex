@@ -1,9 +1,11 @@
 """Ket noi mang LAN 2 may tinh: TCP duy tri lien tuc + UDP Auto-Discovery + Chan doan tuong lua."""
+import errno
 import hashlib
 import hmac
 import ipaddress
 import json
 import platform
+import queue
 import secrets
 import socket
 import struct
@@ -17,6 +19,11 @@ from PyQt6.QtCore import QThread, pyqtSignal
 DISCOVERY_UDP_PORT = 5051
 DISCOVERY_MAGIC = "HERMEX_LAN_V3"
 MAX_FRAME_BYTES = 8 * 1024 * 1024
+MAX_AUTH_FRAME_BYTES = 4096      # goi chao co PIN luon rat ngan
+AUTH_TIMEOUT_ALICE_S = 4.0       # may la noi cong ma im lang thi bi moi ra
+AUTH_TIMEOUT_BOB_S = 12.0
+MAX_AUTH_FAILS = 8               # sai PIN qua nhieu lan thi dong tram
+PEER_SILENT_S = 12.0             # khong nhan duoc gi trong ngan nay giay = mat ket noi
 
 
 def generate_pin() -> str:
@@ -82,14 +89,40 @@ def get_local_lan_ips() -> List[str]:
     return real_ips + virt_ips
 
 
-def _recv_exact(sock: socket.socket, n: int) -> bytes:
+def _recv_exact(sock: socket.socket, n: int, on_data=None) -> bytes:
     buf = bytearray()
     while len(buf) < n:
         chunk = sock.recv(n - len(buf))
         if not chunk:
             raise ConnectionError("Kết nối TCP đã đóng.")
         buf.extend(chunk)
+        if on_data is not None:
+            on_data()
     return bytes(buf)
+
+
+def parse_discovery_packet(data: bytes, src_ip: str) -> Optional[dict]:
+    """Doc goi UDP tu do tram. Goi rac, sai kieu hay thieu truong tra ve None, khong bao gio nem loi."""
+    try:
+        info = json.loads(data.decode("utf-8", errors="ignore"))
+        if not isinstance(info, dict):
+            return None
+        if info.get("magic") != DISCOVERY_MAGIC or info.get("role") != "Alice":
+            return None
+        port = int(info.get("port", 5050))
+        if not (1 <= port <= 65535):
+            return None
+        lan_ip = str(info.get("ip") or src_ip)
+        # Neu test cung may, giu 127.0.0.1 nhung kem ghi chu IP LAN
+        return {
+            "ip": src_ip,
+            "lan_ip": lan_ip,
+            "port": port,
+            "name": str(info.get("name") or "Alice")[:40],
+            "hw_mode": str(info.get("hw_mode") or "real"),
+        }
+    except (ValueError, TypeError, AttributeError, OverflowError, RecursionError):
+        return None
 
 
 class LanDiscoveryBroadcaster(QThread):
@@ -189,23 +222,10 @@ class LanDiscoveryListener(QThread):
                 changed = False
                 try:
                     data, addr = sock.recvfrom(4096)
-                    info = json.loads(data.decode("utf-8", errors="ignore"))
-                    if info.get("magic") == DISCOVERY_MAGIC and info.get("role") == "Alice":
-                        src_ip = addr[0]
-                        if src_ip.startswith("127.") and info.get("ip") and not str(info["ip"]).startswith("127."):
-                            # Neu test cung may, giu 127.0.0.1 nhung kem ghi chu IP LAN
-                            display_ip = "127.0.0.1"
-                        else:
-                            display_ip = src_ip
-                        key = f"{display_ip}:{info.get('port', 5050)}"
-                        peers[key] = {
-                            "ip": display_ip,
-                            "lan_ip": info.get("ip", display_ip),
-                            "port": int(info.get("port", 5050)),
-                            "name": str(info.get("name", "Alice")),
-                            "hw_mode": str(info.get("hw_mode", "real")),
-                            "seen_at": time.monotonic(),
-                        }
+                    peer = parse_discovery_packet(data, addr[0])
+                    if peer is not None:
+                        key = f"{peer['ip']}:{peer['port']}"
+                        peers[key] = dict(peer, seen_at=time.monotonic())
                         changed = True
                 except socket.timeout:
                     pass
@@ -242,6 +262,7 @@ class PersistentTcpWorker(QThread):
     message_received = pyqtSignal(dict, int)
     error_occurred = pyqtSignal(str)
     disconnected = pyqtSignal()
+    auth_failed = pyqtSignal(int)  # Alice: so lan co may nhap sai PIN (tram van tiep tuc cho)
 
     def __init__(
         self,
@@ -272,6 +293,12 @@ class PersistentTcpWorker(QThread):
         self._ema_rtt_ms: float = 0.0
         self._last_rtt_ms: float = 0.0
         self._jitter_ms: float = 0.0
+        self._authed = False
+        self._first_msg: Optional[dict] = None
+        self._last_rx: float = 0.0
+        # Hang doi gui: luong giao dien chi xep goi, khong bao gio dung cho mang
+        self._tx_queue: "queue.Queue[Optional[bytes]]" = queue.Queue()
+        self._tx_thread: Optional[threading.Thread] = None
 
     @staticmethod
     def _tune_socket(sock: socket.socket) -> None:
@@ -285,29 +312,75 @@ class PersistentTcpWorker(QThread):
         body = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
         return hmac.new(self._mac_key, f"{sender_role}:{body}".encode("utf-8"), hashlib.sha256).hexdigest()
 
+    def _encode(self, payload: dict) -> bytes:
+        if self._mac_key is not None:
+            self._tx_seq += 1
+            payload = dict(payload, seq=self._tx_seq)
+            payload["mac"] = self._mac_of(self.role, payload)
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        return struct.pack(">I", len(data)) + data
+
     def _send_raw(self, payload: dict) -> int:
-        if self._sock is None:
+        """Xep goi vao hang doi gui va tra ve ngay (goi duoc tu luong giao dien)."""
+        if self._sock is None or not self._running:
             return 0
         with self._send_lock:
+            frame = self._encode(payload)
+            self._tx_queue.put(frame)
+        return len(frame)
+
+    def _sender_loop(self, sock: socket.socket) -> None:
+        while True:
+            frame = self._tx_queue.get()
+            if frame is None:
+                return
             try:
-                if self._mac_key is not None:
-                    self._tx_seq += 1
-                    payload = dict(payload, seq=self._tx_seq)
-                    payload["mac"] = self._mac_of(self.role, payload)
-                data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-                frame = struct.pack(">I", len(data)) + data
-                self._sock.sendall(frame)
-                return len(frame)
+                sock.sendall(frame)
             except OSError as e:
                 if self._running:
-                    self.error_occurred.emit(f"Lỗi gửi TCP: {e}")
-                return 0
+                    self.status_note.emit(f"[Mạng] Không gửi được gói tin: {e}")
+                    self._shutdown_socket(sock)  # luong doc se bao mat ket noi
+                return
+
+    @staticmethod
+    def _shutdown_socket(sock: Optional[socket.socket]) -> None:
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
 
     def send(self, payload: dict) -> int:
         return self._send_raw(payload)
 
     def is_connected(self) -> bool:
-        return self._running and self._sock is not None
+        return self._running and self._authed and self._sock is not None
+
+    def _mark_rx(self) -> None:
+        self._last_rx = time.monotonic()
+
+    def _handshake(self, sock: socket.socket, timeout_s: float) -> bool:
+        """Doi chieu PIN truoc khi bao da noi. Khong co PIN (chay thu 1 may) thi bo qua buoc nay."""
+        self._first_msg = None
+        if self._mac_key is None:
+            return True
+        self._tx_seq = 0
+        self._rx_seq = 0
+        try:
+            sock.settimeout(timeout_s)
+            sock.sendall(self._encode({"type": "__AUTH__", "role": self.role}))
+            length = struct.unpack(">I", _recv_exact(sock, 4))[0]
+            if length == 0 or length > MAX_AUTH_FRAME_BYTES:
+                return False
+            msg = json.loads(_recv_exact(sock, length).decode("utf-8"))
+            if not self._verify_incoming(msg):
+                return False
+            sock.settimeout(None)
+        except (OSError, ValueError):
+            return False
+        if msg.get("type") != "__AUTH__":
+            self._first_msg = msg
+        return True
 
     def _heartbeat_loop(self) -> None:
         # Gui ngay 1 goi ping dau tien sau khi noi de som co so lieu RTT bu tre mang
@@ -317,6 +390,10 @@ class PersistentTcpWorker(QThread):
                 break
             first_wait = 3.0
             if not self._running or self._sock is None:
+                break
+            if time.monotonic() - self._last_rx > PEER_SILENT_S:
+                self.status_note.emit(f"[Mạng] Máy kia im lặng quá {PEER_SILENT_S:.0f} giây - coi như mất kết nối.")
+                self._shutdown_socket(self._sock)
                 break
             self._last_ping_sent = time.monotonic()
             self._send_raw({"type": "__PING__", "ts": self._last_ping_sent})
@@ -331,15 +408,34 @@ class PersistentTcpWorker(QThread):
                 self._server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 self._server_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 self._server_sock.bind((self.ip, self.port))
-                self._server_sock.listen(1)
+                self._server_sock.listen(4)
                 self._server_sock.settimeout(0.4)
                 self.listening.emit(f"{self.ip}:{self.port}")
+                fails = 0
                 while self._running:
                     try:
-                        self._sock, addr = self._server_sock.accept()
-                        break
+                        cli, addr = self._server_sock.accept()
                     except socket.timeout:
                         continue
+                    self._connecting_sock = cli
+                    self._tune_socket(cli)
+                    ok = self._handshake(cli, AUTH_TIMEOUT_ALICE_S)
+                    self._connecting_sock = None
+                    if ok:
+                        self._sock = cli
+                        break
+                    try:
+                        cli.close()
+                    except OSError:
+                        pass
+                    if not self._running:
+                        return
+                    # Sai PIN hoac may la: moi ra, giu nguyen PIN va tiep tuc cho dung ban
+                    fails += 1
+                    self.auth_failed.emit(fails)
+                    if fails >= MAX_AUTH_FAILS:
+                        raise OSError("Có quá nhiều lần nhập sai PIN nên trạm đã đóng. Bấm Chờ máy Bob để lấy PIN mới.")
+                    self._stop_event.wait(0.4)
                 srv = self._server_sock
                 self._server_sock = None
                 if srv is not None:
@@ -350,20 +446,30 @@ class PersistentTcpWorker(QThread):
                 if not self._running or self._sock is None:
                     return
                 self._sock.settimeout(None)
-                self._tune_socket(self._sock)
             else:
                 deadline = time.monotonic() + self.connect_timeout_s
                 notified = False
+                wrong_pin = False
                 while self._running:
                     cli = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                     cli.settimeout(2.5)
                     self._connecting_sock = cli
                     try:
                         cli.connect((self.ip, self.port))
-                        cli.settimeout(None)
                         self._tune_socket(cli)
-                        self._sock = cli
+                        ok = self._handshake(cli, AUTH_TIMEOUT_BOB_S)
                         self._connecting_sock = None
+                        if not self._running:
+                            return
+                        if not ok:
+                            try:
+                                cli.close()
+                            except OSError:
+                                pass
+                            wrong_pin = True
+                            break
+                        cli.settimeout(None)
+                        self._sock = cli
                         addr = (self.ip, self.port)
                         break
                     except OSError as e:
@@ -374,10 +480,10 @@ class PersistentTcpWorker(QThread):
                             pass
                         if not self._running:
                             return
-                        if time.monotonic() >= deadline:
+                        if time.monotonic() >= deadline or isinstance(e, socket.gaierror):
                             raise OSError(
-                                f"Không kết nối được tới Alice ({self.ip}:{self.port}). "
-                                f"Hãy kiểm tra Alice đã bấm 'Mở trạm' và tường lửa Windows đã cho phép cổng {self.port}. ({e})"
+                                f"Chưa nối được tới Alice ({self.ip}:{self.port}). Hãy xem Alice đã bấm 'Chờ máy Bob' chưa, "
+                                f"2 máy có chung Wi-Fi không và tường lửa có cho phép cổng {self.port} không."
                             ) from e
                         if not notified:
                             notified = True
@@ -385,12 +491,28 @@ class PersistentTcpWorker(QThread):
                                 f"[Bob] Đang chờ Alice mở cổng tại {self.ip}:{self.port}..."
                             )
                         self._stop_event.wait(0.45)
+                if wrong_pin:
+                    raise OSError("Sai mã PIN. Xem lại 6 số trên máy Alice rồi bấm nối lại.")
                 if not self._running or self._sock is None:
                     return
+            self._mark_rx()
+            self._authed = True
+            self._tx_thread = threading.Thread(target=self._sender_loop, args=(self._sock,), daemon=True)
+            self._tx_thread.start()
             self.connected.emit(f"{addr[0]}:{addr[1]}")
         except OSError as e:
+            if self._server_sock is not None:
+                try:
+                    self._server_sock.close()
+                except OSError:
+                    pass
+                self._server_sock = None
             if self._running:
-                self.error_occurred.emit(f"Không thể kết nối TCP: {e}")
+                self._running = False
+                busy = self.role == "Alice" and e.errno in (errno.EADDRINUSE, errno.EACCES, 10048, 10013)
+                self.error_occurred.emit(
+                    f"Cổng {self.port} đang bận. Đóng cửa sổ Alice khác hoặc đổi sang cổng 5055." if busy else str(e)
+                )
             return
 
         hb_thread = threading.Thread(target=self._heartbeat_loop, daemon=True)
@@ -398,16 +520,25 @@ class PersistentTcpWorker(QThread):
 
         try:
             while self._running:
+                if self._first_msg is not None:
+                    msg, self._first_msg = self._first_msg, None
+                    self.message_received.emit(msg, 0)
+                    continue
+                sock = self._sock
                 try:
-                    raw_header = _recv_exact(self._sock, 4)
+                    if sock is None:
+                        raise ConnectionError("Kết nối TCP đã đóng.")
+                    raw_header = _recv_exact(sock, 4, self._mark_rx)
                     length = struct.unpack(">I", raw_header)[0]
                     if length == 0 or length > MAX_FRAME_BYTES:
                         raise ConnectionError("Gói tin TCP sai độ dài")
-                    raw_body = _recv_exact(self._sock, length)
+                    raw_body = _recv_exact(sock, length, self._mark_rx)
                     msg = json.loads(raw_body.decode("utf-8"))
-                except (ConnectionError, OSError, json.JSONDecodeError, UnicodeDecodeError):
+                except (OSError, ValueError, RecursionError):
                     if self._running:
+                        self._running = False
                         self._sock = None
+                        self._close_quietly(sock)
                         self.disconnected.emit()
                     break
 
@@ -415,8 +546,10 @@ class PersistentTcpWorker(QThread):
                     if not self._verify_incoming(msg):
                         self._bad_streak += 1
                         if self._bad_streak >= 3:
-                            self.error_occurred.emit("Sai PIN hoặc có máy lạ. Kiểm tra PIN 6 số rồi nối lại.")
+                            self._running = False
                             self._sock = None
+                            self._close_quietly(sock)
+                            self.error_occurred.emit("Nhận nhiều gói tin lạ liên tiếp nên đã ngắt. Hãy nối lại.")
                             break
                         self.status_note.emit("[Mạng] Gói lạ, đã bỏ qua.")
                         continue
@@ -429,7 +562,10 @@ class PersistentTcpWorker(QThread):
                     self._send_raw({"type": "__PONG__", "ts": msg.get("ts", 0.0)})
                     continue
                 if mtype == "__PONG__":
-                    sent_ts = float(msg.get("ts", 0.0))
+                    try:
+                        sent_ts = float(msg.get("ts", 0.0))
+                    except (TypeError, ValueError):
+                        sent_ts = 0.0
                     if sent_ts > 0:
                         rtt_ms = max(0.2, (time.monotonic() - sent_ts) * 1000.0)
                         if self._ema_rtt_ms <= 0.0:
@@ -448,12 +584,19 @@ class PersistentTcpWorker(QThread):
                     self.message_received.emit(msg, length + 4)
         finally:
             self._stop_event.set()
-            if self._sock is not None:
-                try:
-                    self._sock.close()
-                except OSError:
-                    pass
-                self._sock = None
+            self._authed = False
+            self._tx_queue.put(None)
+            self._close_quietly(self._sock)
+            self._sock = None
+
+    @classmethod
+    def _close_quietly(cls, sock: Optional[socket.socket]) -> None:
+        if sock is not None:
+            cls._shutdown_socket(sock)
+            try:
+                sock.close()
+            except OSError:
+                pass
 
     def _verify_incoming(self, msg) -> bool:
         if not isinstance(msg, dict):
@@ -470,6 +613,11 @@ class PersistentTcpWorker(QThread):
 
     def stop(self):
         self._running = False
+        tx = self._tx_thread
+        if tx is not None and tx.is_alive():
+            # Cho goi cuoi (vd TASK_ABORT) di het, nhung khong cho qua 0.4 giay
+            self._tx_queue.put(None)
+            tx.join(0.4)
         self._stop_event.set()
         for s in (self._sock, self._connecting_sock, self._server_sock):
             if s is not None:
@@ -601,7 +749,7 @@ def run_lan_diagnostics(role: str, ip_text: str, port: int) -> Dict[str, object]
                     checks.append({
                         "level": "error",
                         "title": f"Chưa chạm được tới Alice ({target}:{port})",
-                        "detail": f"Kết nối bị từ chối hoặc hết thời gian ({e}). Kiểm tra: (1) Alice đã bấm 'Mở trạm chờ kết nối' chưa, (2) Tường lửa trên máy Alice có chặn cổng {port} không.",
+                        "detail": f"Kết nối bị từ chối hoặc hết thời gian ({e}). Kiểm tra: (1) Alice đã bấm 'Chờ máy Bob' chưa, (2) Tường lửa trên máy Alice có chặn cổng {port} không.",
                     })
                 finally:
                     try:

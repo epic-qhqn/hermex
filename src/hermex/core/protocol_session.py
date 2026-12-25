@@ -22,8 +22,9 @@ from .calibration import (
     load_calib_2d,
     save_calib_2d,
 )
-from .hardware import DarkMeasureWorker, HardwareSessionWorker, VirtualBenchConfig
+from .hardware import DarkMeasureWorker, HardwareSessionWorker, QuickHwTestWorker, VirtualBenchConfig
 from .lan_transport import PersistentTcpWorker
+from .threads import retire_thread
 from .qkd_engine import (
     ALICE_ANGLE_MAP,
     BOB_ANGLE_MAP,
@@ -51,9 +52,17 @@ from .qkd_engine import (
     parity_of,
     permute_indices,
     privacy_amplify,
+    refine_eve_case,
+    safe_received_name,
     secure_key_length,
     sift_keys,
+    strip_invisible,
+    unique_path,
 )
+
+# So luot gom khoa toi da cho 1 lan bam. Mach that chi 80 tia/luot (khoang 8-15 bit an toan) nen can nhieu luot hon
+MAX_FILL_VIRTUAL = 8
+MAX_FILL_REAL = 16
 
 
 class HermexSessionController(LatencyFlowMixin, QObject):
@@ -127,6 +136,30 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         self._retry_max: int = 2
         self._retry_label: str = ""
         self.last_batch_tx_count: int = 0
+
+        # Dong ho canh: phien 2 may ma may kia im lang qua lau thi tu dung (khong cho vo han)
+        self._stall_timer = QTimer(self)
+        self._stall_timer.setSingleShot(True)
+        self._stall_timer.timeout.connect(self._on_task_stalled)
+        self._net_task: bool = False
+        # Bob da xin tao khoa, dang cho Alice tra loi
+        self._bb84_req_pending: bool = False
+        self._bb84_req_timer = QTimer(self)
+        self._bb84_req_timer.setSingleShot(True)
+        self._bb84_req_timer.timeout.connect(self._on_bb84_req_timeout)
+        # Gom cac goi VIRTUAL_SYNC khi keo thanh PWM lien tuc (truoc day 1 lan keo gui hon 50 goi)
+        self._vsync_timer = QTimer(self)
+        self._vsync_timer.setSingleShot(True)
+        self._vsync_timer.setInterval(120)
+        self._vsync_timer.timeout.connect(self._flush_virtual_sync)
+        # Laser dang bat tay de can chinh (phai tat khi dong hop thoai hoac dong app)
+        self.manual_laser_on: bool = False
+        self._laser_off_worker: Optional[QuickHwTestWorker] = None
+        # Khe nghi giua 2 luot gom khoa van tinh la dang ban
+        self._refill_pending: bool = False
+        self._session_fill: bool = False
+        self._xfer_seq: int = 0
+        self._pending_files: Dict[int, str] = {}
 
         # Tham so phien
         self.n_rounds: int = 80
@@ -213,13 +246,28 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         return self.net is not None and self.net.is_connected()
 
     def is_busy(self) -> bool:
-        return self._active_task != "idle"
+        return self._active_task != "idle" or self._refill_pending or self._bb84_req_pending
+
+    def is_gathering_key(self) -> bool:
+        """Dang gom khoa nhieu luot (chua du bit): giao dien khong duoc bao da mo khoa."""
+        return bool((self._fill_origin or self._session_fill) and not self.session_key_bits)
+
+    def mode_mismatch(self) -> bool:
+        """2 may da noi nhung 1 ben Mach that, 1 ben Mo phong. Bao loi bang dung 1 cau o moi noi."""
+        peer_hw = str(self.peer_info.get("hw_mode", "")) if self.is_connected() else ""
+        if not peer_hw or peer_hw == self.hw_mode:
+            return False
+        self.error_emitted.emit(
+            "Hai máy đang lệch chế độ (1 bên Mạch thật, 1 bên Mô phỏng) - hãy chọn cùng chế độ ở Bước 1!"
+        )
+        return True
 
     def set_role(self, role: str):
         if role != self.role:
             self.disconnect_lan()
             self.role = role
-            self._revoke_key("Đã đổi vai trò trạm.")
+            self.last_channel_status = "IDLE"
+            self._drop_key("Đã đổi vai trò trạm.")
 
     def set_hw_mode(self, mode: str, com_port: str = ""):
         new_mode = "real" if mode == "real" else "virtual"
@@ -227,6 +275,9 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         self.hw_mode = new_mode
         self.com_port = com_port
         if mode_changed:
+            self.cancel_active_task()
+            self.last_channel_status = "IDLE"
+            self._drop_key("Đã đổi chế độ thiết bị nên khóa cũ đã hủy.")
             self.invalidate_env_calibration("Đã đổi chế độ phần cứng - cần hiệu chuẩn lại theo môi trường.")
         if self.is_connected():
             self._send_hello()
@@ -310,9 +361,10 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             return
         if self._retry_count >= self._retry_max:
             self.log_emitted.emit(
-                f"[Mạng] Hết {self._retry_max} lần thử lại ({self._retry_label}). Hãy kiểm tra Wi-Fi hoặc bật 'Mạng xa'."
+                f"[Mạng] Hết {self._retry_max} lần thử lại ({self._retry_label}). Hãy kiểm tra Wi-Fi hoặc bật 'Wi-Fi yếu'."
             )
             self._clear_retry()
+            self._on_task_stalled()
             return
         self._retry_count += 1
         self.log_emitted.emit(
@@ -322,6 +374,41 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         guard = self.compute_effective_net_margin_ms()
         wait_s = max(4.0, (self.wait_ms + guard) / 1000.0 * 4.5)
         self._retry_timer.start(int(wait_s * 1000))
+
+    # --- Dong ho canh phien 2 may ---
+    def _stall_limit_ms(self) -> int:
+        guard = self.compute_effective_net_margin_ms()
+        if self.hw_mode == "real" or self.peer_info.get("hw_mode") == "real":
+            return max(20000, int((self.wait_ms + guard) * 6 + 15000))
+        return max(14000, int((self.wait_ms + guard) * 6 + 6000))
+
+    def _kick_stall_timer(self):
+        if self._net_task and self._active_task in ("calib", "bb84"):
+            self._stall_timer.start(self._stall_limit_ms())
+
+    def _begin_net_task(self):
+        self._net_task = True
+        self._kick_stall_timer()
+
+    def _on_task_stalled(self):
+        if self._active_task not in ("calib", "bb84"):
+            return
+        self._fill_origin = False
+        self._send_tcp({"type": "TASK_ABORT", "reason": "timeout"})
+        self.error_emitted.emit("Máy kia không phản hồi nên đã dừng phiên. Kiểm tra máy kia rồi bấm chạy lại nhé.")
+        self._finish_task("[Mạng] Máy kia không phản hồi - đã tự dừng phiên.")
+
+    def _on_bb84_req_timeout(self):
+        if self._bb84_req_pending:
+            self._bb84_req_pending = False
+            self._fill_origin = False
+            if self._active_task == "idle":
+                self.busy_changed.emit(False, "")
+            self.error_emitted.emit("Máy Alice chưa phản hồi. Xem Alice có đang bận không rồi bấm Tạo khóa lại nhé.")
+
+    def _clear_bb84_request(self):
+        self._bb84_req_pending = False
+        self._bb84_req_timer.stop()
 
     def apply_calibrated_thresholds(self, adaptive: Dict[str, object], mark_calibrated: bool = True):
         prev = self._prev_calib_snapshot
@@ -513,12 +600,39 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         if amb_changed and self.hw_mode == "virtual":
             self.invalidate_env_calibration("Đã đổi ánh sáng phòng - cần hiệu chuẩn lại.")
         if broadcast and self.is_connected():
-            self._send_tcp({
-                "type": "VIRTUAL_SYNC",
-                "ambient_mode": ambient_mode,
-                "channel_item": channel_item,
-                "laser_pwm": self.laser_pwm,
-            })
+            self._vsync_timer.start()
+
+    def _flush_virtual_sync(self):
+        self._vsync_timer.stop()
+        self._send_tcp({
+            "type": "VIRTUAL_SYNC",
+            "ambient_mode": self.virtual_cfg.ambient_mode,
+            "channel_item": self.virtual_cfg.channel_item,
+            "laser_pwm": self.laser_pwm,
+        })
+
+    def turn_off_manual_laser(self, wait_ms: int = 0):
+        """Tat Laser da bat tay luc can chinh. wait_ms > 0: cho lenh di xong (dung khi dong app)."""
+        if not self.manual_laser_on:
+            return
+        self.manual_laser_on = False
+        retire_thread(self._laser_off_worker)
+        self._laser_off_worker = None
+        if self.hw_mode != "real" or self.role != "Alice" or not self.com_port or self.com_port.startswith("("):
+            return
+        w = QuickHwTestWorker(self.com_port, "Alice", None, 0, get_servo_trim(self.calib_2d, "Alice"), self)
+        self._laser_off_worker = w
+        w.finished_msg.connect(self._on_manual_laser_off)
+        w.start()
+        if wait_ms > 0:
+            w.wait(int(wait_ms))
+            retire_thread(w)
+            self._laser_off_worker = None
+
+    def _on_manual_laser_off(self, ok: bool, msg: str):
+        self.log_emitted.emit(f"[Laser] {'Đã tắt Laser sau khi cân chỉnh.' if ok else msg}")
+        if not ok:
+            self.error_emitted.emit("Chưa tắt được Laser. Hãy rút nguồn hộp Alice để an toàn cho mắt.")
 
     def _revoke_key(self, reason: str):
         self.key_pool = []
@@ -528,6 +642,21 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         self.session_key_bits = []
         self.session_key_fp = ""
         self.key_state_changed.emit(False, 0, "", reason)
+
+    def _drop_key(self, reason: str, keep_pool: bool = False) -> bool:
+        """Bo khoa khi mat ket noi, doi vai, doi che do hay tao khoa moi. Im lang neu von chua co khoa.
+
+        keep_pool: giu so bit dang gom do (bam Tao khoa lan nua thi gom tiep, khong lam lai tu dau)."""
+        had = bool(self.session_key_bits or (self.key_pool and not keep_pool))
+        if not keep_pool:
+            self.key_pool = []
+        self._awaiting_confirm = False
+        self.session_key_bits = []
+        self.session_key_fp = ""
+        if had:
+            self.key_pool_changed.emit(len(self.key_pool), self.key_target_bits)
+            self.key_state_changed.emit(False, 0, "", reason)
+        return had
 
     def _activate_key(self, bits: List[int], reason: str):
         self.session_key_bits = [int(b) for b in bits]
@@ -546,32 +675,66 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             f"{ip}:{port}",
         )
         self.log_emitted.emit(
-            f"[{self.role}] {'Mở trạm chờ kết nối LAN' if self.role == 'Alice' else 'Đang kết nối tới Alice'} tại {ip}:{port}..."
+            f"[{self.role}] {'Đang chờ máy Bob' if self.role == 'Alice' else 'Đang kết nối tới Alice'} tại {ip}:{port}..."
         )
         conn_to = 35.0 if self.net_mode == "far" else 25.0
-        self.net = PersistentTcpWorker(self.role, ip, port, self, connect_timeout_s=conn_to, pin=pin)
-        self.net.listening.connect(lambda ep: self.lan_state_changed.emit("listening", ep))
-        self.net.connected.connect(self._on_tcp_connected)
-        self.net.status_note.connect(self.log_emitted.emit)
-        self.net.ping_updated.connect(self.ping_updated.emit)
-        self.net.link_stats_updated.connect(self._on_link_stats)
-        self.net.message_received.connect(self._on_message_received)
-        self.net.error_occurred.connect(self._on_net_error)
-        self.net.disconnected.connect(self._on_net_disconnected)
-        self.net.start()
+        w = PersistentTcpWorker(self.role, ip, port, self, connect_timeout_s=conn_to, pin=pin)
+        self.net = w
+
+        w.listening.connect(self._on_net_listening)
+        w.connected.connect(self._on_tcp_connected)
+        w.status_note.connect(self.log_emitted)
+        w.auth_failed.connect(self._on_peer_wrong_pin)
+        w.ping_updated.connect(self.ping_updated)
+        w.link_stats_updated.connect(self._on_link_stats)
+        w.message_received.connect(self._on_message_received)
+        w.error_occurred.connect(self._on_net_error)
+        w.disconnected.connect(self._on_net_disconnected)
+        w.start()
+
+    def _release_net(self):
+        """Buong worker mang da xong viec: nut Noi bam 1 lan la noi lai duoc ngay."""
+        old = self.net
+        self.net = None
+        if old is not None:
+            # Ngat tin hieu truoc: tin hieu tre cua ket noi cu khong duoc pha ket noi moi
+            self._unhook(old, (
+                "listening", "connected", "status_note", "auth_failed", "ping_updated",
+                "link_stats_updated", "message_received", "error_occurred", "disconnected",
+            ))
+            old.stop()
+            retire_thread(old)
+
+    def _on_net_listening(self, endpoint: str):
+        self.lan_state_changed.emit("listening", endpoint)
+
+    def _after_link_lost(self, reason: str):
+        """Don sach moi thu phu thuoc ket noi: phien, tep dang gui, khoa, trang thai kenh."""
+        if self.is_busy():
+            self._refill_pending = False
+            self._clear_bb84_request()
+            self._fill_origin = False
+            self._finish_task(reason)
+        for xid, name in list(self._pending_files.items()):
+            self.file_event.emit({"kind": "failed", "xfer_id": xid, "filename": name, "error": "Mất kết nối trước khi máy kia nhận xong."})
+        self._pending_files.clear()
+        self.rtt_ms = 0.0
+        self.jitter_ms = 0.0
+        self.peer_info = {}
+        self.last_channel_status = "IDLE"
 
     def disconnect_lan(self):
         self._clear_retry()
         self.cancel_active_task()
-        if self.net is not None:
-            old = self.net
-            self.net = None
-            old.blockSignals(True)
-            old.stop()
-        self.rtt_ms = 0.0
-        self.jitter_ms = 0.0
-        self.peer_info = {}
+        self._release_net()
+        self._after_link_lost("")
         self.lan_state_changed.emit("offline", "Chưa kết nối LAN")
+        self._drop_key("Đã ngắt kết nối nên khóa cũ đã hủy. Nối lại rồi tạo khóa mới nhé.")
+
+    def _on_peer_wrong_pin(self, _times: int):
+        msg = "Có máy vừa nhập sai PIN. Trạm vẫn đang chờ, hãy đọc lại 6 số cho Bob."
+        self.log_emitted.emit(f"[Mạng] {msg}")
+        self.error_emitted.emit(msg)
 
     def _on_tcp_connected(self, addr: str):
         self.lan_state_changed.emit("connected", addr)
@@ -580,21 +743,25 @@ class HermexSessionController(LatencyFlowMixin, QObject):
 
     def _on_net_error(self, msg: str):
         self.log_emitted.emit(f"[Mạng] {msg}")
-        self.error_emitted.emit(msg)
-        if self._active_task != "idle":
-            self._finish_task("Dừng do lỗi mạng.")
+        self._release_net()
+        self._after_link_lost("Dừng do lỗi mạng.")
         self.lan_state_changed.emit("offline", "Lỗi kết nối")
+        self._drop_key("Mất kết nối nên khóa cũ đã hủy.")
+        self.error_emitted.emit(msg)
 
     def _on_net_disconnected(self):
-        if self._active_task != "idle":
-            self._finish_task("Kết nối LAN bị ngắt giữa chừng.")
-        self.peer_info = {}
+        self._release_net()
+        self._after_link_lost("Kết nối LAN bị ngắt giữa chừng.")
         self.lan_state_changed.emit("offline", "Đã ngắt kết nối LAN")
         self.log_emitted.emit("[Mạng] Kết nối LAN với máy kia đã đóng.")
+        self._drop_key("Mất kết nối với máy kia nên khóa cũ đã hủy.")
+        self.error_emitted.emit("Đã mất kết nối với máy kia. Nối lại rồi tạo khóa mới nhé.")
 
     def _send_tcp(self, payload: dict) -> int:
         if not self.is_connected() or self.net is None:
             return 0
+        if self._vsync_timer.isActive() and payload.get("type") != "VIRTUAL_SYNC":
+            self._flush_virtual_sync()  # may kia phai co dung tinh huong truoc khi nhan goi tiep theo
         nbytes = self.net.send(payload)
         if nbytes > 0:
             self.packet_emitted.emit("-> TX", payload, nbytes)
@@ -621,15 +788,28 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         if self.hw is not None:
             old = self.hw
             self.hw = None
-            old.blockSignals(True)
+            self._unhook(old, (
+                "board_ready", "alice_angle_done", "alice_laser_done", "bob_dark_done",
+                "bob_measure_done", "error_occurred", "lat_armed", "lat_measured", "lat_ramp",
+            ))
             old.stop()
+            retire_thread(old)
+
+    @staticmethod
+    def _unhook(w, names: Tuple[str, ...]):
+        for name in names:
+            try:
+                getattr(w, name).disconnect()
+            except (TypeError, AttributeError):  # tin hieu chua noi vao dau
+                pass
 
     def _ensure_hw_started(self, on_ready_cb):
         self._stop_hw_worker()
         self._pending_task_cb = on_ready_cb
         vcfg = self.virtual_cfg if self.hw_mode == "virtual" else None
         if vcfg is None and (not self.com_port or self.com_port.startswith("(")):
-            self.error_emitted.emit("Chưa chọn cổng COM cho ESP32-C3 (hoặc hãy chuyển sang Chế độ Giả lập phần cứng).")
+            self.error_emitted.emit("Chưa thấy mạch ESP32. Cắm cáp USB-C rồi bấm Quét lại, hoặc chuyển sang Mô phỏng.")
+            self._abort_peer("hw")
             self._finish_task("Thiếu cổng COM.")
             return
         trim = get_servo_trim(self.calib_2d, self.role)
@@ -643,7 +823,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         self.hw.lat_armed.connect(self._on_lat_armed)
         self.hw.lat_measured.connect(self._on_lat_measured)
         self.hw.lat_ramp.connect(self._on_lat_ramp)
-        self.hw.light_settle_s = self.timing["laser_settle_ms"] / 1000.0
+        self.hw.light_settle_s = int(self.timing.get("laser_on_ms", self.timing["laser_settle_ms"])) / 1000.0
         self.hw.start()
 
     def _on_hw_ready(self, supports_f1: bool):
@@ -657,17 +837,85 @@ class HermexSessionController(LatencyFlowMixin, QObject):
 
     def _on_hw_error(self, msg: str):
         self.log_emitted.emit(f"[Phần cứng] {msg}")
-        self.error_emitted.emit(msg)
+        self._abort_peer("hw")
+        self._fill_origin = False
         self._finish_task("Dừng do lỗi phần cứng.")
+        self.error_emitted.emit(msg)
+
+    def _abort_peer(self, reason: str):
+        """Bao may kia dung theo, kem ly do, de khong ai phai cho vo han."""
+        if self.is_connected():
+            self._send_tcp({"type": "TASK_ABORT", "reason": reason})
 
     def cancel_active_task(self):
         self._fill_origin = False
+        self._full_calib_chain = False
+        self._full_calib_cb = None
+        self._auto_calib_cb = None
+        self._clear_calib_pending()
         if self._active_task == "idle":
+            if self._refill_pending or self._bb84_req_pending:
+                self._refill_pending = False
+                self._clear_bb84_request()
+                self._abort_peer("user")
+                self._finish_task("Đã dừng gom khóa theo yêu cầu.")
             return
         self._stop_hw_worker()
-        if self.is_connected():
-            self._send_tcp({"type": "TASK_ABORT"})
+        self._abort_peer("user")
         self._finish_task("Đã dừng phiên theo yêu cầu.")
+
+    def start_smart_full_calibration(self, on_done_cb=None) -> str:
+        """Nut Tu hieu chuan 1 cham: tu xu ly du 6 tinh huong + chong bam trung Alice/Bob + chong spam."""
+        if self.is_busy() or self._calib_pending_ack:
+            return "busy"
+
+        connected = self.is_connected()
+
+        # Kich ban 6: 2 may da noi LAN nhung lech che do (1 ben Mach that, 1 ben Mo phong)
+        if self.mode_mismatch():
+            return "mismatch"
+
+        # Kich ban 1: 1 may Mo phong (chua noi LAN)
+        if self.hw_mode == "virtual" and not connected:
+            self.run_auto_env_calibration(on_done_cb=on_done_cb)
+            return "virtual_solo"
+
+        # Kich ban 2: 2 may cung Mo phong (bo qua do tre phan cung, chi quet sang 2D & RTT mang)
+        if self.hw_mode == "virtual" and connected:
+            if self.role == "Alice":
+                self._auto_calib_cb = on_done_cb
+                self._begin_alice_calibration()
+            else:
+                self._calib_pending_ack = True
+                self.busy_changed.emit(True, "Đang đồng bộ hiệu chuẩn...")
+                self._calib_req_timer.start(3500)
+                self._send_tcp({"type": "AUTO_CALIB_REQ"})
+            return "virtual_lan"
+
+        # Kich ban 3 & 4: 2 tram cung Mach that (qua Wi-Fi hoac 2 mach cam cung 1 may)
+        if self.hw_mode == "real" and connected:
+            if self.role == "Alice":
+                self._full_calib_chain = True
+                self._full_calib_cb = on_done_cb
+                self.log_emitted.emit("[Tự hiệu chuẩn] Chặng 1/2: đo độ trễ phần cứng -> Chặng 2/2: đo ánh sáng 2D...")
+                self._lat_begin_alice()
+            else:
+                self._calib_pending_ack = True
+                self.busy_changed.emit(True, "Đang đồng bộ hiệu chuẩn...")
+                self._calib_req_timer.start(3500)
+                self._send_tcp({"type": "AUTO_CALIB_REQ"})
+            return "real_lan"
+
+        # Kich ban 5: 1 may chi cam 1 mach ESP32 le (chua noi may kia)
+        if self.role == "Bob" and self.com_port and not self.com_port.startswith("("):
+            self.log_emitted.emit("[Tự hiệu chuẩn] Đang đo nền tối cảm biến Bob (nối thêm Alice để đo đủ 4 góc & độ trễ).")
+            self.run_auto_env_calibration(on_done_cb=on_done_cb)
+            return "real_single_bob"
+
+        msg = "Bo Alice đã sẵn sàng! Nối máy Bob (hoặc cắm thêm bo Bob vào cùng máy) để tự hiệu chuẩn ánh sáng & độ trễ."
+        self.log_emitted.emit(f"[Tự hiệu chuẩn] {msg}")
+        self.error_emitted.emit(msg)
+        return "real_single_alice"
 
     def _clear_calib_step_detail(self):
         """Xoa dong chi tiet hieu chuan sau 1.4s (ham thanh vien nen tu huy an toan neu controller da bi xoa)."""
@@ -677,6 +925,8 @@ class HermexSessionController(LatencyFlowMixin, QObject):
     def _finish_task(self, note: str = ""):
         self._clear_retry()
         self._lat_timer.stop()
+        self._stall_timer.stop()
+        self._net_task = False
         self._active_task = "idle"
         self._pending_task_cb = None
         self._stop_hw_worker()
@@ -690,7 +940,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
 
     def send_chat(self, text: str, secure: bool) -> bool:
         clean = text.strip()
-        if not clean:
+        if not strip_invisible(clean):
             return False
         if not self.is_connected():
             self.error_emitted.emit("Cần ghép đôi kết nối LAN giữa Alice và Bob trước khi nhắn tin.")
@@ -698,7 +948,9 @@ class HermexSessionController(LatencyFlowMixin, QObject):
 
         ts = datetime.now().strftime("%H:%M:%S")
         if not secure:
-            self._send_tcp({"type": "CHAT_PLAIN", "sender": self.role, "text": clean, "ts": ts})
+            if not self._send_tcp({"type": "CHAT_PLAIN", "sender": self.role, "text": clean, "ts": ts}):
+                self.error_emitted.emit("Chưa gửi được tin, kết nối vừa bị ngắt.")
+                return False
             self.chat_message.emit({
                 "direction": "out",
                 "sender": self.role,
@@ -718,7 +970,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
 
         pkg = encrypt_text_aes_gcm(clean, self.session_key_bits)
         self.lan_fx_event.emit("AES")
-        self._send_tcp({
+        sent = self._send_tcp({
             "type": "CHAT_ENCRYPTED",
             "sender": self.role,
             "key_fp": self.session_key_fp,
@@ -726,6 +978,9 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             "ciphertext_hex": pkg["ciphertext_hex"],
             "ts": ts,
         })
+        if not sent:
+            self.error_emitted.emit("Chưa gửi được tin, kết nối vừa bị ngắt.")
+            return False
         ct_short = pkg["ciphertext_hex"][:44] + ("..." if len(pkg["ciphertext_hex"]) > 44 else "")
         self.chat_message.emit({
             "direction": "out",
@@ -759,8 +1014,11 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             self.error_emitted.emit(f"Lỗi mã hóa tệp: {e}")
             return False
 
-        self._send_tcp({
+        self._xfer_seq += 1
+        xid = self._xfer_seq
+        sent = self._send_tcp({
             "type": "ENCRYPTED_FILE",
+            "xfer_id": xid,
             "sender": self.role,
             "key_fp": self.session_key_fp,
             "filename": pkg["filename"],
@@ -769,10 +1027,16 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             "ciphertext_hex": pkg["ciphertext_hex"],
             "sha256_hex": pkg["sha256_hex"],
         })
+        if not sent:
+            self.error_emitted.emit("Chưa gửi được tệp, kết nối vừa bị ngắt.")
+            return False
+        self._pending_files[xid] = str(pkg["filename"])
         self.pipeline_step_changed.emit(5, False)
         ct_short = pkg["ciphertext_hex"][:56] + "..."
         self.file_event.emit({
             "kind": "sent",
+            "xfer_id": xid,
+            "pending": True,  # chi bao "Da gui" khi may kia xac nhan (FILE_ACK)
             "sender": self.role,
             "filename": pkg["filename"],
             "size": pkg["size"],
@@ -783,7 +1047,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             "key_fp": self.session_key_fp,
         })
         self.log_emitted.emit(
-            f"[{self.role}] Đã mã hóa AES-256-GCM và gửi tệp '{pkg['filename']}' ({pkg['size']} B). Khóa bí mật KHÔNG truyền qua mạng!"
+            f"[{self.role}] Đã mã hóa AES-256-GCM, đang gửi tệp '{pkg['filename']}' ({pkg['size']} B). Khóa bí mật KHÔNG truyền qua mạng!"
         )
         self.challenge_event.emit("green_secure_msg")
         return True
@@ -798,6 +1062,8 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             return
         if self.is_busy():
             self.error_emitted.emit("Đang có phiên khác đang chạy.")
+            return
+        if self.mode_mismatch():
             return
 
         if self.role == "Bob":
@@ -824,6 +1090,10 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         if self.is_busy():
             self.error_emitted.emit("Đang có phiên khác đang chạy.")
             return
+        if self.mode_mismatch():
+            return
+        # Lan dau cua 1 dot gom khoa: bo khoa cu + kho bit cu o CA 2 may de khong bao mo khoa som
+        new_key = bool(fill) and not _auto
         if not _auto:
             self._fill_origin = bool(fill)
             self._fill_count = 0
@@ -843,8 +1113,13 @@ class HermexSessionController(LatencyFlowMixin, QObject):
 
         if self.role == "Bob":
             self.log_emitted.emit(f"[Bob] Gửi yêu cầu khởi chạy phiên BB84 ({self.n_rounds} lượt) sang Alice...")
+            self._bb84_req_pending = True
+            self.busy_changed.emit(True, "Đang chờ Alice...")
+            self._bb84_req_timer.start(6000)
             self._send_tcp({
                 "type": "BB84_REQUEST",
+                "new_key": new_key,
+                "fill": self._fill_origin,
                 "n_rounds": self.n_rounds,
                 "wait_ms": self.wait_ms,
                 "t_q": self.t_q,
@@ -853,7 +1128,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             })
             return
 
-        self._begin_alice_bb84()
+        self._begin_alice_bb84(new_key=new_key, gather=self._fill_origin)
 
     def _alice_resolved_angle_map(self) -> Dict[Tuple[str, int], int]:
         amap = dict(ALICE_ANGLE_MAP)
@@ -866,6 +1141,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
     def _begin_alice_calibration(self):
         self._reset_run_buffers()
         self._active_task = "calib"
+        self._begin_net_task()
         self.busy_changed.emit(True, "Hiệu chuẩn nhanh 2 trạm")
         self.pipeline_step_changed.emit(0, False)
 
@@ -899,9 +1175,13 @@ class HermexSessionController(LatencyFlowMixin, QObject):
 
         self._ensure_hw_started(_send_init)
 
-    def _begin_alice_bb84(self):
+    def _begin_alice_bb84(self, new_key: bool = False, gather: bool = False):
         self._reset_run_buffers()
         self._active_task = "bb84"
+        self._session_fill = bool(gather)
+        if new_key:
+            self._drop_key("Đang tạo khóa mới, khóa cũ đã bỏ.", keep_pool=True)
+        self._begin_net_task()
         self.busy_changed.emit(True, f"Tạo khóa BB84 ({self.n_rounds} lượt)")
         self.pipeline_step_changed.emit(0, False)
         self.progress_changed.emit(0, self.n_rounds, "Đang chuẩn bị phần cứng...")
@@ -944,6 +1224,8 @@ class HermexSessionController(LatencyFlowMixin, QObject):
                 "per_round_dark_diff": use_diff,
                 "batch_mode": use_batch,
                 "batch_size": self._session_batch_size,
+                "new_key": bool(new_key),
+                "fill": bool(gather),
             }
             self.lan_fx_event.emit("BASE")
             self._send_tcp(init_msg)
@@ -975,6 +1257,8 @@ class HermexSessionController(LatencyFlowMixin, QObject):
                 self.log_emitted.emit("[Mạng] Bỏ qua gói tin lạ.")
                 return
             self._dispatch_message(msg, nbytes)
+            if msg["type"] not in ("CHAT_PLAIN", "CHAT_ENCRYPTED", "CHAT_NACK", "VIRTUAL_SYNC", "HELLO", "ENCRYPTED_FILE", "FILE_ACK"):
+                self._kick_stall_timer()
         except Exception as exc:  # noqa: BLE001 - chan moi loi tu goi mang
             kind = msg.get("type", "?") if isinstance(msg, dict) else "?"
             self.log_emitted.emit(f"[Mạng] Bỏ qua gói {kind} bị lỗi: {type(exc).__name__}")
@@ -1028,8 +1312,29 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             return
 
         if mtype == "TASK_ABORT":
-            if self._active_task != "idle":
+            self._clear_calib_pending()
+            was_busy = self.is_busy()
+            self._refill_pending = False
+            self._clear_bb84_request()
+            self._fill_origin = False
+            if was_busy:
                 self._finish_task("[Mạng] Máy kia đã dừng phiên hiện tại.")
+                note = {
+                    "hw": "Mạch ESP32 bên máy kia gặp lỗi nên đã dừng phiên. Kiểm tra cáp USB-C của máy kia nhé.",
+                    "mode": "Hai máy đang lệch chế độ (1 bên Mạch thật, 1 bên Mô phỏng) - hãy chọn cùng chế độ ở Bước 1!",
+                    "few_bits": "Số bit trùng cơ sở quá ít để kiểm tra kênh, hãy tăng số tia rồi chạy lại.",
+                    "timeout": "Máy kia chờ quá lâu nên đã dừng phiên. Bấm chạy lại nhé.",
+                }.get(str(msg.get("reason", "")), "Máy kia đã dừng phiên.")
+                self.error_emitted.emit(note)
+            return
+
+        if mtype == "CHAT_NACK":
+            # May kia khong mo duoc tin mat: 2 ben dang giu khoa khac nhau
+            self.chat_message.emit({
+                "direction": "note",
+                "text": "Máy kia không mở được tin vừa rồi vì 2 bên lệch khóa. Hãy tạo khóa lại.",
+            })
+            self._drop_key("Khóa 2 máy không khớp nên đã hủy.")
             return
 
         if mtype == "CHAT_PLAIN":
@@ -1063,6 +1368,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
                     "ts": ts,
                     "ok": False,
                 })
+                self._send_tcp({"type": "CHAT_NACK"})
                 return
             try:
                 plain = decrypt_text_aes_gcm(ct_hex, nonce_hex, self.session_key_bits)
@@ -1081,11 +1387,13 @@ class HermexSessionController(LatencyFlowMixin, QObject):
                     "direction": "in",
                     "sender": sender,
                     "mode": "secure",
-                    "text": f"[Từ chối giải mã AES-GCM - sai khóa hoặc gói tin bị sửa! ({e})]",
+                    "text": "[Không mở được tin - sai khóa hoặc gói tin đã bị sửa]",
                     "wire_preview": f"AES-256-GCM: {ct_short}",
                     "ts": ts,
                     "ok": False,
                 })
+                self.log_emitted.emit(f"[{self.role}] Từ chối giải mã AES-GCM: {type(e).__name__}")
+                self._send_tcp({"type": "CHAT_NACK"})
             return
 
         if mtype == "ENCRYPTED_FILE":
@@ -1097,6 +1405,17 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             self.log_emitted.emit(
                 f"[{self.role}] Máy kia xác nhận đã giải mã tệp (SHA-256 {'KHỚP 100%' if ok else 'LỆCH'})."
             )
+            xid = msg.get("xfer_id")
+            if not isinstance(xid, int) or xid not in self._pending_files:
+                xid = next(iter(self._pending_files), None)  # may kia ban cu khong gui kem so thu tu
+            if xid is not None:
+                name = self._pending_files.pop(xid)
+                self.file_event.emit({
+                    "kind": "delivered" if ok else "failed",
+                    "xfer_id": xid,
+                    "filename": name,
+                    "error": "" if ok else "Máy kia không mở được tệp (lệch khóa).",
+                })
             return
 
         if self._dispatch_latency(mtype, msg):
@@ -1108,6 +1427,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
                 self._begin_alice_calibration()
             return
         if self.role == "Bob" and mtype == "CALIB_INIT":
+            self._clear_calib_pending()
             self._bob_on_calib_init(msg)
             return
         if self.role == "Alice" and mtype == "CALIB_READY":
@@ -1120,15 +1440,17 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             return
         if self.role == "Bob" and mtype == "CALIB_DARK":
             if self._active_task == "calib" and self.hw:
-                wait = max(400, self._calib_wait_ms, int(self.timing["laser_settle_ms"]))
+                off_ms = int(self.timing.get("laser_off_ms", self.timing["laser_settle_ms"]))
+                wait = max(400, self._calib_wait_ms, off_ms)
                 self.hw.enqueue_bob_move_and_dark(0, 0, wait, n_samples=9)
             return
         if self.role == "Alice" and mtype == "CALIB_DARK_ACK":
             if self._active_task == "calib" and self.hw:
+                on_ms = int(self.timing.get("laser_on_ms", self.timing["laser_settle_ms"]))
                 self._laser_phase = "calib_light"
                 self.laser_pwm_changed.emit(self._session_laser_pwm)
                 self.hw.enqueue_alice_laser(
-                    0, self._session_laser_pwm, settle_s=self.timing["laser_settle_ms"] / 1000.0
+                    0, self._session_laser_pwm, settle_s=on_ms / 1000.0
                 )
             return
         if self.role == "Bob" and mtype == "CALIB_STEP":
@@ -1155,7 +1477,12 @@ class HermexSessionController(LatencyFlowMixin, QObject):
                 self.t_q = float(msg.get("t_q", self.t_q))
                 self.t_l = float(msg.get("t_l", self.t_l))
                 self.condition_tag = str(msg.get("condition_tag", self.condition_tag))
-                self._begin_alice_bb84()
+                if self.mode_mismatch():
+                    self._abort_peer("mode")
+                    return
+                self._begin_alice_bb84(
+                    new_key=bool(msg.get("new_key", False)), gather=bool(msg.get("fill", False))
+                )
             return
         if self.role == "Bob" and mtype == "SESSION_INIT":
             sid = str(msg.get("sid", ""))
@@ -1246,8 +1573,11 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             self.hw.enqueue_alice_angle(step_idx, a_ang, settle_s=self.timing["alice_settle_ms"] / 1000.0)
 
     def _bob_on_calib_init(self, msg: dict):
+        self._clear_bb84_request()
+        self._refill_pending = False
         self._reset_run_buffers()
         self._active_task = "calib"
+        self._begin_net_task()
         self.busy_changed.emit(True, "Hiệu chuẩn nhanh 2 trạm")
         self._calib_pairs = [(int(a), int(b)) for a, b in msg["pairs"]]
         self._calib_wait_ms = int(msg.get("wait_ms", DEFAULT_WAIT_MS))
@@ -1317,6 +1647,8 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             self.hw.enqueue_alice_angle(r_idx, ang, settle_s=self.timing["alice_settle_ms"] / 1000.0)
 
     def _on_alice_angle_done(self, r_idx: int):
+        if r_idx < 0:
+            return
         if self._active_task == "latency":
             cb, self._lat_angle_cb = self._lat_angle_cb, None
             if cb is not None:
@@ -1363,8 +1695,14 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             self.hw.enqueue_alice_laser(r_idx, self._session_laser_pwm)
 
     def _bob_on_session_init(self, msg: dict):
+        self._clear_bb84_request()
+        self._refill_pending = False
         self._reset_run_buffers()
         self._active_task = "bb84"
+        self._session_fill = bool(msg.get("fill", False))
+        if bool(msg.get("new_key", False)):
+            self._drop_key("Đang tạo khóa mới, khóa cũ đã bỏ.", keep_pool=True)
+        self._begin_net_task()
         self._session_sid = str(msg.get("sid", ""))
         self.n_rounds = int(msg["n_rounds"])
         self.wait_ms = int(msg["wait_ms"])
@@ -1406,9 +1744,10 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         if not self.hw:
             return
         if dark_first:
+            off_ms = int(self.timing.get("laser_off_ms", self.timing["laser_settle_ms"]))
             self.laser_pwm_changed.emit(0)
             self.hw.enqueue_bob_move_and_dark(
-                r_idx, ang, max(self.wait_ms, int(self.timing["laser_settle_ms"])), n_samples=self.n_samples, sim_alice_angle=self._cur_sim_alice_angle
+                r_idx, ang, max(self.wait_ms, off_ms), n_samples=self.n_samples, sim_alice_angle=self._cur_sim_alice_angle
             )
         else:
             self._cur_round_dark_adc = None
@@ -1624,7 +1963,9 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         self.matched_indices = matched
         n_sift = len(alice_sifted)
         if n_sift < 4:
-            self.error_emitted.emit("Số bit trùng cơ sở quá ít để kiểm tra kênh.")
+            self.error_emitted.emit("Số bit trùng cơ sở quá ít để kiểm tra kênh, hãy tăng số tia rồi chạy lại.")
+            self._abort_peer("few_bits")
+            self._fill_origin = False
             self._finish_task("Dừng: số bit sifted quá ít.")
             return
 
@@ -1693,6 +2034,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             if int(a_b) == 0 and self.bob_bases[self.matched_indices[i_s]] == "x"
         ]
         eve_est = estimate_eve_angle(lp_s, lx_s) if status == "RED" else {"ok": False, "angle_deg": None, "margin_deg": None, "label": ""}
+        case = refine_eve_case(case, eve_est)
 
         summary = {
             "status": status,
@@ -1737,6 +2079,8 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         elif status == "YELLOW":
             self.pipeline_step_changed.emit(2, True)
             self.challenge_event.emit("yellow_obstacle")
+            self._fill_origin = False
+            self._drop_key("Tia bị che nên chưa tạo được khóa.")
             self._finish_task(f"[Bob] {case['title']} -> Tạm dừng phiên.")
         else:
             self.log_emitted.emit(
@@ -1781,6 +2125,8 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         if status == "YELLOW":
             self.pipeline_step_changed.emit(2, True)
             self.challenge_event.emit("yellow_obstacle")
+            self._fill_origin = False
+            self._drop_key("Tia bị che nên chưa tạo được khóa.")
             self._finish_task(f"[Alice] {case['title']} -> Tạm dừng.")
             return
 
@@ -1896,11 +2242,26 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         self._finish_task(
             f"{who} Đã gom {len(self.key_pool)}/{self.key_target_bits} bit khóa. Chạy thêm lượt để đủ."
         )
-        if self._fill_origin and self._fill_args and self._fill_count < 8 and self.last_channel_status == "GREEN":
-            QTimer.singleShot(600, self._refill_once)
+        max_fill = MAX_FILL_REAL if self.hw_mode == "real" else MAX_FILL_VIRTUAL
+        if self._fill_origin and self._fill_args and self._fill_count >= max_fill:
+            self._fill_origin = False
+            self.error_emitted.emit(
+                f"Mới gom được {len(self.key_pool)}/{self.key_target_bits} bit khóa. Bấm Tạo khóa để gom tiếp phần còn lại."
+            )
+        if self._fill_origin and self._fill_args and self.last_channel_status == "GREEN":
+            delay_ms = 260 if self.hw_mode == "virtual" else 600
+            # Van tinh la dang ban trong khe nghi: nut Dung dung duoc, khong ai chen phien moi vao giua
+            self._refill_pending = True
+            self.busy_changed.emit(True, f"Gom khóa BB84 {len(self.key_pool)}/{self.key_target_bits} bit")
+            QTimer.singleShot(delay_ms, self._refill_once)
 
     def _refill_once(self):
+        if not self._refill_pending:
+            return
+        self._refill_pending = False
         if not self._fill_origin or self._active_task != "idle" or not self.is_connected() or not self._fill_args:
+            if self._active_task == "idle":
+                self.busy_changed.emit(False, "")
             return
         self.start_bb84_session(**self._fill_args, _auto=True)
 
@@ -1949,7 +2310,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
     # ------------------------------------------------------------------
 
     def _on_encrypted_file_received(self, msg: dict):
-        safe_name = os.path.basename(msg["filename"]) or "tep_nhan.bin"
+        safe_name = safe_received_name(str(msg["filename"]))
         nonce = bytes.fromhex(msg["nonce_hex"])
         ciphertext = bytes.fromhex(msg["ciphertext_hex"])
         expected_sha = str(msg["sha256_hex"])
@@ -1962,29 +2323,32 @@ class HermexSessionController(LatencyFlowMixin, QObject):
                 "filename": safe_name,
                 "error": "Chưa có khóa BB84 hợp lệ để giải mã tệp.",
             })
+            self._send_tcp({"type": "FILE_ACK", "xfer_id": msg.get("xfer_id"), "sha256_match": False})
             return
 
         try:
-            dec_bytes = decrypt_bytes_aes_gcm(ciphertext, nonce, safe_name, self.session_key_bits)
-        except Exception as e:
+            # Ten goc la du lieu xac thuc cua AES-GCM, phai dung dung ten may gui da dung
+            dec_bytes = decrypt_bytes_aes_gcm(ciphertext, nonce, os.path.basename(str(msg["filename"])), self.session_key_bits)
+        except Exception:  # noqa: BLE001
             self.file_event.emit({
                 "kind": "error",
                 "sender": sender,
                 "filename": safe_name,
-                "error": f"Giải mã AES-256-GCM thất bại (khóa không khớp hoặc gói tin bị sửa): {e}",
+                "error": f"Giải mã AES-256-GCM thất bại (khóa không khớp hoặc gói tin bị sửa).",
             })
-            self._send_tcp({"type": "FILE_ACK", "sha256_match": False})
+            self._send_tcp({"type": "FILE_ACK", "xfer_id": msg.get("xfer_id"), "sha256_match": False})
             return
 
         actual_sha = hashlib.sha256(dec_bytes).hexdigest()
         sha_ok = actual_sha == expected_sha
         recv_dir = os.path.join(ROOT_DIR, "received_files")
         os.makedirs(recv_dir, exist_ok=True)
-        out_path = os.path.join(recv_dir, safe_name)
+        out_path = unique_path(recv_dir, safe_name)  # trung ten thi them (2), (3), khong ghi de
+        safe_name = os.path.basename(out_path)
         with open(out_path, "wb") as f:
             f.write(dec_bytes)
         self.last_decrypted_path = out_path
-        self._send_tcp({"type": "FILE_ACK", "sha256_match": sha_ok})
+        self._send_tcp({"type": "FILE_ACK", "xfer_id": msg.get("xfer_id"), "sha256_match": sha_ok})
 
         ct_short = msg["ciphertext_hex"][:56] + "..."
         self.file_event.emit({

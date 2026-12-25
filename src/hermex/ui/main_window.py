@@ -1,11 +1,13 @@
 """Cua so chinh HERMEX Studio: Dao guong Alice <-> Bob, gon khong ngoac thua, Hotspot 1 cham, Game Pixel Art & AES."""
 from datetime import datetime
+import ipaddress
 import json
 import os
+import re
 import socket
 from typing import Dict, List, Optional
 
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import QEvent, Qt, QTimer
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
     QApplication,
@@ -57,6 +59,7 @@ from ..core.qkd_engine import (
     ENVIRONMENT_PROFILES,
 )
 from ..core.sound_fx import SFX
+from ..core.threads import retire_thread
 from ..core.wifi_hotspot import HotspotInfo, HotspotWorker
 from .calibration_wizard import CalibrationWizardDialog
 from .chat_panel import ChatPanelWidget
@@ -69,15 +72,21 @@ from .optical_bench_3d import Model3DInspectorDialog
 from .pixel_game import PixelGameWidget
 from .pixel_sprites import get_icon
 from .quantum_cards import CHANNEL_CURIOSITY_PROMPTS, QuantumFactCard
-from .ux_tour import SpotlightTourOverlay
+from .ux_tour import ContextCoachBar, SpotlightTourOverlay
 from .theme import (
     HERMEX_SHARP_QSS,
+    clear_inline_style,
+    fit_to_screen,
+    rescale_inline_fonts,
     HermexLogoWidget,
     RoleBackdrop,
     ThresholdBar,
     add_hard_shadow,
     banner_css,
     build_hermex_icon,
+    build_hermex_qss,
+    get_font_scale_key,
+    set_font_scale_key,
 )
 
 
@@ -161,6 +170,8 @@ class MainWindow(QMainWindow):
         self._ui_mode = "lab" if initial_mode == "lab" else "learn"
         self._packet_count = 0
         self._pending_solo_action: Optional[str] = None
+        self._detected_alice_port: str = ""
+        self._detected_bob_port: str = ""
         self._tried_scenarios: set = set()
         self._solo_peer: Optional[HermexSessionController] = None
         self._hotspot_worker: Optional[HotspotWorker] = None
@@ -193,6 +204,12 @@ class MainWindow(QMainWindow):
         self._story_seen: bool = False
         self._tour_seen: bool = False
         self._game_tour_seen: bool = False
+        self._coach_dismissed: bool = False
+        self._font_scale: str = "medium"
+        self._game_high_scores: List[dict] = []
+        self._link_before_real: str = "solo"
+        self._link_mode: str = "solo"  # "solo" (1 may tu dong vai kia) | "lan" (2 may qua Wi-Fi)
+        self._pending_solo_chat: Optional[tuple] = None
         self._tour_tab: int = 0
 
         self.setWindowTitle("HERMEX")
@@ -332,6 +349,22 @@ class MainWindow(QMainWindow):
         act_tour.triggered.connect(lambda: self.start_tour())
         tech_menu.addAction(act_tour)
 
+        act_reset_guide = QAction("Đặt lại hướng dẫn", self)
+        act_reset_guide.triggered.connect(self._reset_onboarding_cache)
+        tech_menu.addAction(act_reset_guide)
+
+        font_menu = tech_menu.addMenu("Cỡ chữ")
+        self.act_font_small = QAction("Nhỏ", self, checkable=True)
+        self.act_font_medium = QAction("Vừa (mặc định)", self, checkable=True)
+        self.act_font_large = QAction("Lớn", self, checkable=True)
+        self.act_font_medium.setChecked(True)
+        self.act_font_small.triggered.connect(lambda: self._set_font_scale("small"))
+        self.act_font_medium.triggered.connect(lambda: self._set_font_scale("medium"))
+        self.act_font_large.triggered.connect(lambda: self._set_font_scale("large"))
+        font_menu.addAction(self.act_font_small)
+        font_menu.addAction(self.act_font_medium)
+        font_menu.addAction(self.act_font_large)
+
         self.act_low_power = QAction("Máy yếu (30 FPS)", self, checkable=True)
         self.act_low_power.setChecked(True)
         self.act_low_power.triggered.connect(self._toggle_low_power_fps)
@@ -433,9 +466,58 @@ class MainWindow(QMainWindow):
         self.real_box.setVisible(False)
         sb.addWidget(self.real_box)
 
-        # KHOI 2: KET NOI 2 MAY (1 CHAM PHAT WI-FI HOAC TU DÒ)
+        # KHOI 2: KET NOI (TACH RO 1 MAY MO PHONG vs 2 MAY QUA WI-FI)
         sb.addWidget(self._divider())
         sb.addLayout(self._step_header("2", "KẾT NỐI"))
+
+        self.link_seg = QWidget()
+        link_row = QHBoxLayout(self.link_seg)
+        link_row.setContentsMargins(0, 0, 0, 0)
+        link_row.setSpacing(6)
+        self.btn_link_solo = QPushButton("1 máy")
+        self.btn_link_solo.setObjectName("SoftCobaltBtn")
+        self.btn_link_solo.setCheckable(True)
+        self.btn_link_solo.setChecked(True)
+        self.btn_link_solo.setToolTip("Tự đóng vai máy kia trên cùng 1 máy tính")
+        self.btn_link_solo.clicked.connect(lambda: self._pick_link_mode("solo"))
+        self.btn_link_lan = QPushButton("2 máy")
+        self.btn_link_lan.setObjectName("SoftCobaltBtn")
+        self.btn_link_lan.setCheckable(True)
+        self.btn_link_lan.setToolTip("Nối 2 máy tính thật qua chung mạng Wi-Fi")
+        self.btn_link_lan.clicked.connect(lambda: self._pick_link_mode("lan"))
+        link_row.addWidget(self.btn_link_solo, stretch=1)
+        link_row.addWidget(self.btn_link_lan, stretch=1)
+        sb.addWidget(self.link_seg)
+
+        # Khung gon cho che do 1 may (mac dinh khi Mo phong)
+        self.solo_info_box = QFrame()
+        self.solo_info_box.setObjectName("SoftBox")
+        sil = QVBoxLayout(self.solo_info_box)
+        sil.setContentsMargins(8, 6, 8, 6)
+        sil.setSpacing(5)
+        self.solo_info_lbl = QLabel("Tự đóng vai máy kia trên cùng 1 máy - chỉ cần bấm Tạo khóa.")
+        self.solo_info_lbl.setWordWrap(True)
+        self.solo_info_lbl.setStyleSheet("font-size: 11px; color: #232A52; font-weight: 600;")
+        sil.addWidget(self.solo_info_lbl)
+        self.btn_solo_demo = QPushButton("Chạy thử")
+        self.btn_solo_demo.clicked.connect(self._toggle_solo_demo)
+        self.btn_solo_demo.setToolTip("Chơi thử một mình, máy tự đóng vai còn lại cho bạn")
+        sil.addWidget(self.btn_solo_demo)
+        sb.addWidget(self.solo_info_box)
+
+        # Khung ghep doi 2 may qua Wi-Fi / LAN
+        self.lan_connect_box = QWidget()
+        lcb = QVBoxLayout(self.lan_connect_box)
+        lcb.setContentsMargins(0, 0, 0, 0)
+        lcb.setSpacing(5)
+
+        self.lan_guide_lbl = QLabel("")
+        self.lan_guide_lbl.setWordWrap(True)
+        self.lan_guide_lbl.setStyleSheet(
+            "background: #EEF1FC; color: #080B33; border: 1.5px solid #2E3BA8; "
+            "padding: 5px 7px; font-size: 10.5px; font-weight: 600;"
+        )
+        lcb.addWidget(self.lan_guide_lbl)
 
         # Nut 1 cham Phat Wi-Fi noi bo tren may Alice
         self.btn_hotspot = QPushButton("Phát Wi-Fi")
@@ -443,7 +525,7 @@ class MainWindow(QMainWindow):
         self.btn_hotspot.setObjectName("SoftCobaltBtn")
         self.btn_hotspot.clicked.connect(self._toggle_windows_hotspot)
         self.btn_hotspot.setToolTip("Alice phát Wi-Fi riêng để máy Bob nối vào")
-        sb.addWidget(self.btn_hotspot)
+        lcb.addWidget(self.btn_hotspot)
 
         self.hotspot_card = QFrame()
         self.hotspot_card.setObjectName("CoachStrip")
@@ -455,7 +537,7 @@ class MainWindow(QMainWindow):
         self.hotspot_lbl.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 800; color: #080B33;")
         hcl.addWidget(self.hotspot_lbl)
         self.hotspot_card.setVisible(False)
-        sb.addWidget(self.hotspot_card)
+        lcb.addWidget(self.hotspot_card)
 
         # Ben Bob: Tu do thay Alice trong Wi-Fi va bam 1 cham la noi
         self.discovery_box = QFrame()
@@ -469,7 +551,7 @@ class MainWindow(QMainWindow):
         self.peer_combo.currentIndexChanged.connect(self._on_discovered_peer_chosen)
         dl.addWidget(self.peer_combo)
         self.discovery_box.setVisible(False)
-        sb.addWidget(self.discovery_box)
+        lcb.addWidget(self.discovery_box)
 
         # PIN ghep doi: Alice thay ma 6 so, Bob nhap vao (chi ngan may la trong lop)
         self.pin_show = QLabel("")
@@ -480,32 +562,26 @@ class MainWindow(QMainWindow):
             "font-family: 'JetBrains Mono', monospace; font-size: 17px; font-weight: 800;"
         )
         self.pin_show.setVisible(False)
-        sb.addWidget(self.pin_show)
+        lcb.addWidget(self.pin_show)
         self.pin_input = QLineEdit()
-        self.pin_input.setMaxLength(6)
+        self.pin_input.setMaxLength(40)  # du cho de dan ca "PIN 123 456", _clean_pin_input loc lai con 6 so
+        self.pin_input.textChanged.connect(self._clean_pin_input)
         self.pin_input.setPlaceholderText("PIN 6 số từ máy Alice")
         self.pin_input.setToolTip("Hỏi bạn ngồi máy Alice")
         self.pin_input.setVisible(False)
-        sb.addWidget(self.pin_input)
+        lcb.addWidget(self.pin_input)
 
-        lan_btns = QHBoxLayout()
-        lan_btns.setSpacing(5)
         self.btn_connect_lan = QPushButton("Chờ máy Bob")
         self.btn_connect_lan.setObjectName("SoftCobaltBtn")
-        self.btn_solo_demo = QPushButton("Chạy thử")
-        self.btn_solo_demo.clicked.connect(self._toggle_solo_demo)
-        self.btn_solo_demo.setToolTip("Chơi thử một mình, máy tự đóng vai còn lại cho bạn")
         self.btn_connect_lan.setToolTip("Nối 2 máy tính chung Wi-Fi")
-        lan_btns.addWidget(self.btn_connect_lan, stretch=1)
-        lan_btns.addWidget(self.btn_solo_demo)
-        sb.addLayout(lan_btns)
+        lcb.addWidget(self.btn_connect_lan)
 
         # Nut phu mo nhap IP tay khi can (an mac dinh de nguoi moi khong roi!)
         self.btn_toggle_ip = QPushButton("Nhập IP tay ▾")
         self.btn_toggle_ip.setCheckable(True)
         self.btn_toggle_ip.setStyleSheet("border: none; background: transparent; color: #4D5682; font-size: 11px; text-align: left; padding: 2px;")
         self.btn_toggle_ip.toggled.connect(self._toggle_manual_ip)
-        sb.addWidget(self.btn_toggle_ip)
+        lcb.addWidget(self.btn_toggle_ip)
 
         self.manual_ip_box = QFrame()
         self.manual_ip_box.setObjectName("SoftBox")
@@ -529,7 +605,10 @@ class MainWindow(QMainWindow):
         self.ip_hint_lbl.setWordWrap(True)
         ml.addWidget(self.ip_hint_lbl)
         self.manual_ip_box.setVisible(False)
-        sb.addWidget(self.manual_ip_box)
+        lcb.addWidget(self.manual_ip_box)
+
+        self.lan_connect_box.setVisible(False)
+        sb.addWidget(self.lan_connect_box)
 
         # The Hieu chuan moi truong (khong hien so cung 15%/78% khi chua hieu chuan!)
         self.sensor_quick_card = QFrame()
@@ -575,6 +654,8 @@ class MainWindow(QMainWindow):
 
         self.lab_tabs = QTabWidget()
         self.lab_tabs.setObjectName("WorkspaceTabs")
+        self.lab_tabs.tabBar().setStyleSheet("QTabBar::tab { padding: 5px 6px; font-size: 11px; margin-right: 2px; min-width: 0px; }")
+        self.lab_tabs.tabBar().setUsesScrollButtons(False)
 
         # Tab 1: Phien BB84
         t_sess = QWidget()
@@ -603,10 +684,9 @@ class MainWindow(QMainWindow):
         self.samples_spin.setSingleStep(2)
         self.samples_spin.setValue(DEFAULT_N_SAMPLES)
         self.samples_spin.setPrefix("Mẫu ")
-        gs.addWidget(self.nbits_spin, 0, 0)
-        gs.addWidget(self.keybits_spin, 0, 1)
-        gs.addWidget(self.wait_spin, 1, 0)
-        gs.addWidget(self.samples_spin, 1, 1)
+        # 1 cot: cot ben hep (278 px), xep 2 cot se bi cat chu khi chon co chu lon
+        for row_i, sp_w in enumerate((self.nbits_spin, self.keybits_spin, self.wait_spin, self.samples_spin)):
+            gs.addWidget(sp_w, row_i, 0)
         self.lab_tabs.addTab(t_sess, "Phiên")
 
         # Tab 2: Tia & Loi
@@ -627,7 +707,7 @@ class MainWindow(QMainWindow):
         self.tl_spin.setPrefix("Sáng ")
         self.tl_spin.setSuffix("%")
         sg.addWidget(self.tq_spin, 0, 0)
-        sg.addWidget(self.tl_spin, 0, 1)
+        sg.addWidget(self.tl_spin, 1, 0)
         ls.addLayout(sg)
 
         pwm_row = QHBoxLayout()
@@ -646,7 +726,7 @@ class MainWindow(QMainWindow):
         for label, key, *_ in ENVIRONMENT_PROFILES:
             self.env_combo.addItem(label, key)
         ls.addWidget(self.env_combo)
-        self.lab_tabs.addTab(t_sig, "Tia & Lỗi")
+        self.lab_tabs.addTab(t_sig, "Tia && Lỗi")
 
         # Tab 3: Ghi & Ao
         t_rec = QWidget()
@@ -667,7 +747,7 @@ class MainWindow(QMainWindow):
         self.btn_save_tn5 = QPushButton("Xuất nhật ký")
         self.btn_save_tn5.setEnabled(False)
         lr.addWidget(self.btn_save_tn5)
-        self.lab_tabs.addTab(t_rec, "Ghi & Ảo")
+        self.lab_tabs.addTab(t_rec, "Ghi && Ảo")
 
         lp.addWidget(self.lab_tabs)
         self.lab_params_box.setVisible(self._ui_mode == "lab")
@@ -711,8 +791,13 @@ class MainWindow(QMainWindow):
         self.pixel_game.open_minilab_requested.connect(self._open_minilab_dialog)
         self.pixel_game.help_requested.connect(lambda: self.start_tour(1))
         self.pixel_game.request_real_esp_round.connect(self._start_game_real_round)
+        self.pixel_game.coach_bar.dismissed.connect(self._dismiss_all_coaches)
+        self.pixel_game.high_score_recorded.connect(self._record_game_high_score)
         self.tabs.addTab(self.pixel_game, get_icon("shield"), "Chơi game")
         self.chat_panel = ChatPanelWidget(self.ctrl)
+        self.chat_panel.coach_bar.dismissed.connect(self._dismiss_all_coaches)
+        self.chat_panel.request_goto_keygen.connect(lambda: self.tabs.setCurrentIndex(0))
+        self.chat_panel.request_auto_solo_chat.connect(self._on_auto_solo_chat)
         self.tabs.addTab(self.chat_panel, get_icon("scroll"), "Nhắn tin")
         self._logs_tab_widget = self._build_tab_logs()
         self.tabs.currentChanged.connect(self._on_tab_changed)
@@ -740,7 +825,11 @@ class MainWindow(QMainWindow):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(10, 8, 10, 8)
-        lay.setSpacing(8)
+        lay.setSpacing(6)
+
+        self.bench_coach = ContextCoachBar()
+        self.bench_coach.dismissed.connect(self._dismiss_all_coaches)
+        lay.addWidget(self.bench_coach)
 
         hero = QFrame()
         hero.setObjectName("HeroChamber")
@@ -1028,7 +1117,7 @@ class MainWindow(QMainWindow):
         self.ctrl.key_pool_changed.connect(self._on_key_pool_changed)
         self.ctrl.timing_changed.connect(self._on_timing_changed)
         self.ctrl.env_calibration_state_changed.connect(self._on_env_calibration_changed)
-        self.ctrl.challenge_event.connect(self._on_challenge_event)
+        self.ctrl.challenge_event.connect(lambda key: self._on_challenge_event(key))
         self.ctrl.error_emitted.connect(self._on_ctrl_error)
 
     def _restore_initial_state(self):
@@ -1037,7 +1126,22 @@ class MainWindow(QMainWindow):
         self._story_seen = bool(saved.get("_story_seen", False))
         self._tour_seen = bool(saved.get("_tour_seen", False))
         self._game_tour_seen = bool(saved.get("_game_tour_seen", False))
-        role = self._initial_role or str(saved.get("_last_role", "Alice"))
+        self._coach_dismissed = bool(saved.get("_coach_dismissed", False))
+        saved_scores = saved.get("_game_high_scores", [])
+        if isinstance(saved_scores, list):
+            self._game_high_scores = [s for s in saved_scores if isinstance(s, dict)][:3]
+            self.pixel_game.set_high_scores(self._game_high_scores)
+        saved_font = str(saved.get("_font_scale", "medium"))
+        self._set_font_scale(saved_font if saved_font in ("small", "medium", "large") else "medium", save=False)
+        if self._coach_dismissed:
+            self.bench_coach.hide()
+            self.pixel_game.coach_bar.hide()
+            self.chat_panel.coach_bar.hide()
+        done = saved.get("_challenges_done", [])
+        if isinstance(done, list):
+            for key in done:
+                self._on_challenge_event(str(key), save=False)
+        role = self._initial_role or str(saved.get("last_role", "Alice"))
         role = "Bob" if str(role).lower() == "bob" else "Alice"
         self._switch_role(role, save=False)
         self._set_ui_mode(self._ui_mode)
@@ -1048,23 +1152,95 @@ class MainWindow(QMainWindow):
             elif not self._tour_seen:
                 QTimer.singleShot(350, self._maybe_auto_tour)
 
+    def _clean_pin_input(self, text: str):
+        """Dan PIN kieu nao cung duoc ("PIN 123 456", co khoang trang...): chi giu lai 6 chu so."""
+        digits = "".join(ch for ch in text if ch in "0123456789")[:6]
+        if digits != text:
+            self.pin_input.blockSignals(True)
+            self.pin_input.setText(digits)
+            self.pin_input.blockSignals(False)
+
+    def _read_address(self) -> Optional[tuple]:
+        """Doc va lam sach o IP/cong. Sai thi bao ngay, khong am tham doi sang so khac."""
+        ip = "".join(self.ip_input.text().split())
+        if "://" in ip:
+            ip = ip.split("://", 1)[1]
+        ip = ip.split("/", 1)[0]
+        port_txt = "".join(self.port_input.text().split())
+        if ip.count(":") == 1:  # dan ca "192.168.1.5:5050"
+            ip, port_txt = ip.split(":", 1)
+        try:
+            port = int(port_txt) if port_txt.isascii() else -1
+        except ValueError:
+            port = -1
+        if not (1024 <= port <= 65535):
+            QMessageBox.information(self, "Sai số cổng", "Cổng phải là số từ 1024 đến 65535. Thường dùng 5050.")
+            return None
+        if ip:
+            try:
+                ipaddress.IPv4Address(ip)
+            except ValueError:
+                if not re.fullmatch(r"(?=.*[A-Za-z])[A-Za-z0-9][A-Za-z0-9.-]{0,62}", ip):
+                    QMessageBox.information(self, "Sai địa chỉ IP", "IP phải có dạng 192.168.1.5. Xem IP ở máy Alice rồi nhập lại nhé.")
+                    return None
+        self.ip_input.setText(ip)
+        self.port_input.setText(str(port))
+        return ip, port
+
     def _maybe_first_story(self):
         if self.isVisible() and not self._story_seen:
             picked = self.open_story_intro()
-            self._story_seen = True
-            self._save_current_role_settings()
             if picked == 0 and not self._tour_seen:
                 QTimer.singleShot(180, self._maybe_auto_tour)
 
     def open_story_intro(self) -> int:
         SFX.play("click")
         dlg = StoryIntroDialog(self)
+        dlg.chk_dont_show.setChecked(self._story_seen)
+        fit_to_screen(dlg)
         if dlg.exec() == QDialog.DialogCode.Accepted:
+            self._story_seen = bool(dlg.dont_show_again)
+            self._save_current_role_settings()
             tab_idx = int(getattr(dlg, "selected_start_tab", 0))
             if tab_idx in (0, 1, 2):
                 self.tabs.setCurrentIndex(tab_idx)
             return tab_idx
+        self._story_seen = bool(dlg.dont_show_again)
+        self._save_current_role_settings()
         return 0
+
+    def _set_font_scale(self, key: str, save: bool = True):
+        key = key if key in ("small", "medium", "large") else "medium"
+        self._font_scale = key
+        set_font_scale_key(key)
+        self.act_font_small.setChecked(key == "small")
+        self.act_font_medium.setChecked(key == "medium")
+        self.act_font_large.setChecked(key == "large")
+        self.setStyleSheet(build_hermex_qss(key))
+        self.fact_card.apply_font_scale()
+        self.bench_coach.apply_font_scale()
+        self.pixel_game.coach_bar.apply_font_scale()
+        self.chat_panel.coach_bar.apply_font_scale()
+        rescale_inline_fonts(self)
+        if save:
+            self._save_current_role_settings()
+
+    def _reset_onboarding_cache(self):
+        self._story_seen = False
+        self._tour_seen = False
+        self._game_tour_seen = False
+        self._restore_all_coaches()
+        self._save_current_role_settings()
+        self.open_story_intro()
+
+    def _record_game_high_score(self, score: int, wave: int, mode: str):
+        if score <= 0:
+            return
+        self._game_high_scores.append({"score": int(score), "wave": int(wave), "mode": str(mode)})
+        self._game_high_scores.sort(key=lambda d: int(d.get("score", 0)), reverse=True)
+        self._game_high_scores = self._game_high_scores[:3]
+        self.pixel_game.set_high_scores(self._game_high_scores)
+        self._save_current_role_settings()
 
     def _maybe_auto_tour(self):
         if self.isVisible() and not self._tour_seen:
@@ -1114,9 +1290,9 @@ class MainWindow(QMainWindow):
             ]
         return [
             (
-                lambda: self.btn_solo_demo,
-                "Chạy thử hoặc nối 2 máy",
-                "Bấm Chạy thử để máy tự đóng vai còn lại cho bạn chơi ngay. Khi có 2 máy thật thì bấm Phát Wi-Fi.",
+                lambda: self.link_seg,
+                "Chọn 1 máy hoặc 2 máy",
+                "Đang thử một mình thì giữ nguyên 1 máy (máy tự đóng vai còn lại). Khi có 2 máy tính thật chung Wi-Fi thì chuyển sang 2 máy.",
             ),
             (
                 lambda: self.sensor_quick_card,
@@ -1126,7 +1302,7 @@ class MainWindow(QMainWindow):
             (
                 lambda: self.bench_2d,
                 "Sa bàn ánh sáng",
-                "Rê chuột vào từng bộ phận để xem nó làm gì. Bấm thẳng vào khe ở giữa để thử đưa tay che hoặc kẹp kính Eve.",
+                "Rê chuột vào từng bộ phận để xem nó làm gì. Bấm thẳng vào khe ở giữa (hoặc 4 nút bên dưới) để thử tay che hay kính Eve.",
             ),
             (
                 lambda: self.btn_start_bb84,
@@ -1135,6 +1311,23 @@ class MainWindow(QMainWindow):
             ),
         ]
 
+    def _dismiss_all_coaches(self):
+        self._coach_dismissed = True
+        self.bench_coach.hide()
+        self.pixel_game.coach_bar.hide()
+        self.chat_panel.coach_bar.hide()
+        self._save_current_role_settings()
+
+    def _restore_all_coaches(self):
+        self._coach_dismissed = False
+        self.bench_coach.show()
+        self.pixel_game.coach_bar.show()
+        self.chat_panel.coach_bar.show()
+        self.pixel_game.refresh_coach_bar()
+        self.chat_panel.refresh_coach_bar()
+        self._update_next_step_guidance()
+        self._save_current_role_settings()
+
     def start_tour(self, tab_index: Optional[int] = None):
         """Mo huong dan tung buoc theo dung tab dang mo (Tao khoa / Choi game / Nhan tin)."""
         idx = self.tabs.currentIndex() if tab_index is None else int(tab_index)
@@ -1142,6 +1335,8 @@ class MainWindow(QMainWindow):
             idx = 0
         if self.tabs.currentIndex() != idx:
             self.tabs.setCurrentIndex(idx)
+        if self._coach_dismissed:
+            self._restore_all_coaches()
         if self._tour is not None:
             self._tour.hide()
             self._tour.deleteLater()
@@ -1176,7 +1371,7 @@ class MainWindow(QMainWindow):
 
     def _set_hint_target(self, btn: Optional[QPushButton]):
         if self._hint_target is not None and self._hint_target is not btn:
-            self._hint_target.setStyleSheet("")
+            clear_inline_style(self._hint_target)
         self._hint_target = btn
         if btn is not None and self.isVisible():
             if not self._hint_pulse_timer.isActive():
@@ -1192,7 +1387,7 @@ class MainWindow(QMainWindow):
         if self._hint_on:
             btn.setStyleSheet("border: 2.5px solid #FFD43B;")
         else:
-            btn.setStyleSheet("")
+            clear_inline_style(btn)
 
     _SCENARIO_ORDER = ("clean", "obstacle", "eve_22.5", "eve_45")
 
@@ -1213,26 +1408,88 @@ class MainWindow(QMainWindow):
         name = pill.text().strip() if pill is not None else nxt
         return f"Đã thử {done}/{total} tình huống, bạn thử tiếp: {name}."
 
-    def _update_next_step_guidance(self):
+    def _update_next_step_guidance(self, keep_title: bool = False):
+        """keep_title: chi doi thanh meo, giu nguyen dong ket qua (vd dang hien thong bao loi)."""
+        if keep_title:
+            shown = self.result_title.text()
+            self._update_next_step_guidance()
+            self.result_title.setText(shown)
+            return
         if self.ctrl.is_busy():
             self._set_hint_target(None)
+            self.bench_coach.set_tip(
+                "Đang truyền tia sáng và đối chiếu cơ sở (+/×) giữa 2 bên. Bạn chờ vài giây là xong!",
+                badge="ĐANG CHẠY",
+            )
             return
         virtual = self.ctrl.hw_mode == "virtual"
-        if not self.ctrl.env_calibrated and virtual and self.ctrl.last_channel_status == "IDLE":
+        if self._link_mode == "lan" and not self.ctrl.is_connected():
+            # Dang chon 2 may ma chua noi: viec can lam la noi may, khong phai bam Tao khoa
+            waiting = self.ctrl.net is not None
+            who = "Bob" if self.ctrl.role == "Alice" else "Alice"
+            self._set_hint_target(None if waiting else self.btn_connect_lan)
+            tip = (
+                f"Đang chờ máy {who} nối vào. Hai máy cần chung Wi-Fi và cùng mã PIN 6 số."
+                if waiting
+                else f"Chưa nối 2 máy: bấm '{self.btn_connect_lan.text()}' ở Bước 2, hoặc chọn '1 máy' để thử một mình."
+            )
+            self.result_title.setText(tip)
+            self.bench_coach.set_tip(tip, badge="NỐI 2 MÁY")
+        elif not self.ctrl.env_calibrated and virtual and self.ctrl.last_channel_status == "IDLE":
             # Mo phong tu do anh sang va tu noi may thu, nguoi moi chi can bam 1 nut
             self._set_hint_target(self.btn_start_bb84)
             self.result_title.setText("Bấm 'Tạo khóa' để bắt đầu. App tự đo ánh sáng và nối máy thử cho bạn.")
+            self.bench_coach.set_tip(
+                "Mẹo nhanh: Chế độ Mô phỏng đang sẵn sàng. Bấm 'Tạo khóa' là máy tự đo sáng và tự nối thử 1 máy!",
+                "Tạo khóa",
+                self._start_bb84_clicked,
+                badge="BẮT ĐẦU",
+            )
         elif not self.ctrl.env_calibrated:
             self._set_hint_target(self.btn_auto_calib)
             self.result_title.setText("Bước 1/3: Bấm 'Đo ánh sáng' để máy đo sáng tối phòng trước khi tạo khóa.")
+            self.bench_coach.set_tip(
+                "Bước 1/3: Bấm 'Đo ánh sáng' để máy biết độ sáng phòng hiện tại trước khi bắn tia.",
+                "Đo ngay",
+                self._run_quick_env_calib,
+                badge="BƯỚC 1/3",
+            )
         elif self.ctrl.last_channel_status == "IDLE":
             self._set_hint_target(self.btn_start_bb84)
             self.result_title.setText("Bước 2/3: Chọn tình huống (hoặc giữ Kênh sạch) rồi bấm 'Tạo khóa'.")
+            self.bench_coach.set_tip(
+                "Bước 2/3: Chọn thử Kênh sạch / Tay che tia / Nghe lén 22,5° ở dưới sa bàn rồi bấm 'Tạo khóa'.",
+                "Tạo khóa",
+                self._start_bb84_clicked,
+                badge="BƯỚC 2/3",
+            )
         elif self.ctrl.last_channel_status == "GREEN" and self.ctrl.session_key_bits:
             self._set_hint_target(self.btn_goto_chat)
+            self.bench_coach.set_tip(
+                "Bước 3/3: Đã mở khóa an toàn! Sang 'Nhắn tin' để gửi tin mật, hoặc sang 'Chơi game' tự tay hứng tia.",
+                "Nhắn tin",
+                lambda: self.tabs.setCurrentIndex(2),
+                badge="XONG!",
+            )
         else:
             nxt = self._next_untried_scenario()
             self._set_hint_target(self._scenario_pills.get(nxt) if nxt else None)
+            if nxt:
+                pill = self._scenario_pills.get(nxt)
+                name = pill.text().strip() if pill is not None else nxt
+                self.bench_coach.set_tip(
+                    f"Gợi ý tiếp theo: Thử '{name}' để xem QBER và Độ sáng thay đổi ra sao!",
+                    "Thử ngay",
+                    lambda k=nxt: self._select_scenario(k),
+                    badge="THỬ TIẾP",
+                )
+            else:
+                self.bench_coach.set_tip(
+                    "Bạn đã thử đủ 4 tình huống! Sang tab 'Chơi game' để tự tay đóng vai người gác tia hoặc Eve nhé.",
+                    "Chơi game",
+                    lambda: self.tabs.setCurrentIndex(1),
+                    badge="TUYỆT VỜI",
+                )
 
     def _save_current_role_settings(self):
         role = self.ctrl.role
@@ -1256,6 +1513,10 @@ class MainWindow(QMainWindow):
             cur["_story_seen"] = bool(self._story_seen)
             cur["_tour_seen"] = bool(self._tour_seen)
             cur["_game_tour_seen"] = bool(self._game_tour_seen)
+            cur["_coach_dismissed"] = bool(self._coach_dismissed)
+            cur["_font_scale"] = str(self._font_scale)
+            cur["_game_high_scores"] = list(self._game_high_scores[:3])
+            cur["_challenges_done"] = [k for k, v in self._completed_challenges.items() if v]
             with open(self.settings_path, "w", encoding="utf-8") as f:
                 json.dump(cur, f, ensure_ascii=False, indent=2)
         except Exception:
@@ -1299,6 +1560,7 @@ class MainWindow(QMainWindow):
         if self._solo_peer is not None:
             sp = self._solo_peer
             self._solo_peer = None
+            sp.blockSignals(True)
             dlg3d = getattr(self, "_dlg_3d", None)
             if dlg3d is not None:
                 dlg3d.detach_peer()
@@ -1345,13 +1607,86 @@ class MainWindow(QMainWindow):
             self.ip_hint_lbl.setText(f"IP máy này: {ip_str}")
             self.btn_connect_lan.setText("Chờ máy Bob")
             self.btn_start_bb84.setText("Tạo khóa →")
+            self.lan_guide_lbl.setText(
+                "1. Bật Phát Wi-Fi (hoặc dùng chung Wi-Fi)\n"
+                "2. Bấm Chờ máy Bob để lấy mã PIN\n"
+                "3. Đọc 6 số PIN cho bạn ngồi máy Bob"
+            )
         else:
             self.ip_hint_lbl.setText("Nối chung Wi-Fi với Alice sẽ tự thấy ở trên.")
             self.btn_connect_lan.setText("Tìm máy Alice")
             self.btn_start_bb84.setText("← Tạo khóa")
+            self.lan_guide_lbl.setText(
+                "1. Nối cùng Wi-Fi với máy Alice\n"
+                "2. Chọn tên máy Alice hiện bên dưới\n"
+                "3. Nhập 6 số PIN rồi bấm Tìm máy Alice"
+            )
 
         self._apply_role_settings(role)
         self._start_discovery_for_role(role)
+        self._reset_result_view()
+        self._show_uncalibrated_hint()
+        self._update_next_step_guidance()
+
+    def _stop_broadcaster(self):
+        if self._broadcaster is not None:
+            b = self._broadcaster
+            self._broadcaster = None
+            b.stop()
+
+    def _reset_result_view(self):
+        """Dua dai ket qua ve trang thai chua do (sau khi doi vai, mat ket noi, mat khoa)."""
+        self.status_banner.setStyleSheet(banner_css("#EEF0FA", "#080B33", "#080B33"))
+        self.status_banner.setText("SẴN SÀNG")
+        self.kpi_qber_val.setText("- %")
+        self.kpi_l_val.setText("- %")
+        self.kpi_key_val.setText("- bit")
+        self.kpi_key_sub.setText("Chưa có khóa")
+        self.kpi_key_sub.setToolTip("")
+        self.btn_goto_chat.setVisible(False)
+        self.bench_2d.set_channel_state("IDLE", None)
+
+    def _warn_need_peer(self):
+        """Dang chon 2 may ma chua noi: bao ro thay vi am tham chuyen sang 1 may."""
+        if self.ctrl.net is not None:
+            who = "Bob" if self.ctrl.role == "Alice" else "Alice"
+            msg = f"Đang chờ máy {who} nối vào. Nối xong mới chạy được, hoặc chọn '1 máy' để thử một mình."
+        else:
+            btn = "Chờ máy Bob" if self.ctrl.role == "Alice" else "Tìm máy Alice"
+            msg = f"Chưa nối 2 máy. Bấm '{btn}' trước, hoặc chọn '1 máy' để thử một mình."
+        self._on_ctrl_error(msg)
+        self.bench_coach.set_tip(msg, "Dùng 1 máy", self._switch_to_solo, badge="CHƯA NỐI")
+
+    def _pick_link_mode(self, mode: str):
+        self._set_link_mode(mode)
+        self._update_next_step_guidance()
+
+    def _switch_to_solo(self):
+        if self.btn_link_solo.isEnabled():
+            self._set_link_mode("solo")
+            self._update_next_step_guidance()
+
+    def _set_link_mode(self, mode: str):
+        if self.ctrl.hw_mode == "real":
+            mode = "lan"
+        self._link_mode = "lan" if mode == "lan" else "solo"
+        is_lan = (self._link_mode == "lan")
+        self.btn_link_solo.blockSignals(True)
+        self.btn_link_lan.blockSignals(True)
+        self.btn_link_solo.setChecked(not is_lan)
+        self.btn_link_lan.setChecked(is_lan)
+        self.btn_link_solo.blockSignals(False)
+        self.btn_link_lan.blockSignals(False)
+        self.solo_info_box.setVisible(not is_lan)
+        self.lan_connect_box.setVisible(is_lan)
+        self.chat_panel.allow_auto_solo = not is_lan
+        self.chat_panel.refresh_coach_bar()
+        if not is_lan:
+            self.hotspot_card.setVisible(False)
+            self.pin_show.setVisible(False)
+            if self._solo_peer is None and self.ctrl.net is not None:
+                self._stop_broadcaster()
+                self.ctrl.disconnect_lan()
 
     def _set_ui_mode(self, mode: str):
         self._ui_mode = "lab" if mode == "lab" else "learn"
@@ -1370,6 +1705,9 @@ class MainWindow(QMainWindow):
 
     def _set_hw_mode(self, mode: str):
         is_real = (mode == "real")
+        was_real = self.ctrl.hw_mode == "real"
+        if is_real and not was_real:
+            self._link_before_real = self._link_mode
         self.btn_hw_virtual.blockSignals(True)
         self.btn_hw_real.blockSignals(True)
         self.btn_hw_virtual.setChecked(not is_real)
@@ -1383,11 +1721,16 @@ class MainWindow(QMainWindow):
 
         if is_real:
             self._esp_watch_timer.start()
+            self.btn_link_solo.setEnabled(False)
+            self._set_link_mode("lan")
             self._refresh_com_ports()
             if list_available_ports():
                 self._auto_detect_ports()
         else:
             self._esp_watch_timer.stop()
+            self.btn_link_solo.setEnabled(True)
+            # Mach that ep sang 2 may; quay ve Mo phong thi tra lai lua chon cu cua nguoi dung
+            self._set_link_mode(self._link_before_real if (was_real and not self.ctrl.is_connected()) else self._link_mode)
 
         if self._broadcaster is not None:
             try:
@@ -1398,6 +1741,16 @@ class MainWindow(QMainWindow):
         if self.nbits_spin.value() in (80, 240):
             self.nbits_spin.setValue(80 if is_real else 240)
         self._on_virtual_changed()
+        if is_real != was_real:
+            self._reset_result_view()
+            self._show_uncalibrated_hint()
+            self._update_next_step_guidance()
+
+    def _show_uncalibrated_hint(self):
+        if not self.ctrl.env_calibrated:
+            txt = "Máy tự đo khi tạo khóa" if self.ctrl.hw_mode == "virtual" else "Bấm Đo ánh sáng trước"
+            self.kpi_qber_sub.setText(txt)
+            self.kpi_l_sub.setText(txt)
 
     def _select_scenario(self, key: str):
         self._current_item = key
@@ -1461,6 +1814,8 @@ class MainWindow(QMainWindow):
                 parent=self,
             )
             self._lab_pwm_worker = w
+            w.finished.connect(w.deleteLater)
+            self.ctrl.manual_laser_on = self.pwm_slider.value() > 0
             w.start()
 
     def _refresh_com_ports(self):
@@ -1478,8 +1833,10 @@ class MainWindow(QMainWindow):
             self.ctrl.set_hw_mode("real", self.com_combo.currentText())
 
     def _auto_detect_ports(self):
-        if self._detect_worker is not None and self._detect_worker.isRunning():
-            return
+        if self._detect_worker is not None:
+            if self._detect_worker.isRunning():
+                return
+            retire_thread(self._detect_worker)
         self.btn_detect_com.setEnabled(False)
         self.esp_status_lbl.setText("Đang tự nhận mạch ESP32...")
         self._detect_worker = AutoDetectComWorker(self)
@@ -1494,6 +1851,8 @@ class MainWindow(QMainWindow):
         self._refresh_com_ports()
         alice_port = res.get("alice")
         bob_port = res.get("bob")
+        self._detected_alice_port = str(alice_port or "")
+        self._detected_bob_port = str(bob_port or "")
 
         # 1. Ca 2 mach cung cam 1 may: giu nguyen vai tro hien tai de tranh xung dot
         if alice_port and bob_port:
@@ -1549,40 +1908,33 @@ class MainWindow(QMainWindow):
     def _toggle_lan_connection(self):
         self._stop_solo_peer()
         if self.ctrl.net is not None:
-            if self._broadcaster is not None:
-                b = self._broadcaster
-                self._broadcaster = None
-                b.stop()
+            self._stop_broadcaster()
             self.ctrl.disconnect_lan()
             self.pin_show.setVisible(False)
             return
-        try:
-            port = int(self.port_input.text().strip())
-            if not (1024 <= port <= 65535):
-                raise ValueError
-        except ValueError:
-            port = 5050
-        ip = self.ip_input.text().strip()
-        if self.ctrl.role == "Bob" and ip in ("", "0.0.0.0"):
-            QMessageBox.information(self, "Chưa thấy Alice", "Hãy bật Phát Wi-Fi hoặc Mở phòng trên máy Alice trước!")
+        addr = self._read_address()
+        if addr is None:
             return
-        pin = ""
+        ip, port = addr
+        if self.ctrl.role == "Bob" and ip in ("", "0.0.0.0"):
+            QMessageBox.information(self, "Chưa thấy Alice", "Hãy bấm Chờ máy Bob trên máy Alice trước, hoặc nhập IP tay.")
+            return
         if self.ctrl.role == "Bob":
             pin = self.pin_input.text().strip()
-            if not (len(pin) == 6 and pin.isdigit()):
+            if len(pin) != 6:
                 QMessageBox.information(self, "Cần PIN", "Nhập PIN 6 số đang hiện trên máy Alice.")
                 return
         else:
             pin = generate_pin()
+        self._save_current_role_settings()
+        self.ctrl.connect_lan(ip or "0.0.0.0", port, pin)
+        # connect_lan() dong ket noi cu nen bao "offline" (an PIN, dung phat song): chi hien PIN sau do
+        if self.ctrl.role == "Alice":
             self.pin_show.setText(f"PIN  {pin[:3]} {pin[3:]}")
             self.pin_show.setVisible(True)
-        self._save_current_role_settings()
-        if self.ctrl.role == "Alice":
-            if self._broadcaster is not None:
-                self._broadcaster.stop()
+            self._stop_broadcaster()
             self._broadcaster = LanDiscoveryBroadcaster(port, hw_mode=self.ctrl.hw_mode, parent=self)
             self._broadcaster.start()
-        self.ctrl.connect_lan(ip, port, pin)
 
     def _toggle_solo_demo(self):
         if not click_ok("solo_demo", 900):
@@ -1596,6 +1948,7 @@ class MainWindow(QMainWindow):
     def start_solo_sandbox(self):
         if self.ctrl.hw_mode == "real":
             self._set_hw_mode("virtual")
+        self._stop_broadcaster()
         self._stop_solo_peer()
         self.ctrl.disconnect_lan()
         self.pin_show.setVisible(False)
@@ -1606,6 +1959,13 @@ class MainWindow(QMainWindow):
         peer.set_hw_mode("virtual")
         amb = str(self.virtual_amb_combo.currentData() or "classroom")
         peer.sync_virtual_settings(amb, self._current_item, laser_pwm=self.pwm_slider.value(), broadcast=False)
+        if self.ctrl.calib_2d:
+            peer.calib_2d = dict(self.ctrl.calib_2d)
+        # Noi ca goc quay kinh may kia len sa ban 2D de thay du 2 vong cung xoay!
+        peer.angle_updated.connect(self._on_angle_updated)
+        # Tu dong tra loi tin nhan / file trong che do 1 may de demo 2 chieu that
+        peer.chat_message.connect(lambda info, p=peer: self._on_solo_peer_chat(p, info))
+        peer.file_event.connect(lambda info, p=peer: self._on_solo_peer_file(p, info))
         self._solo_peer = peer
         dlg3d = getattr(self, "_dlg_3d", None)
         if dlg3d is not None:
@@ -1618,19 +1978,99 @@ class MainWindow(QMainWindow):
             peer.connect_lan("127.0.0.1", port)
             QTimer.singleShot(40, lambda: self.ctrl.connect_lan("127.0.0.1", port) if self._solo_peer is peer else None)
 
+    def _on_auto_solo_chat(self, text: str, secure: bool):
+        if self.ctrl.hw_mode != "virtual":
+            return
+        if self.ctrl.is_connected():
+            self.ctrl.send_chat(text, secure=secure)
+            return
+        if self._link_mode == "lan":
+            self._warn_need_peer()
+            return
+        self._pending_solo_chat = (text, secure)
+        self.start_solo_sandbox()
+
+    def _on_solo_peer_chat(self, peer: HermexSessionController, info: dict):
+        if self._solo_peer is not peer or info.get("direction") != "in":
+            return
+        if info.get("sender") != self.ctrl.role:
+            return
+        if info.get("mode") == "secure":
+            if not info.get("ok"):
+                return
+            reply = "Đã giải mã chuẩn bằng khóa ánh sáng!"
+            use_sec = True
+        else:
+            reply = "Đã nhận tin thường (nhưng đi trần qua Wi-Fi nhé)."
+            use_sec = False
+        QTimer.singleShot(
+            1700,  # cho hoat canh ma hoa chay xong roi may kia moi tra loi
+            lambda p=peer, r=reply, s=use_sec: p.send_chat(r, secure=s) if self._solo_peer is p and p.is_connected() else None,
+        )
+
+    def _on_solo_peer_file(self, peer: HermexSessionController, info: dict):
+        if self._solo_peer is not peer or info.get("kind") != "received":
+            return
+        fname = str(info.get("filename", "tệp"))
+        QTimer.singleShot(
+            1700,
+            lambda p=peer, fn=fname: p.send_chat(f"Đã nhận và giải mã tệp '{fn}' an toàn!", secure=bool(p.session_key_bits))
+            if self._solo_peer is p and p.is_connected()
+            else None,
+        )
+
     def _open_lan_diagnostics(self):
         try:
             port = int(self.port_input.text().strip())
         except ValueError:
             port = 5050
-        LanDiagnosticsDialog(self.ctrl.role, self.ip_input.text().strip(), port, self).exec()
+        self._exec_dialog(LanDiagnosticsDialog(self.ctrl.role, self.ip_input.text().strip(), port, self))
+
+    def start_local_dual_real_sandbox(self, on_connected_action: str = "") -> bool:
+        """Kich ban 4: 1 may cam CA 2 mach ESP32 that Alice + Bob -> tu ghep doi noi bo de calib/chay."""
+        a_port = self._detected_alice_port
+        b_port = self._detected_bob_port
+        if not a_port or not b_port or a_port == b_port:
+            return False
+        self._stop_solo_peer()
+        self.ctrl.disconnect_lan()
+        self.pin_show.setVisible(False)
+        self._pending_solo_action = on_connected_action or None
+
+        port = _find_free_localhost_port()
+        main_is_alice = (self.ctrl.role == "Alice")
+        self.ctrl.set_hw_mode("real", a_port if main_is_alice else b_port)
+        peer = HermexSessionController(self)
+        peer.set_role("Bob" if main_is_alice else "Alice")
+        peer.set_hw_mode("real", b_port if main_is_alice else a_port)
+        if self.ctrl.calib_2d:
+            peer.calib_2d = dict(self.ctrl.calib_2d)
+        peer.angle_updated.connect(self._on_angle_updated)
+        self._solo_peer = peer
+
+        if main_is_alice:
+            self.ctrl.connect_lan("127.0.0.1", port)
+            QTimer.singleShot(40, lambda: peer.connect_lan("127.0.0.1", port) if self._solo_peer is peer else None)
+        else:
+            peer.connect_lan("127.0.0.1", port)
+            QTimer.singleShot(40, lambda: self.ctrl.connect_lan("127.0.0.1", port) if self._solo_peer is peer else None)
+        self._append_log(f"[Mạch thật] Đang ghép đôi 2 mạch cắm cùng máy (Alice:{a_port} <-> Bob:{b_port})...")
+        return True
 
     def _run_quick_env_calib(self):
-        if self.ctrl.is_busy() or not click_ok("auto_calib", 1500):
+        if self.ctrl.is_busy() or self.ctrl._calib_pending_ack or not click_ok("auto_calib", 2000):
             return
         self.pixel_game.stop_hardware_monitors()
         SFX.play("click")
-        self.ctrl.run_auto_env_calibration()
+        if (
+            self.ctrl.hw_mode == "real"
+            and not self.ctrl.is_connected()
+            and self._detected_alice_port
+            and self._detected_bob_port
+        ):
+            self.start_local_dual_real_sandbox(on_connected_action="smart_calib")
+            return
+        self.ctrl.start_smart_full_calibration()
 
     def _on_env_calibration_changed(self, calibrated: bool, info: dict):
         if calibrated and info:
@@ -1652,13 +2092,13 @@ class MainWindow(QMainWindow):
             self.sensor_summary_lbl.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 10.5px; font-weight: 800; color: #047857;")
             comp = str(info.get("comparison") or "")
             rat = str(info.get("rationale") or "Đã hiệu chuẩn môi trường xong - sẵn sàng tạo khóa!")
-            self.result_title.setText(f"{comp} | {rat}" if comp else rat)
+            self.sensor_summary_lbl.setToolTip(f"{comp}\n{rat}" if comp else rat)
+            self.result_title.setText("Đã đo xong ánh sáng phòng. Bấm 'Tạo khóa' để bắt đầu.")
             self._update_next_step_guidance()
         else:
             self.sensor_summary_lbl.setText("Chưa đo phòng")
             self.sensor_summary_lbl.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 10.5px; font-weight: 800; color: #B00E37;")
-            self.kpi_qber_sub.setText("Bấm Đo ánh sáng trước")
-            self.kpi_l_sub.setText("Bấm Đo ánh sáng trước")
+            self._show_uncalibrated_hint()
             self.qber_bar.set_calibrated(False)
             self.l_bar.set_calibrated(False)
             self._update_next_step_guidance()
@@ -1668,6 +2108,8 @@ class MainWindow(QMainWindow):
         timer = self.bench_2d._timer
         prev = timer.interval()
         timer.setInterval(120)
+        fit_to_screen(dlg)
+        rescale_inline_fonts(dlg)
         try:
             dlg.exec()
         finally:
@@ -1693,6 +2135,7 @@ class MainWindow(QMainWindow):
         dlg.apply_profile_requested.connect(self._apply_profile_key)
         dlg.tuning_applied.connect(self._on_sensor_tuning_applied)
         self._exec_dialog(dlg)
+        self.ctrl.turn_off_manual_laser()
         self.pwm_slider.setValue(self.ctrl.laser_pwm)
 
     def _on_sensor_tuning_applied(self, cfg: dict):
@@ -1745,6 +2188,8 @@ class MainWindow(QMainWindow):
         dlg.sync_from_bench(self.bench_2d)
         if self._solo_peer is not None:
             dlg.attach_peer(self._solo_peer)
+        fit_to_screen(dlg)
+        rescale_inline_fonts(dlg)
         dlg.show()
         dlg.join_running_session()
 
@@ -1775,6 +2220,9 @@ class MainWindow(QMainWindow):
             if self.ctrl.hw_mode == "real":
                 QMessageBox.information(self, "Chưa nối 2 máy", "Hãy bấm Phát Wi-Fi trên Alice rồi nối máy Bob trước nhé!")
                 return
+            if self._link_mode == "lan":
+                self._warn_need_peer()
+                return
             self._pending_solo_action = "start_bb84"
             self.start_solo_sandbox()
             return
@@ -1789,6 +2237,9 @@ class MainWindow(QMainWindow):
         if not self.ctrl.is_connected():
             if is_real:
                 QMessageBox.information(self, "Chưa nối 2 máy", "Hãy nối 2 máy Alice và Bob để chạy hiệp đo ESP32 thật!")
+                return
+            if self._link_mode == "lan":
+                self._warn_need_peer()
                 return
             self._pending_solo_action = "start_game_round"
             self.start_solo_sandbox()
@@ -1816,13 +2267,15 @@ class MainWindow(QMainWindow):
         if self.ctrl.hw_mode == "real":
             self.ctrl.set_hw_mode("real", self.com_combo.currentText())
         self.ctrl.laser_pwm = self.pwm_slider.value()
+        self.bench_2d.set_calib_banner("", -1.0)
         self.bench_2d.set_channel_state("IDLE", None)
         self.bench_2d.clear_sifting_bits()
         self.bench_2d.clear_adc_samples()
         SFX.play("click")
         self.kpi_qber_val.setText("- %")
         self.kpi_l_val.setText("- %")
-        self.kpi_key_val.setText("- bit")
+        if fill and not self.ctrl.key_pool:
+            self.kpi_key_val.setText("- bit")
         self.btn_goto_chat.setVisible(False)
         self.ctrl.start_bb84_session(
             n_rounds=rounds,
@@ -1850,8 +2303,26 @@ class MainWindow(QMainWindow):
     def _on_tab_changed(self, idx: int):
         SFX.play("click")
         self.pixel_game.set_tab_active(idx == 1)
+        if idx == 1:
+            QApplication.instance().installEventFilter(self)
+            self.pixel_game.setFocus()
+        else:
+            QApplication.instance().removeEventFilter(self)
         if idx == 1 and not self._game_tour_seen and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
             QTimer.singleShot(250, lambda: self.start_tour(1) if self.tabs.currentIndex() == 1 and not self._game_tour_seen else None)
+
+    def eventFilter(self, obj, ev):
+        # Phim choi game (mui ten, Space...) uu tien cho game du con tro dang o nut nao trong tab Choi game
+        if ev.type() == QEvent.Type.KeyPress and self.tabs.currentIndex() == 1 and isinstance(obj, QWidget):
+            if (
+                obj.window() is self
+                and not (self._tour is not None and self._tour.isVisible())
+                and not isinstance(obj, (QLineEdit, QSpinBox, QComboBox, QPlainTextEdit))
+                and not (ev.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier))
+                and self.pixel_game.handle_key(ev.key())
+            ):
+                return True
+        return super().eventFilter(obj, ev)
 
     def keyPressEvent(self, ev):
         if self.tabs.currentIndex() == 1 and self.pixel_game.handle_key(ev.key()):
@@ -1876,11 +2347,14 @@ class MainWindow(QMainWindow):
     def _on_lan_state_changed(self, state: str, detail: str):
         is_solo = self._solo_peer is not None
         if state == "connected":
+            self._stop_broadcaster()  # da du 2 may, thoi moi them may khac
+            self.pin_show.setVisible(False)
             self.lan_chip.setText("Đang chạy thử" if is_solo else f"Đã nối · {detail}")
             self.lan_chip.setObjectName("LanChipOk")
             self.btn_connect_lan.setText("Ngắt kết nối")
             self.btn_solo_demo.setText("Dừng thử" if is_solo else "Chạy thử")
             self.progress_bar.setFormat("Đã sẵn sàng")
+            self._update_next_step_guidance()
             self._set_pipeline_step(0, False)
             if self._pending_solo_action == "start_bb84":
                 self._pending_solo_action = None
@@ -1888,10 +2362,18 @@ class MainWindow(QMainWindow):
             elif self._pending_solo_action == "start_game_round":
                 self._pending_solo_action = None
                 QTimer.singleShot(50, lambda: self._run_bb84_session_now(24, False))
+            elif self._pending_solo_action == "smart_calib":
+                self._pending_solo_action = None
+                QTimer.singleShot(120, lambda: self.ctrl.start_smart_full_calibration())
+            if self._pending_solo_chat is not None:
+                txt, sec = self._pending_solo_chat
+                self._pending_solo_chat = None
+                QTimer.singleShot(60, lambda t=txt, s=sec: self.ctrl.send_chat(t, secure=s))
         elif state in ("listening", "connecting"):
             self.lan_chip.setText("Đang chờ Bob..." if state == "listening" else "Đang tìm Alice...")
             self.lan_chip.setObjectName("LanChipWarn")
             self.btn_connect_lan.setText("Hủy")
+            self._update_next_step_guidance()
             self.progress_bar.setFormat("Đang chờ kết nối...")
         else:
             self.lan_chip.setText("Sẵn sàng")
@@ -1899,7 +2381,12 @@ class MainWindow(QMainWindow):
             self.btn_connect_lan.setText("Chờ máy Bob" if self.ctrl.role == "Alice" else "Tìm máy Alice")
             self.btn_solo_demo.setText("Chạy thử")
             self.pin_show.setVisible(False)
+            self._stop_broadcaster()
+            self.progress_bar.setValue(0)
             self.progress_bar.setFormat("Sẵn sàng")
+            self._reset_result_view()
+            if self._pending_solo_action is None and self._pending_solo_chat is None:
+                self._update_next_step_guidance()
         self.lan_chip.style().unpolish(self.lan_chip)
         self.lan_chip.style().polish(self.lan_chip)
 
@@ -1955,6 +2442,11 @@ class MainWindow(QMainWindow):
             self._offer_3d_hint()
         elif not busy:
             self._hide_3d_hint()
+            if self.ctrl.key_pool and not self.ctrl.session_key_bits:
+                self.kpi_key_sub.setText("Bấm Tạo khóa để gom tiếp")
+            self._update_next_step_guidance(keep_title=True)
+        if busy:
+            self._update_next_step_guidance()
 
     # --- Goi y mo 3D (khong tu bat, nguoi dung chon) ---
     def _build_3d_hint(self):
@@ -2036,15 +2528,24 @@ class MainWindow(QMainWindow):
                 else:
                     self.bench_2d.push_sifting_bit("drop")
         self.kpi_qber_val.setText(f"{qber:.1f} %")
-        self.kpi_l_val.setText(f"{mean_l * 100:.0f} %")
+        self.kpi_l_val.setText(f"{min(100.0, mean_l * 100):.0f} %")
         self.qber_bar.set_value(min(1.0, qber / 50.0), min(1.0, tq / 50.0), status)
         self.l_bar.set_value(min(1.0, mean_l), tl, status)
 
         if status == "GREEN":
-            self.status_banner.setStyleSheet(banner_css("#00E5A8", "#080B33", "#080B33"))
-            self.status_banner.setText("AN TOÀN · ĐÃ MỞ KHÓA")
-            self.btn_goto_chat.setVisible(True)
-            SFX.play("green_ok")
+            if self.ctrl.session_key_bits:
+                self.status_banner.setStyleSheet(banner_css("#00E5A8", "#080B33", "#080B33"))
+                self.status_banner.setText("AN TOÀN · ĐÃ MỞ KHÓA")
+                self.btn_goto_chat.setVisible(True)
+                SFX.play("green_ok")
+            elif self.ctrl.is_gathering_key():
+                self.status_banner.setStyleSheet(banner_css("#DCFCE7", "#065F46", "#080B33"))
+                self.status_banner.setText("KÊNH SẠCH · GOM KHÓA")
+                self.btn_goto_chat.setVisible(False)
+            else:
+                self.status_banner.setStyleSheet(banner_css("#00E5A8", "#080B33", "#080B33"))
+                self.status_banner.setText("KÊNH SẠCH · AN TOÀN")
+                SFX.play("green_ok")
         elif status == "YELLOW":
             self.status_banner.setStyleSheet(banner_css("#FFD43B", "#080B33", "#080B33"))
             self.status_banner.setText("VẬT CẢN CHE TIA")
@@ -2078,23 +2579,37 @@ class MainWindow(QMainWindow):
         self._update_next_step_guidance()
 
     def _on_key_pool_changed(self, have: int, target: int):
-        if have > 0:
+        if 0 < have < target:
             self.kpi_key_val.setText(f"{have}/{target} bit")
-            self.kpi_key_sub.setText("Đang gom khóa, chạy tiếp...")
+            self.kpi_key_sub.setText("Đang gom đủ khóa...")
+            self.progress_bar.setFormat(f"Đã gom {have}/{target} bit khóa...")
 
     def _on_key_state_changed(self, active: bool, n_bits: int, fp: str, reason: str):
         if active:
             self.kpi_key_val.setText(f"{n_bits} bit")
             self.kpi_key_sub.setText(f"Khóa #{fp} sẵn sàng")
+            self.status_banner.setStyleSheet(banner_css("#00E5A8", "#080B33", "#080B33"))
+            self.status_banner.setText("AN TOÀN · ĐÃ MỞ KHÓA")
+            self.progress_bar.setValue(self.progress_bar.maximum())
+            self.progress_bar.setFormat("Đã mở khóa 100%")
             self.btn_goto_chat.setVisible(True)
+            SFX.play("green_ok")
+            self._update_next_step_guidance()
         else:
-            self.kpi_key_val.setText("Đã khóa")
-            self.kpi_key_sub.setText(reason[:36])
+            blocked = self.ctrl.last_channel_status in ("RED", "YELLOW")
+            self.kpi_key_val.setText("Đã hủy" if blocked else "- bit")
+            self.kpi_key_sub.setText("Chưa có khóa an toàn" if blocked else "Chưa có khóa")
+            self.kpi_key_sub.setToolTip(reason)
             self.btn_goto_chat.setVisible(False)
+            if not blocked and "MỞ KHÓA" in self.status_banner.text():
+                self.status_banner.setStyleSheet(banner_css("#EEF0FA", "#080B33", "#080B33"))
+                self.status_banner.setText("ĐANG TẠO KHÓA" if self.ctrl.is_busy() else "CHƯA CÓ KHÓA")
 
-    def _on_challenge_event(self, key: str):
-        if key in self._completed_challenges:
+    def _on_challenge_event(self, key: str, save: bool = True):
+        if key in self._completed_challenges and not self._completed_challenges[key]:
             self._completed_challenges[key] = True
+            if save:
+                self._save_current_role_settings()
 
     def _append_log(self, text: str):
         ts = datetime.now().strftime("%H:%M:%S")
@@ -2110,12 +2625,18 @@ class MainWindow(QMainWindow):
 
     def _on_ctrl_error(self, msg: str):
         self.result_title.setText(msg)
+        # Loi phai hien o dung tab nguoi dung dang mo, khong chi o tab Tao khoa
+        idx = self.tabs.currentIndex()
+        if idx == 2:
+            self.chat_panel.show_note(msg)
+        elif idx == 1:
+            self.pixel_game.show_note(msg)
 
     def resizeEvent(self, ev):
         super().resizeEvent(ev)
         w = self.width()
         narrow = (w < 1160)
-        sb_w = 264 if narrow else 288
+        sb_w = 278 if narrow else 288
         if self.sidebar_card.width() != sb_w:
             self.sidebar_card.setFixedWidth(sb_w)
         self.btn_minilab.setText("Học" if w < 1080 else "Khám phá")
@@ -2141,9 +2662,17 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         self._hint_pulse_timer.stop()
         self._esp_watch_timer.stop()
+        QApplication.instance().removeEventFilter(self)
+        self.pixel_game.save_running_score()
         self.pixel_game.set_tab_active(False)
+        self.ctrl.turn_off_manual_laser(wait_ms=2500)
         self._save_current_role_settings()
         self._stop_discovery_threads()
+        if self._detect_worker is not None:
+            self._detect_worker.request_stop()
+        for name in ("_detect_worker", "_hotspot_worker"):
+            retire_thread(getattr(self, name))  # dang do cong COM/bat Wi-Fi thi de tu xong, khong huy ngang
+            setattr(self, name, None)
         dlg3d = getattr(self, "_dlg_3d", None)
         if dlg3d is not None:
             dlg3d.close()

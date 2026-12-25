@@ -1316,6 +1316,12 @@ class Model3DInspectorDialog(QDialog):
         self._demo_timer.timeout.connect(self._demo_tick)
 
         self._build_ui()
+        # Phim Space/R/X/T danh cho mo hinh 3D: nut bam khong duoc giu focus va nuot mat phim
+        for b in self.findChildren(QPushButton):
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setAutoDefault(False)
+        self.gl_view.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.gl_view.setFocus()
         self._connect_ctrl()
 
     def _build_ui(self):

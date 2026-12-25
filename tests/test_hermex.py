@@ -2,10 +2,13 @@
 import json
 import os
 import random
+import socket
+import statistics
 import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 SRC_DIR = os.path.join(ROOT_DIR, "src")
@@ -16,8 +19,9 @@ if ROOT_DIR not in sys.path:
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QCoreApplication, QEventLoop, QTimer
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtCore import QCoreApplication, QEvent, QEventLoop, Qt, QTimer
+from PyQt6.QtGui import QKeyEvent
+from PyQt6.QtWidgets import QApplication, QLabel, QPushButton
 
 from hermex.core.calibration import analyze_environment, compute_quick_calib_2d, decode_bob_2d
 from hermex.core.hardware import VirtualBenchConfig
@@ -408,6 +412,7 @@ class TestHermexV3(unittest.TestCase):
             # 3. Che do Choi mach ESP32 (H2 Xoay kinh bat vung sang)
             pg._select_game_mode("hw")
             pg._set_hw_sub("h2")
+            pg._update_h2_brightness(80.0)  # phai xoay kinh that su thi moi tinh gio giu
             pg._update_h2_brightness(50.0)
             for _ in range(32):
                 pg._tick_h2()
@@ -872,7 +877,8 @@ class TestHermexV3(unittest.TestCase):
             orig_solo = win.start_solo_sandbox
 
             def _count_start(*a, **k):
-                starts["n"] += 1
+                if not k.get("_auto"):  # luot tu gom them khoa khong tinh la nguoi dung bam
+                    starts["n"] += 1
                 return orig_start(*a, **k)
 
             def _count_solo(*a, **k):
@@ -1537,6 +1543,692 @@ class TestRealBoardFixes(unittest.TestCase):
             self.assertEqual(start.call_count, 1)
             self.assertEqual(bases, bob.bob_bases)
         bob._finish_task()
+
+    def test_21_simulation_ux_guidance_and_game_polish(self):
+        from PyQt6.QtCore import Qt
+        from hermex.ui.click_guard import reset_guards
+
+        fd, settings_tmp = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        try:
+            reset_guards()
+            win = MainWindow(initial_role="alice", settings_path=settings_tmp, initial_mode="learn")
+            win.resize(1280, 720)
+            win.show()
+            QCoreApplication.processEvents()
+
+            # 1. Phan tach ro 1 may vs 2 may trong Sidebar; chuyen Mach ESP32 tu mo 2 may
+            self.assertEqual(win._link_mode, "solo")
+            self.assertFalse(win.solo_info_box.isHidden())
+            self.assertTrue(win.lan_connect_box.isHidden())
+            win.btn_link_lan.click()
+            QCoreApplication.processEvents()
+            self.assertEqual(win._link_mode, "lan")
+            self.assertFalse(win.lan_connect_box.isHidden())
+            self.assertTrue(win.solo_info_box.isHidden())
+            win._set_hw_mode("real")
+            QCoreApplication.processEvents()
+            self.assertFalse(win.btn_link_solo.isEnabled())
+            self.assertEqual(win._link_mode, "lan")
+            win._set_hw_mode("virtual")
+            QCoreApplication.processEvents()
+            self.assertTrue(win.btn_link_solo.isEnabled())
+            win.btn_link_solo.click()
+            QCoreApplication.processEvents()
+
+            # 2. ContextCoachBar tren ca 3 tab + Bo qua / nut '?' mo lai
+            self.assertFalse(win.bench_coach.isHidden())
+            win.bench_coach.btn_dismiss.click()
+            QCoreApplication.processEvents()
+            self.assertTrue(win._coach_dismissed)
+            self.assertTrue(win.bench_coach.isHidden())
+            self.assertTrue(win.pixel_game.coach_bar.isHidden())
+            self.assertTrue(win.chat_panel.coach_bar.isHidden())
+            win.btn_help_tour.click()
+            QCoreApplication.processEvents()
+            self.assertFalse(win._coach_dismissed)
+            self.assertFalse(win.bench_coach.isHidden())
+            if win._tour is not None:
+                win._tour.btn_skip.click()
+
+            # 3. Solo sandbox: ca 2 vong kinh Alice & Bob cung xoay + khong bao mo khoa som + auto-reply chat
+            seen_angles = []
+            win.start_solo_sandbox()
+            self.assertTrue(_pump_until(lambda: win.ctrl.is_connected(), timeout_s=5.0))
+            self.assertIsNotNone(win._solo_peer)
+            win.ctrl.angle_updated.connect(lambda r, a: seen_angles.append((r, a)))
+            win._solo_peer.angle_updated.connect(lambda r, a: seen_angles.append((r, a)))
+            win.ctrl.angle_updated.emit("Alice", 0)
+            win._solo_peer.angle_updated.emit("Bob", 45)
+            QCoreApplication.processEvents()
+            self.assertEqual(win.bench_2d._target_alice_deg, 0.0)
+            self.assertEqual(win.bench_2d._target_bob_deg, 45.0)
+
+            # Banner khong bao DA MO KHOA khi dang gom khoa chua du bit
+            win.ctrl.session_key_bits = []
+            win.ctrl._fill_origin = True
+            win._on_channel_result({"status": "GREEN", "qber": 2.0, "mean_l": 0.94, "title": "Kenh sach"})
+            self.assertNotIn("ĐÃ MỞ KHÓA", win.status_banner.text())
+            self.assertTrue(win.btn_goto_chat.isHidden())
+            win.ctrl._fill_origin = False
+
+            # Nhan tin 1 may tu phan hoi that tu _solo_peer
+            got_in = []
+            win.ctrl.chat_message.connect(lambda info: got_in.append(info) if info.get("direction") == "in" else None)
+            win.tabs.setCurrentIndex(2)
+            win.chat_panel.input_edit.setText("Chao ban!")
+            win.chat_panel._send_current_text()
+            self.assertTrue(_pump_until(lambda: len(got_in) >= 1, timeout_s=4.0))
+            self.assertIn("tin thường", got_in[0]["text"])
+
+            # 4. PixelGameWidget: coach_bar, def_report co chuan 15%/78%, H2 label, phim A/D/Space & NoFocus
+            win.tabs.setCurrentIndex(1)
+            pg = win.pixel_game
+            pg._select_game_mode("defender")
+            self.assertEqual(pg.btn_plus.focusPolicy(), Qt.FocusPolicy.NoFocus)
+            self.assertEqual(pg.btn_cross.focusPolicy(), Qt.FocusPolicy.NoFocus)
+            self.assertEqual(pg.btn_slow.focusPolicy(), Qt.FocusPolicy.NoFocus)
+            pg.start_defender_stage()
+            self.assertTrue(pg.handle_key(Qt.Key.Key_D))
+            self.assertEqual(pg.arena.bob_basis, "x")
+            self.assertTrue(pg.handle_key(Qt.Key.Key_A))
+            self.assertEqual(pg.arena.bob_basis, "+")
+            pg._enter_defender_stamp()
+            self.assertIn("15%", pg.def_report.text())
+            self.assertIn("78%", pg.def_report.text())
+            self.assertTrue(pg.handle_key(Qt.Key.Key_1))
+            self.assertEqual(pg._phase, "done")
+            pg._select_game_mode("hw")
+            pg._set_hw_sub("h2")
+            pg.h2_sim_slider.setValue(30)
+            self.assertIn("30°", pg.h2_slider_lbl.text())
+
+            # 5. Responsive 4 ty le man hinh
+            for w_sz, h_sz in ((1024, 768), (1280, 720), (1366, 768), (1920, 1080)):
+                win.resize(w_sz, h_sz)
+                for tab_i in range(3):
+                    win.tabs.setCurrentIndex(tab_i)
+                    QCoreApplication.processEvents()
+                    self.assertGreater(win.tabs.width(), 500)
+            win.close()
+        finally:
+            if os.path.isfile(settings_tmp):
+                os.remove(settings_tmp)
+
+    def test_22_story_reset_font_scale_and_endless_game(self):
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtWidgets import QPushButton
+        from unittest import mock
+        from hermex.ui.click_guard import reset_guards
+        from hermex.ui.help_coach import StoryIntroDialog
+        from hermex.ui.theme import build_hermex_qss, get_font_scale_key, set_font_scale_key
+
+        # 1. StoryIntroDialog co checkbox 'Khong hien lai lan sau' mac dinh False
+        sd = StoryIntroDialog()
+        self.assertFalse(sd.chk_dont_show.isChecked())
+        self.assertFalse(sd.dont_show_again)
+        sd.chk_dont_show.setChecked(True)
+        self.assertTrue(sd.dont_show_again)
+        sd.close()
+
+        # 2. He thong co chu toan cuc (small / medium / large)
+        q_small = build_hermex_qss("small")
+        self.assertEqual(get_font_scale_key(), "small")
+        q_large = build_hermex_qss("large")
+        self.assertEqual(get_font_scale_key(), "large")
+        self.assertNotEqual(q_small, q_large)
+        set_font_scale_key("medium")
+
+        fd, settings_tmp = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        try:
+            reset_guards()
+            win = MainWindow(initial_role="alice", settings_path=settings_tmp, initial_mode="learn")
+            win.resize(1280, 720)
+            win.show()
+            QCoreApplication.processEvents()
+
+            # Doi co chu sang Lon & xac nhan luu/responsive + nut <= 18 ky tu
+            win._set_font_scale("large")
+            self.assertEqual(win._font_scale, "large")
+            self.assertTrue(win.act_font_large.isChecked())
+            for w_sz, h_sz in ((1024, 768), (1280, 720), (1366, 768), (1920, 1080)):
+                win.resize(w_sz, h_sz)
+                for tab_i in range(3):
+                    win.tabs.setCurrentIndex(tab_i)
+                    QCoreApplication.processEvents()
+                    self.assertGreater(win.tabs.width(), 500)
+
+            quick_phrases = {"Xin chào từ trạm lượng tử!", "Mật khẩu Lab: 2026", "BB84 chống nghe lén!"}
+            for b in win.findChildren(QPushButton):
+                txt = b.text().replace("&&", "&")
+                if txt in quick_phrases:
+                    continue
+                self.assertLessEqual(len(txt), 18, f"Ten nut qua dai: {txt!r}")
+
+            # Reset huong dan: dat lai co _story_seen/_tour_seen/_game_tour_seen/_coach_dismissed
+            win._story_seen = True
+            win._tour_seen = True
+            win._coach_dismissed = True
+            with mock.patch.object(win, "open_story_intro", return_value=0) as m_open:
+                win._reset_onboarding_cache()
+                self.assertEqual(m_open.call_count, 1)
+            self.assertFalse(win._story_seen)
+            self.assertFalse(win._tour_seen)
+            self.assertFalse(win._coach_dismissed)
+
+            # 3. Game Phuong an B: Che do Sinh ton + Wave 2 + Quet Eve [E] + Top 3 high score
+            win.tabs.setCurrentIndex(1)
+            pg = win.pixel_game
+            pg._select_game_mode("defender")
+            pg._set_defender_submode("endless")
+            pg.start_defender_stage()
+            pg.set_bob_basis("+")
+            for _ in range(8):
+                pg._on_photon_hit("+", 0)
+            self.assertEqual(pg._wave, 2)
+            pg.trigger_eve_sneak()
+            self.assertTrue(pg._eve_sneak_active)
+            sc_before = pg._score
+            self.assertTrue(pg.handle_key(Qt.Key.Key_E))
+            self.assertFalse(pg._eve_sneak_active)
+            self.assertEqual(pg._score, sc_before + 120)
+            pg._end_endless_run("Test xong")
+            self.assertTrue(len(win._game_high_scores) >= 1)
+            self.assertEqual(win._game_high_scores[0]["score"], pg._score)
+
+            # 4. Lam Eve: Ban do nhiet + 3 nhiem vu trinh sat
+            pg._select_game_mode("spy")
+            for val in (0, 450, 225):
+                pg.spy_slider.setValue(val)
+                reset_guards()
+                pg.run_spy_attempt()
+            self.assertEqual(len(pg._spy_missions), 3)
+            self.assertEqual(len(pg.arena.spy_tried), 3)
+            self.assertIn("✓", pg.spy_missions_lbl.text())
+
+            # Khoi phuc medium de khong anh huong test khac
+            win._set_font_scale("medium")
+            win.close()
+        finally:
+            set_font_scale_key("medium")
+            if os.path.isfile(settings_tmp):
+                os.remove(settings_tmp)
+
+    def test_23_smart_one_click_calib_all_cases_and_anti_spam(self):
+        from unittest import mock
+        from PyQt6.QtWidgets import QPushButton
+        from hermex.core.latency import build_timing, clamp_timing
+        from hermex.ui.calibration_wizard import CalibrationWizardDialog
+
+        # 1. Tach laser_on_ms / laser_off_ms & tu luu timing ngay ca khi chua co calib_2d
+        cur = clamp_timing(None)
+        out = build_timing(
+            {"bob_servo": 180.0, "laser_on": 35.0, "laser_off": 140.0, "alice_servo": 260.0},
+            {"laser_on": 40.0, "alice_servo": 50.0},
+            150.0,
+            cur,
+        )
+        self.assertEqual(out["laser_on_ms"], 60)
+        self.assertEqual(out["laser_off_ms"], 180)
+        self.assertEqual(out["laser_settle_ms"], 180)
+
+        saved_calls = []
+        c = HermexSessionController()
+        c.calib_2d = None
+        c.hw_mode = "real"
+        c._save_calib = lambda cal: saved_calls.append(dict(cal))
+        c.set_timing({"wait_ms": 350, "laser_on_ms": 55, "laser_off_ms": 160}, source="measured", broadcast=False)
+        self.assertIsNotNone(c.calib_2d)
+        self.assertEqual(len(saved_calls), 1)
+        self.assertEqual(saved_calls[0]["timing"]["laser_on_ms"], 55)
+
+        # 2. Xu ly du 6 kich ban trong start_smart_full_calibration()
+        # Kich ban 1: 1 may Mo phong
+        c1 = HermexSessionController()
+        c1.set_hw_mode("virtual")
+        with mock.patch.object(c1, "run_auto_env_calibration") as m_v:
+            self.assertEqual(c1.start_smart_full_calibration(), "virtual_solo")
+            self.assertEqual(m_v.call_count, 1)
+
+        # Kich ban 2: 2 may cung Mo phong (Alice chay calib 2D, khong chay do tre phan cung)
+        c2 = HermexSessionController()
+        c2.set_role("Alice")
+        c2.set_hw_mode("virtual")
+        c2.peer_info = {"hw_mode": "virtual"}
+        with mock.patch.object(c2, "is_connected", return_value=True), \
+             mock.patch.object(c2, "_begin_alice_calibration") as m_cal, \
+             mock.patch.object(c2, "_lat_begin_alice") as m_lat:
+            self.assertEqual(c2.start_smart_full_calibration(), "virtual_lan")
+            self.assertEqual(m_cal.call_count, 1)
+            self.assertEqual(m_lat.call_count, 0)
+
+        # Kich ban 3: 2 may cung Mach that (Alice noi chuoi 2 chang; Bob gui AUTO_CALIB_REQ & chong spam)
+        c3a = HermexSessionController()
+        c3a.set_role("Alice")
+        c3a.set_hw_mode("real", "COM5")
+        c3a.peer_info = {"hw_mode": "real"}
+        with mock.patch.object(c3a, "is_connected", return_value=True), \
+             mock.patch.object(c3a, "_lat_begin_alice") as m_lat_a:
+            self.assertEqual(c3a.start_smart_full_calibration(), "real_lan")
+            self.assertTrue(c3a._full_calib_chain)
+            self.assertEqual(m_lat_a.call_count, 1)
+        # Alice dang ban ma nhan AUTO_CALIB_REQ tu Bob -> bo qua em ai, khong tao phien thu 2
+        c3a._active_task = "latency"
+        with mock.patch.object(c3a, "start_smart_full_calibration") as m_dup:
+            c3a._dispatch_message({"type": "AUTO_CALIB_REQ"}, 10)
+            self.assertEqual(m_dup.call_count, 0)
+        c3a._active_task = "idle"
+        c3a._full_calib_chain = False
+
+        # Bob gui AUTO_CALIB_REQ va spam 5 lan -> chi gui 1 goi tin
+        c3b = HermexSessionController()
+        c3b.set_role("Bob")
+        c3b.set_hw_mode("real", "COM6")
+        c3b.peer_info = {"hw_mode": "real"}
+        sent_b = []
+        with mock.patch.object(c3b, "is_connected", return_value=True), \
+             mock.patch.object(c3b, "_send_tcp", side_effect=lambda p: sent_b.append(p)):
+            self.assertEqual(c3b.start_smart_full_calibration(), "real_lan")
+            for _ in range(4):
+                self.assertEqual(c3b.start_smart_full_calibration(), "busy")
+        self.assertEqual(len(sent_b), 1)
+        self.assertEqual(sent_b[0]["type"], "AUTO_CALIB_REQ")
+        c3b._clear_calib_pending()
+
+        # Kich ban 5: 1 may cam 1 bo Alice le
+        c5 = HermexSessionController()
+        c5.set_role("Alice")
+        c5.set_hw_mode("real", "COM5")
+        errs5 = []
+        c5.error_emitted.connect(errs5.append)
+        self.assertEqual(c5.start_smart_full_calibration(), "real_single_alice")
+        self.assertTrue(errs5)
+
+        # Kich ban 6: 2 may lech che do (real vs virtual)
+        c6 = HermexSessionController()
+        c6.set_role("Alice")
+        c6.set_hw_mode("real", "COM5")
+        c6.peer_info = {"hw_mode": "virtual"}
+        errs6 = []
+        c6.error_emitted.connect(errs6.append)
+        with mock.patch.object(c6, "is_connected", return_value=True):
+            self.assertEqual(c6.start_smart_full_calibration(), "mismatch")
+        self.assertTrue(any("lệch chế độ" in e for e in errs6))
+
+        # 3. Kich ban 4: 1 may cam CA 2 mach ESP32 that Alice + Bob -> tu ghep doi noi bo
+        fd, settings_tmp = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        try:
+            win = MainWindow(initial_role="alice", settings_path=settings_tmp, initial_mode="learn")
+            win.ctrl.set_hw_mode("real", "COM5")
+            win._detected_alice_port = "COM5"
+            win._detected_bob_port = "COM6"
+            with mock.patch.object(win, "start_local_dual_real_sandbox") as m_dual:
+                from hermex.ui.click_guard import reset_guards
+                reset_guards()
+                win._run_quick_env_calib()
+                self.assertEqual(m_dual.call_count, 1)
+                m_dual.assert_called_with(on_connected_action="smart_calib")
+
+            # 4. CalibrationWizardDialog gon 2 tab + co nut btn_auto_all + ten nut <= 22 ky tu
+            dlg = CalibrationWizardDialog(win.ctrl, win)
+            self.assertEqual(dlg._tabs.count(), 2)
+            self.assertTrue(hasattr(dlg, "btn_auto_all"))
+            for b in dlg.findChildren(QPushButton):
+                txt = b.text().replace("&&", "&")
+                self.assertLessEqual(len(txt), 22, f"Ten nut dialog qua dai: {txt!r}")
+            dlg.close()
+            win.close()
+        finally:
+            if os.path.isfile(settings_tmp):
+                os.remove(settings_tmp)
+
+
+def _free_port() -> int:
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+class TestQaRegression(unittest.TestCase):
+    """Khoa lai cac loi tim thay trong dot QA 11 vai nguoi dung ngay 2026-12-25 (AGENTS.md muc 5B)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication(sys.argv)
+
+    def setUp(self):
+        from hermex.ui.click_guard import reset_guards
+        reset_guards()
+        fd, self.settings = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        os.remove(self.settings)
+        self._open = []
+
+    def tearDown(self):
+        for obj in reversed(self._open):
+            obj.close() if isinstance(obj, MainWindow) else obj.disconnect_lan()
+        QCoreApplication.processEvents()
+        if os.path.isfile(self.settings):
+            os.remove(self.settings)
+
+    def _win(self, role="alice"):
+        win = MainWindow(initial_role=role, settings_path=self.settings, initial_mode="learn")
+        win.show()
+        self._open.append(win)
+        QCoreApplication.processEvents()
+        return win
+
+    def _pair(self, pin="123456"):
+        a, b = HermexSessionController(), HermexSessionController()
+        a.set_role("Alice")
+        b.set_role("Bob")
+        self._open += [a, b]
+        port = _free_port()
+        a.connect_lan("127.0.0.1", port, pin)
+        b.connect_lan("127.0.0.1", port, pin)
+        self.assertTrue(_pump_until(lambda: a.is_connected() and b.is_connected() and a.peer_info and b.peer_info, 8.0))
+        return a, b
+
+    def _make_key(self, a, b):
+        a.run_auto_env_calibration()
+        self.assertTrue(_pump_until(lambda: a.env_calibrated and not a.is_busy() and not b.is_busy(), 10.0))
+        a.start_bb84_session(n_rounds=240, wait_ms=300, n_samples=5, t_q=a.t_q, t_l=a.t_l, fill=True)
+        self.assertTrue(_pump_until(lambda: a.session_key_bits and b.session_key_bits and not a.is_busy(), 30.0))
+        self.assertEqual(a.session_key_bits, b.session_key_bits)
+
+    def test_24_pin_visible_and_wrong_pin_keeps_waiting(self):
+        """B1 + M1 + M5: PIN phai hien sau khi bam Cho may Bob; sai PIN khong lam mat tram."""
+        win = self._win()
+        win.btn_link_lan.click()
+        port = _free_port()
+        win.port_input.setText(str(port))
+        win.btn_connect_lan.click()
+        _pump_until(lambda: win.lan_chip.text() == "Đang chờ Bob...", 4.0)
+        self.assertFalse(win.pin_show.isHidden())
+        self.assertIsNotNone(win._broadcaster)
+        pin = "".join(ch for ch in win.pin_show.text() if ch.isdigit())
+        self.assertEqual(len(pin), 6)
+
+        bad = HermexSessionController()
+        bad.set_role("Bob")
+        self._open.append(bad)
+        states, errs = [], []
+        bad.lan_state_changed.connect(lambda s, _d: states.append(s))
+        bad.error_emitted.connect(errs.append)
+        bad.connect_lan("127.0.0.1", port, "000000" if pin != "000000" else "111111")
+        self.assertTrue(_pump_until(lambda: any("PIN" in e for e in errs), 8.0))
+        self.assertNotIn("connected", states)
+        self.assertIsNone(bad.net)  # bam 1 lan la noi lai duoc
+        self.assertFalse(win.pin_show.isHidden())
+        bad.connect_lan("127.0.0.1", port, pin)
+        self.assertTrue(_pump_until(lambda: bad.is_connected() and win.ctrl.is_connected(), 8.0))
+
+        bob = self._win("bob")
+        bob.pin_input.setText(" PIN: 123 456\n")
+        self.assertEqual(bob.pin_input.text(), "123456")
+        bob.ip_input.setText(" http://192.168.1.7:5051/ ")
+        self.assertEqual(bob._read_address(), ("192.168.1.7", 5051))
+
+    def test_25_key_lives_and_dies_with_link(self):
+        """H1 + H6: tao khoa moi thi bo khoa cu o ca 2 may; mat ket noi, doi vai thi het khoa."""
+        a, b = self._pair()
+        self._make_key(a, b)
+        early = []
+        a.channel_result.connect(lambda _i: early.append((bool(a.session_key_bits), a.is_gathering_key())))
+        b.channel_result.connect(lambda _i: early.append((bool(b.session_key_bits), b.is_gathering_key())))
+        first_fp = a.session_key_fp
+        self._make_key(a, b)
+        self.assertNotEqual(first_fp, a.session_key_fp)
+        self.assertEqual(early[0], (False, True))
+        self.assertEqual(early[1], (False, True))
+        # Dang gom do ma bam lai thi gom tiep, khong mat so bit da co
+        a.session_key_bits, a.key_pool = [], [1] * 30
+        a._drop_key("thu", keep_pool=True)
+        self.assertEqual(len(a.key_pool), 30)
+        why = []
+        b.key_state_changed.connect(lambda on, _n, _f, r: why.append((on, r)))
+        a.disconnect_lan()
+        self.assertTrue(_pump_until(lambda: not b.is_connected() and not b.session_key_bits, 6.0))
+        self.assertEqual(a.session_key_bits, [])
+        self.assertFalse(why[-1][0])
+        self.assertIsNone(b.net)
+
+    def test_26_bad_udp_packets_are_ignored(self):
+        """H3: goi UDP rac trong Wi-Fi truong khong duoc lam app thoat."""
+        from hermex.core.lan_transport import DISCOVERY_MAGIC, parse_discovery_packet
+        good = json.dumps({"magic": DISCOVERY_MAGIC, "role": "Alice", "port": 5050, "name": "PC1"}).encode()
+        self.assertEqual(parse_discovery_packet(good, "10.0.0.2")["port"], 5050)
+        for raw in (b"[]", b"5", b"null", b'"x"', b"\xff\xfe", b"", b"[" * 5000):
+            self.assertIsNone(parse_discovery_packet(raw, "10.0.0.2"))
+        for bad_port in (None, [], {}, "abc", 0, 99999, float("inf")):
+            raw = json.dumps({"magic": DISCOVERY_MAGIC, "role": "Alice", "port": bad_port}).encode()
+            self.assertIsNone(parse_discovery_packet(raw, "10.0.0.2"), bad_port)
+
+    def test_27_silent_or_failing_peer_never_hangs(self):
+        """H2: may kia im lang, bo qua yeu cau hoac hong mach thi phien phai tu dung va bao ly do."""
+        a, b = self._pair()
+        a.run_auto_env_calibration()
+        self.assertTrue(_pump_until(lambda: a.env_calibrated and not a.is_busy() and not b.is_busy(), 10.0))
+        errs_a, errs_b = [], []
+        a.error_emitted.connect(errs_a.append)
+        b.error_emitted.connect(errs_b.append)
+        a._stall_limit_ms = lambda: 700
+        with mock.patch.object(b, "_dispatch_message"):  # Bob nhan goi nhung khong tra loi gi
+            a.start_bb84_session(n_rounds=60, wait_ms=300, n_samples=5, t_q=a.t_q, t_l=a.t_l)
+            self.assertTrue(a.is_busy())
+            self.assertTrue(_pump_until(lambda: not a.is_busy(), 12.0))
+        self.assertTrue(any("không phản hồi" in e for e in errs_a))
+
+        b._active_task = "bb84"
+        a._abort_peer("hw")
+        self.assertTrue(_pump_until(lambda: not b.is_busy(), 5.0))
+        self.assertTrue(any("ESP32" in e for e in errs_b))
+
+        errs_b.clear()
+        a._active_task = "bb84"  # Alice dang ban nen bo qua yeu cau cua Bob
+        b.start_bb84_session(n_rounds=60, wait_ms=300, n_samples=5, t_q=b.t_q, t_l=b.t_l)
+        self.assertTrue(b.is_busy())
+        b._on_bb84_req_timeout()
+        self.assertFalse(b.is_busy())
+        self.assertTrue(errs_b)
+        a._active_task = "idle"
+
+    def test_28_send_never_blocks_ui_and_link_needs_pong(self):
+        """H2 + H7: gui tep lon tra ve ngay; may kia bien mat thi tu nhan ra."""
+        from hermex.core import lan_transport as lt
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        with mock.patch.object(lt, "PEER_SILENT_S", 1.0):
+            w = lt.PersistentTcpWorker("Bob", "127.0.0.1", srv.getsockname()[1])
+            gone = []
+            w.disconnected.connect(lambda: gone.append(1))
+            w.start()
+            cli, _ = srv.accept()  # noi roi im lang, khong doc cung khong tra loi
+            self.assertTrue(_pump_until(w.is_connected, 4.0))
+            t0 = time.monotonic()
+            self.assertGreater(w.send({"type": "X", "d": "0" * 6_000_000}), 0)
+            self.assertLess(time.monotonic() - t0, 0.5)
+            self.assertTrue(_pump_until(lambda: bool(gone), 8.0))
+            w.stop()
+        cli.close()
+        srv.close()
+
+    def test_29_files_keep_names_ack_and_warn(self):
+        """H7 + M12: bao da gui chi khi may kia xac nhan, trung ten khong ghi de."""
+        from hermex.core.qkd_engine import is_risky_file, safe_received_name, strip_invisible, unique_path
+        self.assertEqual(safe_received_name("..\\..\\a/b.txt"), "b.txt")
+        self.assertEqual(safe_received_name("CON.txt"), "_CON.txt")
+        self.assertEqual(safe_received_name("..."), "tep_nhan.bin")
+        self.assertTrue(is_risky_file("anh.png.EXE"))
+        self.assertFalse(is_risky_file("anh.png"))
+        self.assertEqual(strip_invisible("\u200b \u2060\n"), "")
+        with tempfile.TemporaryDirectory() as d:
+            open(os.path.join(d, "a.txt"), "w").close()
+            self.assertTrue(unique_path(d, "a.txt").endswith("a (2).txt"))
+        a, b = self._pair()
+        self.assertFalse(a.send_chat("\u200b\u200b", secure=False))
+        self._make_key(a, b)
+        ev_a, ev_b = [], []
+        a.file_event.connect(ev_a.append)
+        b.file_event.connect(ev_b.append)
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "hermex_qa_trung_ten.txt")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write("xin chao")
+            for _ in range(2):
+                self.assertTrue(a.send_secure_file(src))
+            self.assertTrue(ev_a[0]["pending"])
+            self.assertTrue(_pump_until(lambda: sum(e["kind"] == "delivered" for e in ev_a) == 2, 6.0))
+        got = [e["path"] for e in ev_b if e["kind"] == "received"]
+        self.assertEqual(len(set(got)), 2)
+        for path in got:
+            os.remove(path)
+
+    def test_30_game_keys_pause_score_and_h2(self):
+        """H4 + H5 + M8 + U9 + U10."""
+        win = self._win()
+        pg = win.pixel_game
+        for b in pg.findChildren(QPushButton):
+            if b.window() is win and b.parent() is not pg.coach_bar:
+                self.assertEqual(b.focusPolicy() if b in (pg.btn_m_def, pg.btn_m_spy, pg.btn_m_hw) else Qt.FocusPolicy.NoFocus,
+                                 Qt.FocusPolicy.NoFocus)
+        win.tabs.setCurrentIndex(1)
+        pg._set_defender_submode("endless")
+        pg.start_defender_stage()
+        # Phim mui ten van vao game du nut khac dang giu focus
+        ev = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Right, Qt.KeyboardModifier.NoModifier)
+        self.assertTrue(win.eventFilter(win.btn_start_bb84, ev))
+        self.assertEqual(pg.arena.bob_basis, "x")
+        win.tabs.setCurrentIndex(0)
+        self.assertFalse(win.eventFilter(win.btn_start_bb84, ev))
+        self.assertTrue(pg.arena.paused)
+        win.tabs.setCurrentIndex(1)
+        self.assertTrue(pg._cd_timer.isActive())  # dem nguoc roi choi tiep, khong dung hinh
+        self.assertTrue(_pump_until(lambda: not pg.arena.paused, 5.0))
+        pg._score = 70
+        pg.reset_defender()
+        self.assertEqual(win._game_high_scores[0]["score"], 70)
+        pg._select_game_mode("hw")
+        pg._set_hw_sub("h2")
+        pg.arena.hw_bright_pct = 50.0
+        for _ in range(60):
+            pg._tick_h2()
+        self.assertEqual(pg._hw_score_h2, 0)
+
+    def test_31_eve_physics_matches_simulator(self):
+        """H11 + M11: game, Mini-Lab va sa ban ao dung chung 1 cong thuc."""
+        from hermex.core.qkd_engine import eve_expected, refine_eve_case
+        from hermex.ui.pixel_game import PixelGameWidget
+        random.seed(7)
+        bench = VirtualBenchConfig()
+        med = lambda **k: int(statistics.median(bench.compute_adc(**k) for _ in range(5)))
+        dark = med(laser_on=False)
+        pairs = {(x, y): [med(alice_angle=x, bob_angle=y) for _ in range(4)] for x in (0, 45, 90, 135) for y in (0, 45)}
+        cal = compute_quick_calib_2d(pairs, dark)
+        for deg in (0.0, 22.5, 45.0, 67.5, 90.0):
+            bench.channel_item = f"eve_{deg}"
+            err, light = [], []
+            for _ in range(600):
+                basis, bit = random.choice("+x"), random.randint(0, 1)
+                bob_a = BOB_ANGLE_MAP[basis]
+                got, norm, _blk = decode_bob_2d(med(alice_angle=ALICE_ANGLE_MAP[(basis, bit)], bob_angle=bob_a), bob_a, dark, cal)
+                err.append(got != bit)
+                if bit == 0:
+                    light.append(norm)
+            q, l = eve_expected(deg)
+            self.assertAlmostEqual(q, 100.0 * sum(err) / len(err), delta=7.0)
+            self.assertAlmostEqual(l, 100.0 * sum(light) / len(light), delta=4.0)
+            self.assertEqual(PixelGameWidget._spy_qber_of(deg), q)
+        case = {"code": "RED_EVE_22_5", "title": "goc khéo (~22,5)"}
+        self.assertIs(refine_eve_case(case, {"ok": True, "angle_deg": 22.0}), case)
+        self.assertNotIn("22,5", refine_eve_case(case, {"ok": True, "angle_deg": 45.0})["title"])
+
+    def test_32_two_pc_mode_never_starts_solo(self):
+        """H9 + H12 + M2 + U7: dang chon 2 may thi bao chua noi, khong am tham chay 1 may."""
+        win = self._win()
+        win.btn_link_lan.click()
+        win.port_input.setText(str(_free_port()))
+        win.btn_connect_lan.click()
+        with mock.patch.object(win, "start_solo_sandbox") as solo:
+            win._start_bb84_clicked()
+            win.tabs.setCurrentIndex(2)
+            win.chat_panel.input_edit.setText("alo")
+            win.chat_panel._send_current_text()
+            solo.assert_not_called()
+        self.assertIsNotNone(win.ctrl.net)
+        self.assertEqual(win.chat_panel.input_edit.text(), "alo")
+        self.assertIn("máy Bob", win.chat_panel._last_note)
+        win._set_hw_mode("real")
+        self.assertEqual(win.kpi_l_sub.text(), "Bấm Đo ánh sáng trước")
+        win._set_hw_mode("virtual")
+        self.assertEqual(win.kpi_l_sub.text(), "Máy tự đo khi tạo khóa")
+
+    def test_33_manual_laser_goes_dark(self):
+        """H8: Laser bat tay phai tat khi dong hop thoai hoac dong app."""
+        from hermex.ui.calibration_wizard import CalibrationWizardDialog
+        win = self._win()
+        dlg = CalibrationWizardDialog(win.ctrl, win)
+        win.ctrl.hw_mode, win.ctrl.com_port = "real", "COM99"
+        win.ctrl.manual_laser_on = True
+        with mock.patch("hermex.core.protocol_session.QuickHwTestWorker") as worker:
+            worker.return_value.isRunning.return_value = False
+            dlg.reject()
+            self.assertEqual(worker.call_args[0][:4], ("COM99", "Alice", None, 0))
+        self.assertFalse(win.ctrl.manual_laser_on)
+        win.ctrl.hw_mode, win.ctrl._laser_off_worker = "virtual", None
+        dlg.deleteLater()
+
+    def test_34_chat_plain_text_fonts_and_memory(self):
+        """M3 + M4 + M13 + M14 + U18."""
+        from hermex.ui.theme import scale_inline_qss, set_font_scale_key
+        win = self._win()
+        chat = win.chat_panel
+        win.tabs.setCurrentIndex(2)
+        win.resize(1100, 700)
+        for i in range(30):
+            chat._on_chat_message({"direction": "in", "sender": "Bob", "text": f"<b>tin {i}</b>", "ts": "10:00", "mode": "plain"})
+        _pump_until(lambda: False, 0.2)
+        body = [l for l in chat.feed_host.findChildren(QLabel) if "tin 29" in l.text()][0]
+        self.assertEqual(body.textFormat(), Qt.TextFormat.PlainText)
+        sb = chat.scroll.verticalScrollBar()
+        self.assertGreater(sb.maximum(), 0)
+        self.assertEqual(sb.value(), sb.maximum())
+        try:
+            win._set_font_scale("large")
+            self.assertIn("font-size: 13.2px", chat.key_pill.styleSheet())
+            win._set_font_scale("small")
+            win._set_font_scale("medium")
+            self.assertIn("font-size: 11.5px", chat.key_pill.styleSheet())
+            self.assertEqual(scale_inline_qss(scale_inline_qss("font-size: 10px;")), scale_inline_qss("font-size: 10px;"))
+        finally:
+            set_font_scale_key("medium")
+        # Bat roi tat Gui ma hoa: nut cu phai het mau xanh
+        chat._has_key = True
+        chat._set_mode(True)
+        chat._set_mode(False)
+        self.assertEqual(chat.btn_secure.styleSheet(), "")
+        self.assertNotIn("00e5a8", chat.btn_secure.palette().button().color().name())
+        key = next(iter(win._completed_challenges))
+        win._on_challenge_event(key)
+        win._switch_role("Bob")
+        win._save_current_role_settings()
+        again = MainWindow(settings_path=self.settings)
+        self._open.append(again)
+        self.assertEqual(again.ctrl.role, "Bob")
+        self.assertTrue(again._completed_challenges[key])
+
+        a, b = self._pair()
+        sent = []
+        a.packet_emitted.connect(lambda d, m, _n: sent.append(m["type"]) if "TX" in d else None)
+        for v in range(5, 60):
+            a.sync_virtual_settings("classroom", "clean", laser_pwm=v)
+        self.assertTrue(_pump_until(lambda: b.virtual_cfg.laser_pwm == 59, 3.0))
+        self.assertEqual(sent.count("VIRTUAL_SYNC"), 1)
 
 
 if __name__ == "__main__":

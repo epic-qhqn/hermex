@@ -1,11 +1,119 @@
 """He thong mau sac 2 tong Alice/Bob & giao dien vuong vuc sac net ban goc cua Hermex."""
+import re
 import time
+from typing import Optional
 
-from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer
+from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
-from PyQt6.QtWidgets import QWidget
+from PyQt6.QtWidgets import QApplication, QWidget
 
 ROLE_BG = {"Alice": "#B00E37", "Bob": "#1F2FBF"}
+
+FONT_SCALES = {"small": 0.90, "medium": 1.00, "large": 1.15}
+_ACTIVE_FONT_SCALE_KEY = "medium"
+
+
+def get_font_scale_key() -> str:
+    return _ACTIVE_FONT_SCALE_KEY
+
+
+def get_font_scale() -> float:
+    return FONT_SCALES.get(_ACTIVE_FONT_SCALE_KEY, 1.0)
+
+
+def set_font_scale_key(key: str) -> float:
+    global _ACTIVE_FONT_SCALE_KEY
+    _ACTIVE_FONT_SCALE_KEY = key if key in FONT_SCALES else "medium"
+    return FONT_SCALES[_ACTIVE_FONT_SCALE_KEY]
+
+
+def fs(base_px: float) -> str:
+    """Tra ve chuoi CSS font-size (px) da nhan theo he so co chu nguoi dung chon.
+
+    Kem dau /*b..*/ ghi co goc de rescale_inline_fonts() doi co chu lai nhieu lan khong bi nhan chong."""
+    val = round(float(base_px) * get_font_scale(), 1)
+    return f"{val:g}px/*b{float(base_px):g}*/"
+
+
+_INLINE_FONT_RE = re.compile(r"font-size:\s*([0-9]+(?:\.[0-9]+)?)px(?:/\*b([0-9.]+)\*/)?")
+
+
+def scale_inline_qss(css: str) -> str:
+    """Doi moi font-size px viet cung trong 1 stylesheet rieng theo co chu dang chon."""
+    return _INLINE_FONT_RE.sub(lambda m: "font-size: " + fs(float(m.group(2) or m.group(1))), css)
+
+
+class _InlineFontKeeper(QObject):
+    """Giu dung co chu khi 1 nhan doi mau/doi stylesheet luc dang chay."""
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == QEvent.Type.StyleChange:
+            css = obj.styleSheet()
+            new = scale_inline_qss(css) if "font-size" in css else css
+            if new != css:
+                obj.setStyleSheet(new)
+        return False
+
+
+_FONT_KEEPER: Optional[_InlineFontKeeper] = None
+
+
+def rescale_inline_fonts(root: QWidget) -> None:
+    """Ap co chu nho/vua/lon cho ca cac nhan co font-size viet cung (truoc day chi QSS chung doi theo)."""
+    global _FONT_KEEPER
+    if _FONT_KEEPER is None:
+        _FONT_KEEPER = _InlineFontKeeper()
+    for w in root.findChildren(QWidget):
+        css = w.styleSheet()
+        if "font-size" not in css:
+            continue
+        new = scale_inline_qss(css)
+        if new != css:
+            w.setStyleSheet(new)
+        w.removeEventFilter(_FONT_KEEPER)
+        w.installEventFilter(_FONT_KEEPER)
+
+
+def clear_inline_style(w: QWidget) -> None:
+    """Xoa stylesheet rieng cua 1 nut. Qt khong tu ve lai mau cu khi chi goi setStyleSheet(""), phai polish lai."""
+    if w.styleSheet():
+        w.setStyleSheet("")
+        w.style().unpolish(w)
+        w.style().polish(w)
+        w.update()
+
+
+def fit_to_screen(win: QWidget) -> None:
+    """Thu cua so vua man hinh dang dung (laptop 1366x768, phong to 125-150%) va keo vao trong man hinh."""
+    scr = win.screen() or QApplication.primaryScreen()
+    if scr is None:
+        return
+    area = scr.availableGeometry()
+    max_w, max_h = max(480, area.width() - 8), max(360, area.height() - 40)  # 40 px cho thanh tieu de
+    win.setMinimumSize(min(win.minimumWidth(), max_w), min(win.minimumHeight(), max_h))
+    if win.width() > max_w or win.height() > max_h:
+        win.resize(min(win.width(), max_w), min(win.height(), max_h))
+        win.move(area.x() + (area.width() - win.width()) // 2, area.y() + 32)
+
+
+def fpt(base_pt: float) -> int:
+    """Tra ve co chu QFont (pt) da nhan theo he so co chu nguoi dung chon."""
+    return max(7, int(round(float(base_pt) * get_font_scale())))
+
+
+def build_hermex_qss(scale_key: Optional[str] = None) -> str:
+    """Tra ve HERMEX_SHARP_QSS da scale toan bo font-size px theo he so co chu."""
+    if scale_key is not None:
+        set_font_scale_key(scale_key)
+    factor = get_font_scale()
+    if abs(factor - 1.0) < 0.001:
+        return HERMEX_SHARP_QSS
+
+    def _repl(m: re.Match) -> str:
+        val = float(m.group(1))
+        return f"font-size: {round(val * factor, 1):g}px"
+
+    return re.sub(r"font-size:\s*([0-9]+(?:\.[0-9]+)?)px", _repl, HERMEX_SHARP_QSS)
 
 HERMEX_SHARP_QSS = """
 QMainWindow {
