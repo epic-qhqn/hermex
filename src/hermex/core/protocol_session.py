@@ -11,13 +11,16 @@ from typing import Dict, List, Optional, Tuple
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
-from .latency import LatencyFlowMixin, clamp_timing
+from .app_logger import log_event
+from .latency import LatencyFlowMixin, clamp_timing, servo_move_extra_ms
 from .calibration import (
     ROOT_DIR,
     analyze_environment,
+    bob_physical_angle,
     compute_adaptive_thresholds,
     compute_quick_calib_2d,
     decode_bob_2d,
+    get_bob_mirror,
     get_servo_trim,
     load_calib_2d,
     save_calib_2d,
@@ -38,6 +41,7 @@ from .qkd_engine import (
     PARITY_BLOCK_SIZE,
     KEY_TARGET_BITS,
     PARITY_MAX_PASSES,
+    analyze_obstacle_bursts,
     calculate_qber_and_L,
     classify_channel,
     compute_block_parities,
@@ -158,6 +162,9 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         # Khe nghi giua 2 luot gom khoa van tinh la dang ban
         self._refill_pending: bool = False
         self._session_fill: bool = False
+        self._last_batch_added: int = 0
+        self._zero_gain_streak: int = 0
+        self._resume_pool: List[int] = []
         self._xfer_seq: int = 0
         self._pending_files: Dict[int, str] = {}
 
@@ -165,7 +172,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         self.n_rounds: int = 80
         self.wait_ms: int = DEFAULT_WAIT_MS
         self.n_samples: int = DEFAULT_N_SAMPLES
-        self.laser_pwm: int = int(self.calib_2d.get("laser_pwm", DEFAULT_LASER_PWM)) if self.calib_2d else DEFAULT_LASER_PWM
+        self.laser_pwm: int = DEFAULT_LASER_PWM  # Luon khoi dong o muc an toan 1/255
         self.per_round_dark_diff: bool = True
         self.t_q: float = DEFAULT_T_Q
         self.t_l: float = DEFAULT_T_L
@@ -177,6 +184,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         self.session_key_bits: List[int] = []
         self.key_pool: List[int] = []
         self.key_target_bits: int = KEY_TARGET_BITS
+        self._saved_key_target_bits: Optional[int] = None
         self._pa_seed: str = ""
         self._fill_origin: bool = False
         self._fill_args: Optional[dict] = None
@@ -214,6 +222,8 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         self.bob_blocked: List[int] = []
         self._cur_round_dark_adc: Optional[int] = None
         self._cur_sim_alice_angle: Optional[int] = None
+        self._last_alice_angle: int = 0
+        self._last_bob_angle: int = 0
         self._session_laser_pwm: int = self.laser_pwm
         self._session_dark_diff: bool = False
         self._laser_phase: str = "idle"  # off_for_dark | on_for_light | calib_dark | calib_light | idle
@@ -251,6 +261,10 @@ class HermexSessionController(LatencyFlowMixin, QObject):
     def is_gathering_key(self) -> bool:
         """Dang gom khoa nhieu luot (chua du bit): giao dien khong duoc bao da mo khoa."""
         return bool((self._fill_origin or self._session_fill) and not self.session_key_bits)
+
+    def has_resume_pool(self) -> bool:
+        """Con bit sach tu cac lo XANH truoc do co the giu lai khi bam Tiep tuc."""
+        return bool(self._resume_pool)
 
     def mode_mismatch(self) -> bool:
         """2 may da noi nhung 1 ben Mach that, 1 ben Mo phong. Bao loi bang dung 1 cau o moi noi."""
@@ -393,6 +407,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
     def _on_task_stalled(self):
         if self._active_task not in ("calib", "bb84"):
             return
+        log_event("ERR", f"[{self.role}] Task stalled: task={self._active_task}, peer={self.peer_info.get('role', '?')}", level="ERROR")
         self._fill_origin = False
         self._send_tcp({"type": "TASK_ABORT", "reason": "timeout"})
         self.error_emitted.emit("Máy kia không phản hồi nên đã dừng phiên. Kiểm tra máy kia rồi bấm chạy lại nhé.")
@@ -487,18 +502,22 @@ class HermexSessionController(LatencyFlowMixin, QObject):
 
         saved_item = self.virtual_cfg.channel_item
         steps = [
-            ("dark", 0, 0, "Đo nền tối môi trường..."),
-            ("pair", 0, 0, "Đo góc sáng 0° / 0°..."),
-            ("pair", 90, 0, "Đo góc tối 90° / 0°..."),
-            ("pair", 45, 45, "Đo góc sáng 45° / 45°..."),
-            ("pair", 135, 45, "Đo góc tối 135° / 45°..."),
+            ("dark", 0, 0, "Đo nền tối môi trường (15 mẫu)..."),
+            ("pair", 0, 0, "Lượt 1/2 · Góc sáng 0° / 0°..."),
+            ("pair", 90, 0, "Lượt 1/2 · Góc tối 90° / 0°..."),
+            ("pair", 45, 45, "Lượt 1/2 · Góc sáng 45° / 45°..."),
+            ("pair", 135, 45, "Lượt 1/2 · Góc tối 135° / 45°..."),
+            ("pair", 0, 0, "Lượt 2/2 · Góc sáng 0° / 0°..."),
+            ("pair", 90, 0, "Lượt 2/2 · Góc tối 90° / 0°..."),
+            ("pair", 45, 45, "Lượt 2/2 · Góc sáng 45° / 45°..."),
+            ("pair", 135, 45, "Lượt 2/2 · Góc tối 135° / 45°..."),
         ]
         state = {"idx": 0, "dark": [], "samples": {}}
 
         if self._auto_calib_timer is not None:
             self._auto_calib_timer.stop()
         tm = QTimer(self)
-        tm.setInterval(260)  # Nhip vua phai (~1.6s) de hoc sinh kip nhin ro tung goc do that
+        tm.setInterval(280)  # Nhip ky (~2.5s) de hoc sinh quan sat ro 2 luot do that
         self._auto_calib_timer = tm
 
         def _step_virtual():
@@ -534,11 +553,12 @@ class HermexSessionController(LatencyFlowMixin, QObject):
                 if self.is_connected():
                     self.lan_fx_event.emit("CALIB")
                     self._send_tcp({"type": "CALIB_SYNC", "calib_2d": new_cal})
+                span = float(adaptive.get("span_min", 0.0))
                 self.calib_step_detail.emit(
-                    f"Chốt ngưỡng: Lỗi <= {adaptive['t_q']:.0f}% · Sáng >= {adaptive['t_l'] * 100:.0f}%",
+                    f"Xong: Nền {i_dark:.0f} (SD ±{dark_sd:.1f}) · Chênh {span:.0f} · Lỗi <= {adaptive['t_q']:.0f}% · Sáng >= {adaptive['t_l'] * 100:.0f}%",
                     1.0,
                 )
-                QTimer.singleShot(1400, self._clear_calib_step_detail)
+                QTimer.singleShot(2800, self._clear_calib_step_detail)
                 self.progress_changed.emit(len(steps), len(steps), "Hiệu chuẩn xong!")
                 self.pipeline_step_changed.emit(1, False)
                 cb = self._auto_calib_cb
@@ -553,20 +573,20 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             self.progress_changed.emit(i + 1, len(steps), label)
             if kind == "dark":
                 self.laser_pwm_changed.emit(0)
-                vals = [float(self.virtual_cfg.compute_adc(laser_on=False)) for _ in range(12)]
+                vals = [float(self.virtual_cfg.compute_adc(laser_on=False)) for _ in range(15)]
                 state["dark"] = vals
                 adc_rep = int(round(statistics.median(vals)))
                 self.live_adc_sample.emit(adc_rep)
-                self.calib_step_detail.emit(f"Hiệu chuẩn {i + 1}/5: Nền tối -> {adc_rep} ADC", (i + 1) / 5.0)
+                self.calib_step_detail.emit(f"Hiệu chuẩn {i + 1}/{len(steps)}: Nền tối -> {adc_rep} ADC", (i + 1) / len(steps))
             else:
                 self.laser_pwm_changed.emit(self.laser_pwm)
                 self.angle_updated.emit("Alice", a_deg)
                 self.angle_updated.emit("Bob", b_deg)
-                vals = [float(self.virtual_cfg.compute_adc(alice_angle=a_deg, bob_angle=b_deg, laser_on=True)) for _ in range(4)]
-                state["samples"][(a_deg, b_deg)] = vals
+                vals = [float(self.virtual_cfg.compute_adc(alice_angle=a_deg, bob_angle=b_deg, laser_on=True)) for _ in range(6)]
+                state["samples"].setdefault((a_deg, b_deg), []).extend(vals)
                 adc_rep = int(round(statistics.median(vals)))
                 self.live_adc_sample.emit(adc_rep)
-                self.calib_step_detail.emit(f"Hiệu chuẩn {i + 1}/5: {a_deg}°/{b_deg}° -> {adc_rep} ADC", (i + 1) / 5.0)
+                self.calib_step_detail.emit(f"Hiệu chuẩn {i + 1}/{len(steps)}: {a_deg}°/{b_deg}° -> {adc_rep} ADC", (i + 1) / len(steps))
             state["idx"] += 1
 
         tm.timeout.connect(_step_virtual)
@@ -634,22 +654,39 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         if not ok:
             self.error_emitted.emit("Chưa tắt được Laser. Hãy rút nguồn hộp Alice để an toàn cho mắt.")
 
-    def _revoke_key(self, reason: str):
+    def _restore_key_target(self):
+        if self._saved_key_target_bits is not None:
+            self.key_target_bits = self._saved_key_target_bits
+            self._saved_key_target_bits = None
+
+    def _revoke_key(self, reason: str, preserve_resume: bool = False):
+        if preserve_resume and self.key_pool:
+            self._resume_pool = list(self.key_pool)
+        elif not preserve_resume:
+            self._resume_pool = []
         self.key_pool = []
         self._fill_origin = False
         self._awaiting_confirm = False
+        self._restore_key_target()
         self.key_pool_changed.emit(0, self.key_target_bits)
         self.session_key_bits = []
         self.session_key_fp = ""
         self.key_state_changed.emit(False, 0, "", reason)
 
-    def _drop_key(self, reason: str, keep_pool: bool = False) -> bool:
+    def _drop_key(self, reason: str, keep_pool: bool = False, preserve_resume: bool = False) -> bool:
         """Bo khoa khi mat ket noi, doi vai, doi che do hay tao khoa moi. Im lang neu von chua co khoa.
 
         keep_pool: giu so bit dang gom do (bam Tao khoa lan nua thi gom tiep, khong lam lai tu dau)."""
+        if preserve_resume and self.key_pool:
+            self._resume_pool = list(self.key_pool)
+        elif not keep_pool:
+            self._resume_pool = []
         had = bool(self.session_key_bits or (self.key_pool and not keep_pool))
         if not keep_pool:
             self.key_pool = []
+            self._last_batch_added = 0
+            self._zero_gain_streak = 0
+            self._restore_key_target()
         self._awaiting_confirm = False
         self.session_key_bits = []
         self.session_key_fp = ""
@@ -714,6 +751,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             self._refill_pending = False
             self._clear_bb84_request()
             self._fill_origin = False
+            self._restore_key_target()
             self._finish_task(reason)
         for xid, name in list(self._pending_files.items()):
             self.file_event.emit({"kind": "failed", "xfer_id": xid, "filename": name, "error": "Mất kết nối trước khi máy kia nhận xong."})
@@ -742,6 +780,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         self._send_hello()
 
     def _on_net_error(self, msg: str):
+        log_event("ERR", f"[{self.role}] NET_ERROR: {msg}", level="ERROR")
         self.log_emitted.emit(f"[Mạng] {msg}")
         self._release_net()
         self._after_link_lost("Dừng do lỗi mạng.")
@@ -813,7 +852,14 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             self._finish_task("Thiếu cổng COM.")
             return
         trim = get_servo_trim(self.calib_2d, self.role)
-        self.hw = HardwareSessionWorker(self.com_port, self.role, virtual_cfg=vcfg, servo_trim=trim, parent=self)
+        self.hw = HardwareSessionWorker(
+            self.com_port,
+            self.role,
+            virtual_cfg=vcfg,
+            servo_trim=trim,
+            bob_mirror=get_bob_mirror(self.calib_2d),
+            parent=self,
+        )
         self.hw.board_ready.connect(self._on_hw_ready)
         self.hw.alice_angle_done.connect(self._on_alice_angle_done)
         self.hw.alice_laser_done.connect(self._on_alice_laser_done)
@@ -836,6 +882,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             cb()
 
     def _on_hw_error(self, msg: str):
+        log_event("ERR", f"[{self.role}] HW_ERROR: {msg}", level="ERROR")
         self.log_emitted.emit(f"[Phần cứng] {msg}")
         self._abort_peer("hw")
         self._fill_origin = False
@@ -852,6 +899,8 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         self._full_calib_chain = False
         self._full_calib_cb = None
         self._auto_calib_cb = None
+        self._last_batch_added = 0
+        self._zero_gain_streak = 0
         self._clear_calib_pending()
         if self._active_task == "idle":
             if self._refill_pending or self._bb84_req_pending:
@@ -1082,6 +1131,8 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         t_l: float,
         condition_tag: str = "lan_demo",
         fill: bool = True,
+        resume_pool: bool = False,
+        key_target_override: Optional[int] = None,
         _auto: bool = False,
     ):
         if not self.is_connected():
@@ -1092,14 +1143,20 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             return
         if self.mode_mismatch():
             return
+        if key_target_override is not None:
+            if self._saved_key_target_bits is None:
+                self._saved_key_target_bits = self.key_target_bits
+            self.key_target_bits = max(1, min(512, int(key_target_override)))
         # Lan dau cua 1 dot gom khoa: bo khoa cu + kho bit cu o CA 2 may de khong bao mo khoa som
-        new_key = bool(fill) and not _auto
+        use_resume = bool(resume_pool and self._resume_pool and not _auto)
+        new_key = bool(fill) and not _auto and not use_resume
         if not _auto:
             self._fill_origin = bool(fill)
             self._fill_count = 0
             self._fill_args = dict(
                 n_rounds=int(n_rounds), wait_ms=int(wait_ms), n_samples=int(n_samples),
                 t_q=float(t_q), t_l=float(t_l), condition_tag=condition_tag,
+                key_target_override=key_target_override,
             )
         else:
             self._fill_count += 1
@@ -1116,19 +1173,23 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             self._bb84_req_pending = True
             self.busy_changed.emit(True, "Đang chờ Alice...")
             self._bb84_req_timer.start(6000)
-            self._send_tcp({
+            req = {
                 "type": "BB84_REQUEST",
                 "new_key": new_key,
                 "fill": self._fill_origin,
+                "resume_pool": use_resume,
                 "n_rounds": self.n_rounds,
                 "wait_ms": self.wait_ms,
                 "t_q": self.t_q,
                 "t_l": self.t_l,
                 "condition_tag": self.condition_tag,
-            })
+            }
+            if key_target_override is not None:
+                req["key_target"] = self.key_target_bits
+            self._send_tcp(req)
             return
 
-        self._begin_alice_bb84(new_key=new_key, gather=self._fill_origin)
+        self._begin_alice_bb84(new_key=new_key, gather=self._fill_origin, resume_pool=use_resume)
 
     def _alice_resolved_angle_map(self) -> Dict[Tuple[str, int], int]:
         amap = dict(ALICE_ANGLE_MAP)
@@ -1152,8 +1213,8 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             (amap[("x", 0)], 45),
             (amap[("x", 1)], 45),
         ]
-        self._calib_pairs = base_pairs * 2
-        self._calib_wait_ms = max(250, self.wait_ms)
+        self._calib_pairs = base_pairs * (3 if self.hw_mode == "real" else 2)
+        self._calib_wait_ms = max(320 if self.hw_mode == "real" else 250, self.wait_ms)
         self._calib_map_sent = {f"{k[0]},{k[1]}": v for k, v in amap.items()}
         self._session_laser_pwm = self.laser_pwm
         self.progress_changed.emit(0, len(self._calib_pairs), "Đang chuẩn bị phần cứng hiệu chuẩn...")
@@ -1175,11 +1236,22 @@ class HermexSessionController(LatencyFlowMixin, QObject):
 
         self._ensure_hw_started(_send_init)
 
-    def _begin_alice_bb84(self, new_key: bool = False, gather: bool = False):
+    def _begin_alice_bb84(self, new_key: bool = False, gather: bool = False, resume_pool: bool = False):
         self._reset_run_buffers()
         self._active_task = "bb84"
         self._session_fill = bool(gather)
-        if new_key:
+        did_resume = bool(resume_pool and self._resume_pool)
+        if did_resume:
+            self.key_pool = list(self._resume_pool)
+            self._resume_pool = []
+            self._last_batch_added = 0
+            self._zero_gain_streak = 0
+            new_key = False
+            self.key_pool_changed.emit(len(self.key_pool), self.key_target_bits)
+        elif new_key:
+            self._resume_pool = []
+            self._last_batch_added = 0
+            self._zero_gain_streak = 0
             self._drop_key("Đang tạo khóa mới, khóa cũ đã bỏ.", keep_pool=True)
         self._begin_net_task()
         self.busy_changed.emit(True, f"Tạo khóa BB84 ({self.n_rounds} lượt)")
@@ -1204,6 +1276,10 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             )
             self._session_dark_diff = use_diff
             self._session_laser_pwm = self.laser_pwm
+            if (not use_diff) and self.hw is not None and self.hw.supports_laser_pwm:
+                # Bat Laser ngay truoc luot 0 vi phien hieu chuan truoc do gui STOP\n da tat tia
+                self.hw.enqueue_alice_laser(-1, self.laser_pwm, settle_s=0.20)
+                self.laser_pwm_changed.emit(self.laser_pwm)
             mode_note = f" | Gộp lô ảo {self._session_batch_size}/gói" if use_batch else f" | Trừ hao mạng +{self.compute_effective_net_margin_ms()}ms"
             self.log_emitted.emit(
                 f"[Alice] Khởi chạy BB84 {self.n_rounds} lượt | Q <= {self.t_q:.0f}%, L >= {self.t_l * 100:.0f}% | PWM={self.laser_pwm}{mode_note}..."
@@ -1226,6 +1302,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
                 "batch_size": self._session_batch_size,
                 "new_key": bool(new_key),
                 "fill": bool(gather),
+                "resume_pool": bool(did_resume),
             }
             self.lan_fx_event.emit("BASE")
             self._send_tcp(init_msg)
@@ -1318,14 +1395,16 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             self._clear_bb84_request()
             self._fill_origin = False
             if was_busy:
+                reason = str(msg.get("reason", ""))
                 self._finish_task("[Mạng] Máy kia đã dừng phiên hiện tại.")
-                note = {
-                    "hw": "Mạch ESP32 bên máy kia gặp lỗi nên đã dừng phiên. Kiểm tra cáp USB-C của máy kia nhé.",
-                    "mode": "Hai máy đang lệch chế độ (1 bên Mạch thật, 1 bên Mô phỏng) - hãy chọn cùng chế độ ở Bước 1!",
-                    "few_bits": "Số bit trùng cơ sở quá ít để kiểm tra kênh, hãy tăng số tia rồi chạy lại.",
-                    "timeout": "Máy kia chờ quá lâu nên đã dừng phiên. Bấm chạy lại nhé.",
-                }.get(str(msg.get("reason", "")), "Máy kia đã dừng phiên.")
-                self.error_emitted.emit(note)
+                if reason != "user":
+                    note = {
+                        "hw": "Mạch ESP32 bên máy kia gặp lỗi nên đã dừng phiên. Kiểm tra cáp USB-C của máy kia nhé.",
+                        "mode": "Hai máy đang lệch chế độ (1 bên Mạch thật, 1 bên Mô phỏng) - hãy chọn cùng chế độ ở Bước 1!",
+                        "few_bits": "Số bit trùng cơ sở quá ít để kiểm tra kênh, hãy tăng số tia rồi chạy lại.",
+                        "timeout": "Máy kia chờ quá lâu nên đã dừng phiên. Bấm chạy lại nhé.",
+                    }.get(reason, "Máy kia đã dừng phiên.")
+                    self.error_emitted.emit(note)
             return
 
         if mtype == "CHAT_NACK":
@@ -1434,23 +1513,31 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             if self.hw and self.hw.supports_laser_pwm:
                 self._laser_phase = "calib_dark"
                 self.laser_pwm_changed.emit(0)
-                self.hw.enqueue_alice_laser(0, 0)
+                self.calib_step_detail.emit("Chặng 2/2 · Tắt Laser đo nền tối...", 0.08)
+                self.hw.enqueue_alice_laser(0, 0, settle_s=0.30)
             else:
                 self._alice_start_calib_step(0)
             return
         if self.role == "Bob" and mtype == "CALIB_DARK":
             if self._active_task == "calib" and self.hw:
                 off_ms = int(self.timing.get("laser_off_ms", self.timing["laser_settle_ms"]))
-                wait = max(400, self._calib_wait_ms, off_ms)
-                self.hw.enqueue_bob_move_and_dark(0, 0, wait, n_samples=9)
+                wait = max(550, self._calib_wait_ms, off_ms)
+                self.calib_step_detail.emit("Chặng 2/2 · Đang đo nền tối (Laser tắt)...", 0.08)
+                self.hw.enqueue_bob_move_and_dark(0, 0, wait, n_samples=15)
             return
         if self.role == "Alice" and mtype == "CALIB_DARK_ACK":
             if self._active_task == "calib" and self.hw:
+                self.i_dark_session = float(msg.get("adc_dark", self.i_dark_session))
+                self.dark_sd = float(msg.get("dark_sd", self.dark_sd))
+                self.calib_step_detail.emit(
+                    f"Chặng 2/2 · Nền tối: {int(self.i_dark_session)} ADC (SD ±{self.dark_sd:.1f})",
+                    0.12,
+                )
                 on_ms = int(self.timing.get("laser_on_ms", self.timing["laser_settle_ms"]))
                 self._laser_phase = "calib_light"
                 self.laser_pwm_changed.emit(self._session_laser_pwm)
                 self.hw.enqueue_alice_laser(
-                    0, self._session_laser_pwm, settle_s=on_ms / 1000.0
+                    0, self._session_laser_pwm, settle_s=max(0.25, on_ms / 1000.0)
                 )
             return
         if self.role == "Bob" and mtype == "CALIB_STEP":
@@ -1477,11 +1564,17 @@ class HermexSessionController(LatencyFlowMixin, QObject):
                 self.t_q = float(msg.get("t_q", self.t_q))
                 self.t_l = float(msg.get("t_l", self.t_l))
                 self.condition_tag = str(msg.get("condition_tag", self.condition_tag))
+                if "key_target" in msg:
+                    if self._saved_key_target_bits is None:
+                        self._saved_key_target_bits = self.key_target_bits
+                    self.key_target_bits = max(1, min(512, int(msg["key_target"])))
                 if self.mode_mismatch():
                     self._abort_peer("mode")
                     return
                 self._begin_alice_bb84(
-                    new_key=bool(msg.get("new_key", False)), gather=bool(msg.get("fill", False))
+                    new_key=bool(msg.get("new_key", False)),
+                    gather=bool(msg.get("fill", False)),
+                    resume_pool=bool(msg.get("resume_pool", False)),
                 )
             return
         if self.role == "Bob" and mtype == "SESSION_INIT":
@@ -1561,16 +1654,33 @@ class HermexSessionController(LatencyFlowMixin, QObject):
     # CALIBRATION FLOW
     # ------------------------------------------------------------------
 
+    def _servo_extra_ms(self, prev_angle: int, target_angle: int) -> int:
+        if self.hw_mode != "real":
+            return 0
+        if self.role == "Bob":
+            mirror = get_bob_mirror(self.calib_2d)
+            trim = get_servo_trim(self.calib_2d, "Bob")
+            delta = abs(bob_physical_angle(target_angle, trim, mirror) - bob_physical_angle(prev_angle, trim, mirror))
+        else:
+            delta = abs(int(target_angle) - int(prev_angle))
+        return servo_move_extra_ms(
+            delta,
+            supports_v2=bool(getattr(self.hw, "supports_v2", True)),
+            timing_measured=(self.timing.get("source") == "measured"),
+        )
+
     def _alice_start_calib_step(self, step_idx: int):
         if step_idx >= len(self._calib_pairs):
-            self.log_emitted.emit("[Alice] Đã quét xong 8 bước, chờ Bob tính bảng hiệu chuẩn...")
+            self.log_emitted.emit(f"[Alice] Đã quét xong {len(self._calib_pairs)} bước, chờ Bob tính bảng hiệu chuẩn...")
             return
         if step_idx == 0:
             self.pipeline_step_changed.emit(1, False)
         a_ang, _ = self._calib_pairs[step_idx]
+        extra = self._servo_extra_ms(self._last_alice_angle, a_ang)
+        self._last_alice_angle = int(a_ang)
         self.angle_updated.emit("Alice", a_ang)
         if self.hw:
-            self.hw.enqueue_alice_angle(step_idx, a_ang, settle_s=self.timing["alice_settle_ms"] / 1000.0)
+            self.hw.enqueue_alice_angle(step_idx, a_ang, settle_s=(int(self.timing["alice_settle_ms"]) + extra) / 1000.0)
 
     def _bob_on_calib_init(self, msg: dict):
         self._clear_bb84_request()
@@ -1597,15 +1707,25 @@ class HermexSessionController(LatencyFlowMixin, QObject):
     def _bob_on_calib_step(self, step_idx: int, a_ang: int, b_ang: int):
         if step_idx == 0:
             self.pipeline_step_changed.emit(1, False)
+        extra = self._servo_extra_ms(self._last_bob_angle, b_ang)
+        self._last_bob_angle = int(b_ang)
         self.angle_updated.emit("Bob", b_ang)
         if self.hw:
             sim_a = a_ang if self.hw_mode == "virtual" else None
-            self.hw.enqueue_bob_measure(step_idx, b_ang, self._calib_wait_ms, n_samples=self.n_samples, sim_alice_angle=sim_a)
+            calib_samples = max(7, self.n_samples) if self.hw_mode == "real" else self.n_samples
+            self.hw.enqueue_bob_measure(step_idx, b_ang, self._calib_wait_ms + extra, n_samples=calib_samples, sim_alice_angle=sim_a)
 
     def _alice_on_calib_done(self, msg: dict):
         new_calib = msg.get("calib_2d")
         if isinstance(new_calib, dict):
             self._adopt_timing(new_calib)
+            per_bob = new_calib.get("per_bob_angle") or {}
+            log_event(
+                "CAL",
+                f"[{self.role}] CALIB_DONE i_dark={new_calib.get('i_dark_cal')} sd={new_calib.get('dark_sd_cal')} "
+                f"per_bob={ {k: {fk: v.get(fk) for fk in ('col_span_net','i_ref_net','leakage_pct')} for k, v in per_bob.items() if isinstance(v, dict)} } "
+                f"timing={self.timing}",
+            )
             if self.hw_mode == "real":
                 save_calib_2d(new_calib)
             self.calib_2d = new_calib
@@ -1617,10 +1737,12 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             self.calib_updated.emit(self.calib_2d, analysis)
         self.pipeline_step_changed.emit(5, False)
         if self.env_calibrated:
+            span = float(self.env_calib_info.get("span_min", 0.0))
             self.calib_step_detail.emit(
-                f"Chốt ngưỡng: Lỗi <= {self.t_q:.0f}% · Sáng >= {self.t_l * 100:.0f}%", 1.0
+                f"Xong: Nền {self.i_dark_session:.0f} (SD ±{self.dark_sd:.1f}) · Chênh {span:.0f} · Lỗi <= {self.t_q:.0f}% · Sáng >= {self.t_l * 100:.0f}%",
+                1.0,
             )
-            QTimer.singleShot(1400, self._clear_calib_step_detail)
+            QTimer.singleShot(3000, self._clear_calib_step_detail)
         cb = self._auto_calib_cb
         self._auto_calib_cb = None
         self._finish_task("[Alice] Hoàn tất hiệu chuẩn đồng bộ 2 trạm!")
@@ -1642,9 +1764,18 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         if r_idx == 0:
             self.pipeline_step_changed.emit(1, False)
         ang = self.alice_angles[r_idx]
+        same_angle = r_idx > 0 and int(ang) == int(self._last_alice_angle)
+        extra = 0 if same_angle else self._servo_extra_ms(self._last_alice_angle, ang)
+        self._last_alice_angle = int(ang)
         self.angle_updated.emit("Alice", ang)
         if self.hw:
-            self.hw.enqueue_alice_angle(r_idx, ang, settle_s=self.timing["alice_settle_ms"] / 1000.0)
+            if same_angle:
+                settle_s = 0.02
+            elif self.hw_mode == "real" and not self._session_dark_diff:
+                settle_s = min(0.12, (int(self.timing["alice_settle_ms"]) + extra) / 1000.0)
+            else:
+                settle_s = (int(self.timing["alice_settle_ms"]) + extra) / 1000.0
+            self.hw.enqueue_alice_angle(r_idx, ang, settle_s=settle_s)
 
     def _on_alice_angle_done(self, r_idx: int):
         if r_idx < 0:
@@ -1671,6 +1802,11 @@ class HermexSessionController(LatencyFlowMixin, QObject):
 
     def _on_alice_laser_done(self, r_idx: int, pwm: int):
         if r_idx < 0:
+            return
+        if self._active_task == "latency":
+            cb, self._lat_laser_cb = self._lat_laser_cb, None
+            if cb is not None:
+                cb()
             return
         if self._laser_phase == "calib_dark":
             self._laser_phase = "idle"
@@ -1700,7 +1836,12 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         self._reset_run_buffers()
         self._active_task = "bb84"
         self._session_fill = bool(msg.get("fill", False))
-        if bool(msg.get("new_key", False)):
+        if bool(msg.get("resume_pool", False)) and self._resume_pool:
+            self.key_pool = list(self._resume_pool)
+            self._resume_pool = []
+            self.key_pool_changed.emit(len(self.key_pool), self.key_target_bits)
+        elif bool(msg.get("new_key", False)):
+            self._resume_pool = []
             self._drop_key("Đang tạo khóa mới, khóa cũ đã bỏ.", keep_pool=True)
         self._begin_net_task()
         self._session_sid = str(msg.get("sid", ""))
@@ -1739,29 +1880,53 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         if r_idx == 0:
             self.pipeline_step_changed.emit(1, False)
         ang = self.bob_angles[r_idx]
+        same_angle = r_idx > 0 and int(ang) == int(self._last_bob_angle)
+        extra = 0 if same_angle else self._servo_extra_ms(self._last_bob_angle, ang)
+        self._last_bob_angle = int(ang)
         self._cur_sim_alice_angle = sim_alice_angle if self.hw_mode == "virtual" else None
         self.angle_updated.emit("Bob", ang)
         if not self.hw:
             return
         if dark_first:
             off_ms = int(self.timing.get("laser_off_ms", self.timing["laser_settle_ms"]))
+            if same_angle:
+                dark_wait_ms = off_ms + 120
+            elif self.timing.get("source") == "measured":
+                dark_wait_ms = min(self.wait_ms, max(350, off_ms)) + extra
+            else:
+                dark_wait_ms = max(self.wait_ms, off_ms) + extra
+            dark_samples = min(3, self.n_samples)
             self.laser_pwm_changed.emit(0)
             self.hw.enqueue_bob_move_and_dark(
-                r_idx, ang, max(self.wait_ms, off_ms), n_samples=self.n_samples, sim_alice_angle=self._cur_sim_alice_angle
+                r_idx, ang, dark_wait_ms, n_samples=dark_samples, sim_alice_angle=self._cur_sim_alice_angle
             )
         else:
             self._cur_round_dark_adc = None
+            if self.hw_mode == "real":
+                off_ms = int(self.timing.get("laser_off_ms", self.timing["laser_settle_ms"]))
+                if same_angle:
+                    measure_wait_ms = max(250, min(520, off_ms))
+                elif self.timing.get("source") == "measured":
+                    measure_wait_ms = min(self.wait_ms, 260) + extra
+                else:
+                    measure_wait_ms = self.wait_ms + extra
+            else:
+                measure_wait_ms = 80 if same_angle else (self.wait_ms + extra)
             self.laser_pwm_changed.emit(self._session_laser_pwm)
             self.hw.enqueue_bob_measure(
-                r_idx, ang, self.wait_ms, n_samples=self.n_samples, sim_alice_angle=self._cur_sim_alice_angle
+                r_idx, ang, measure_wait_ms, n_samples=self.n_samples, sim_alice_angle=self._cur_sim_alice_angle
             )
 
     def _on_bob_dark_done(self, r_idx: int, adc_dark: int):
         if self._active_task == "calib":
-            self.dark_sd = self.dark_sd if self.dark_measured else 0.0
-            self.set_dark_baseline(float(adc_dark), self.dark_sd)
+            sd = float(getattr(self.hw, "last_dark_sd", 0.0))
+            self.set_dark_baseline(float(adc_dark), sd)
             self.live_adc_sample.emit(int(adc_dark))
-            self._send_tcp({"type": "CALIB_DARK_ACK", "adc_dark": int(adc_dark)})
+            self.calib_step_detail.emit(
+                f"Chặng 2/2 · Nền tối: {int(adc_dark)} ADC (SD ±{sd:.1f})",
+                0.12,
+            )
+            self._send_tcp({"type": "CALIB_DARK_ACK", "adc_dark": int(adc_dark), "dark_sd": sd})
             return
         self._cur_round_dark_adc = int(adc_dark)
         self._send_tcp({"type": "ROUND_DARK_ACK", "round": r_idx, "adc_dark": self._cur_round_dark_adc})
@@ -1814,10 +1979,12 @@ class HermexSessionController(LatencyFlowMixin, QObject):
                 self.calib_updated.emit(new_calib, analysis)
                 self.lan_fx_event.emit("CALIB")
                 self._send_tcp({"type": "CALIB_DONE", "calib_2d": new_calib})
+                span = float(adaptive.get("span_min", 0.0))
                 self.calib_step_detail.emit(
-                    f"Chốt ngưỡng: Lỗi <= {adaptive['t_q']:.0f}% · Sáng >= {adaptive['t_l'] * 100:.0f}%", 1.0
+                    f"Xong: Nền {self.i_dark_session:.0f} (SD ±{self.dark_sd:.1f}) · Chênh {span:.0f} · Lỗi <= {adaptive['t_q']:.0f}% · Sáng >= {adaptive['t_l'] * 100:.0f}%",
+                    1.0,
                 )
-                QTimer.singleShot(1400, self._clear_calib_step_detail)
+                QTimer.singleShot(3000, self._clear_calib_step_detail)
                 self.pipeline_step_changed.emit(5, False)
                 cb = self._auto_calib_cb
                 self._auto_calib_cb = None
@@ -1998,7 +2165,11 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         alice_sample_bits = [int(b) for b in msg["alice_sample_bits"]]
         blocked_ratio = float(msg.get("blocked_ratio", 0.0))
         self._pa_seed = str(msg.get("pa_seed", ""))
-        self.key_target_bits = max(1, min(512, int(msg.get("key_target", self.key_target_bits))))
+        if "key_target" in msg:
+            incoming_kt = max(1, min(512, int(msg.get("key_target", self.key_target_bits))))
+            if incoming_kt != self.key_target_bits and self._saved_key_target_bits is None:
+                self._saved_key_target_bits = self.key_target_bits
+            self.key_target_bits = incoming_kt
 
         bob_sifted = [self.bob_bits[i] for i in self.matched_indices]
         bob_norm_sifted = [self.bob_norm_l[i] for i in self.matched_indices]
@@ -2015,11 +2186,28 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         mean_l = float(res["mean_L_bit0"])
         self.bob_remaining = list(res["bob_remaining"])  # type: ignore[arg-type]
 
+        obstacle_burst = analyze_obstacle_bursts(
+            self.bob_norm_l,
+            alice_sample_bits,
+            [bob_sifted[i] for i in self.sample_indices],
+            [bob_norm_sifted[i] for i in self.sample_indices],
+            self.matched_indices,
+            self.sample_indices,
+            t_q=self.t_q,
+            t_l=self.t_l,
+            t_block_l=self.t_block_l,
+            bob_bases_all=self.bob_bases,
+        )
+
         status, status_vi = classify_channel(
             qber, mean_l, blocked_ratio, t_q=self.t_q, t_l=self.t_l,
             t_block_ratio=self.t_block_ratio, t_block_l=self.t_block_l,
+            obstacle_burst=obstacle_burst,
         )
-        case = identify_channel_case(status, qber, mean_l, blocked_ratio, self.t_q, self.t_l, self.i_dark_session, self.calib_2d)
+        case = identify_channel_case(
+            status, qber, mean_l, blocked_ratio, self.t_q, self.t_l,
+            self.i_dark_session, self.calib_2d, obstacle_burst=obstacle_burst,
+        )
         self.last_channel_status = status
 
         # Uoc luong goc kinh Eve tu mau bit 0 theo co so + va x (chi dung mau cong khai)
@@ -2042,6 +2230,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             "qber": qber,
             "mean_l": mean_l,
             "blocked_ratio": blocked_ratio,
+            "obstacle_burst": obstacle_burst,
             "n_rounds": self.n_rounds,
             "n_sifted": len(bob_sifted),
             "n_sample": len(self.sample_indices),
@@ -2053,6 +2242,12 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             **case,
         }
         self.last_session_summary = summary
+        log_event(
+            "BB84",
+            f"[Bob] CHANNEL_CHECK status={status} qber={qber:.2f}% mean_l={mean_l:.4f} "
+            f"blocked={blocked_ratio:.4f} sifted={len(bob_sifted)} sample={len(self.sample_indices)} "
+            f"rem={len(self.bob_remaining)} burst={obstacle_burst} eve_est={eve_est}",
+        )
         self.channel_result.emit(summary)
 
         self._send_tcp({
@@ -2062,6 +2257,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             "qber": qber,
             "mean_l": mean_l,
             "blocked_ratio": blocked_ratio,
+            "obstacle_burst": obstacle_burst,
             "n_sifted": len(bob_sifted),
             "n_remaining": len(self.bob_remaining),
             "eve_estimate": eve_est,
@@ -2070,7 +2266,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
 
         if status == "RED":
             self.pipeline_step_changed.emit(2, True)
-            self._revoke_key("Phát hiện bất thường phân cực (Eve) - Đèn Đỏ!")
+            self._revoke_key("Phát hiện bất thường phân cực (Eve) - Đèn Đỏ!", preserve_resume=self._session_fill)
             if case["code"] == "RED_EVE_22_5":
                 self.challenge_event.emit("red_eve_22_5")
             else:
@@ -2080,7 +2276,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             self.pipeline_step_changed.emit(2, True)
             self.challenge_event.emit("yellow_obstacle")
             self._fill_origin = False
-            self._drop_key("Tia bị che nên chưa tạo được khóa.")
+            self._drop_key("Tia bị che nên chưa tạo được khóa.", preserve_resume=self._session_fill)
             self._finish_task(f"[Bob] {case['title']} -> Tạm dừng phiên.")
         else:
             self.log_emitted.emit(
@@ -2092,7 +2288,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         qber = float(msg["qber"])
         mean_l = float(msg["mean_l"])
         blocked_ratio = float(msg.get("blocked_ratio", 0.0))
-        case = dict(msg.get("case") or identify_channel_case(status, qber, mean_l, blocked_ratio, self.t_q, self.t_l, self.i_dark_session, self.calib_2d))
+        case = dict(msg.get("case") or identify_channel_case(status, qber, mean_l, blocked_ratio, self.t_q, self.t_l, self.i_dark_session, self.calib_2d, obstacle_burst=msg.get("obstacle_burst")))
         self.last_channel_status = status
 
         summary = {
@@ -2101,6 +2297,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             "qber": qber,
             "mean_l": mean_l,
             "blocked_ratio": blocked_ratio,
+            "obstacle_burst": msg.get("obstacle_burst"),
             "n_rounds": self.n_rounds,
             "n_sifted": int(msg.get("n_sifted", len(self.matched_indices))),
             "n_remaining": len(self.alice_remaining),
@@ -2111,11 +2308,17 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             **case,
         }
         self.last_session_summary = summary
+        log_event(
+            "BB84",
+            f"[Alice] CHANNEL_CHECK status={status} qber={qber:.2f}% mean_l={mean_l:.4f} "
+            f"blocked={blocked_ratio:.4f} sifted={summary['n_sifted']} rem={summary['n_remaining']} "
+            f"burst={summary['obstacle_burst']} eve_est={summary['eve_estimate']}",
+        )
         self.channel_result.emit(summary)
 
         if status == "RED":
             self.pipeline_step_changed.emit(2, True)
-            self._revoke_key("Phát hiện bất thường phân cực (Eve) - Đèn Đỏ!")
+            self._revoke_key("Phát hiện bất thường phân cực (Eve) - Đèn Đỏ!", preserve_resume=self._session_fill)
             if case["code"] == "RED_EVE_22_5":
                 self.challenge_event.emit("red_eve_22_5")
             else:
@@ -2126,7 +2329,7 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             self.pipeline_step_changed.emit(2, True)
             self.challenge_event.emit("yellow_obstacle")
             self._fill_origin = False
-            self._drop_key("Tia bị che nên chưa tạo được khóa.")
+            self._drop_key("Tia bị che nên chưa tạo được khóa.", preserve_resume=self._session_fill)
             self._finish_task(f"[Alice] {case['title']} -> Tạm dừng.")
             return
 
@@ -2209,6 +2412,11 @@ class HermexSessionController(LatencyFlowMixin, QObject):
         """Khuech dai rieng tu 1 luot roi gop vao kho khoa. Tra ve (kho da du?, the xac nhan)."""
         qber = float((self.last_session_summary or {}).get("qber", 0.0))
         k = secure_key_length(len(remaining), int(leaked), qber)
+        self._last_batch_added = int(k)
+        if k > 0:
+            self._zero_gain_streak = 0
+        else:
+            self._zero_gain_streak += 1
         if k > 0 and self._pa_seed:
             self.key_pool.extend(privacy_amplify(remaining, k, self._pa_seed))
         self.log_emitted.emit(
@@ -2223,7 +2431,9 @@ class HermexSessionController(LatencyFlowMixin, QObject):
     def _activate_pool(self, who: str):
         bits = list(self.key_pool)
         self.key_pool = []
+        self._resume_pool = []
         self._fill_origin = False
+        self._restore_key_target()
         self.key_pool_changed.emit(0, self.key_target_bits)
         self._activate_key(bits, f"Khóa AES-256 sẵn sàng ({len(bits)} bit sau khuếch đại riêng tư)")
         self.pipeline_step_changed.emit(5, False)
@@ -2243,11 +2453,21 @@ class HermexSessionController(LatencyFlowMixin, QObject):
             f"{who} Đã gom {len(self.key_pool)}/{self.key_target_bits} bit khóa. Chạy thêm lượt để đủ."
         )
         max_fill = MAX_FILL_REAL if self.hw_mode == "real" else MAX_FILL_VIRTUAL
+        if self._fill_origin and self._fill_args and self._last_batch_added <= 0 and (
+            self._zero_gain_streak >= 2 or self.n_rounds < 64
+        ):
+            self._fill_origin = False
+            self.error_emitted.emit(
+                f"Lượt vừa rồi ({self.n_rounds} tia) không dư bit khóa an toàn nào (0 bit) sau khi trừ Parity và khuếch đại riêng tư. "
+                "Hãy tăng 'Tia' lên >= 80 (tốt nhất 120) hoặc giảm mục tiêu 'Khóa' rồi bấm Tạo khóa lại."
+            )
         if self._fill_origin and self._fill_args and self._fill_count >= max_fill:
             self._fill_origin = False
             self.error_emitted.emit(
                 f"Mới gom được {len(self.key_pool)}/{self.key_target_bits} bit khóa. Bấm Tạo khóa để gom tiếp phần còn lại."
             )
+        if not self._fill_origin:
+            self._restore_key_target()
         if self._fill_origin and self._fill_args and self.last_channel_status == "GREEN":
             delay_ms = 260 if self.hw_mode == "virtual" else 600
             # Van tinh la dang ban trong khe nghi: nut Dung dung duoc, khong ai chen phien moi vao giua

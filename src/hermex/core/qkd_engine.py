@@ -16,6 +16,7 @@ BOB_ANGLE_MAP = {"+": 0, "x": 45}
 DEFAULT_WAIT_MS = 300
 DEFAULT_N_SAMPLES = 5
 DEFAULT_LASER_PWM = 5
+LASER_PWM_WARN_THRESHOLD = 5
 DEFAULT_T_Q = 15.0
 DEFAULT_T_L = 0.78
 DEFAULT_T_BLOCK = 0.24
@@ -27,13 +28,15 @@ PA_MARGIN_BITS = 8
 
 
 def pwm_to_visual_brightness(pwm: int) -> float:
-    """Anh xa PWM 0..255 sang do sang 0..1 (PWM 0 -> 0%, PWM 5 -> 50%, PWM 255 -> 100%)."""
+    """Anh xa PWM 0..255 sang do sang 0..1 (PWM 0 -> 0%, 1 -> 50%, 5 -> 75%, 255 -> 100%)."""
     val = max(0, min(255, int(pwm)))
     if val <= 0:
         return 0.0
+    if val == 1:
+        return 0.50
     if val <= 5:
-        return 0.10 + 0.40 * ((val - 1) / 4.0)
-    return 0.50 + 0.50 * ((val - 5) / 250.0)
+        return 0.50 + 0.25 * ((val - 1) / 4.0)
+    return 0.75 + 0.25 * (math.log1p(val - 5) / math.log1p(250))
 
 CONDITION_PRESETS = [
     ("Demo LAN thuyết trình", "lan_demo"),
@@ -167,6 +170,159 @@ def calculate_qber_and_L(
     }
 
 
+def analyze_obstacle_bursts(
+    bob_norm_l_all: Sequence[float],
+    alice_sample_bits: Sequence[int],
+    bob_sample_bits: Sequence[int],
+    bob_sample_norm_l: Sequence[float],
+    matched_indices: Sequence[int],
+    sample_indices: Sequence[int],
+    t_q: float = DEFAULT_T_Q,
+    t_l: float = DEFAULT_T_L,
+    t_block_l: float = DEFAULT_T_BLOCK,
+    bob_bases_all: Optional[Sequence[str]] = None,
+) -> Dict[str, object]:
+    """Phat hien vat can che tay ngan / ngat quang (ke ca 3-5s roi bo ra).
+
+    Nguyen ly vat ly: khi tay chan ngang, CA luot lech co so (khong nam trong
+    matched_indices, binh thuong ~50% sang) lan luot cung co so deu tut ve toi han
+    (<= t_deep) lien tiep nhau. Trong khi kinh Eve 22,5 deg co muc toi nhe hon va
+    kinh phan cuc 0/45/90 deg thuong tac dong lech theo mot co so nhat dinh.
+    Dong thoi cac mau NGOAI doan che van phai sach (QBER <= t_q, L >= t_l - 0.04).
+    """
+    n_all = len(bob_norm_l_all)
+    if n_all == 0:
+        return {
+            "is_obstacle_burst": False,
+            "strong_burst": False,
+            "unblocked_clean": False,
+            "burst_rounds": 0,
+            "max_dark_run": 0,
+            "unmatched_burst_dark": 0,
+            "burst_ratio": 0.0,
+            "bit0_blocked": 0,
+            "clean_qber": 0.0,
+            "clean_mean_l": 0.0,
+        }
+
+    t_burst = min(0.06, max(0.035, float(t_block_l) * 0.25))
+    t_black = min(0.032, max(0.02, float(t_block_l) * 0.13))
+    matched_set = set(int(i) for i in matched_indices)
+
+    def _scan_runs(thr: float):
+        in_run = [False] * n_all
+        total_rounds = 0
+        max_run = 0
+        u_dark_total = 0
+        bases_seen: set = set()
+        i = 0
+        while i < n_all:
+            if float(bob_norm_l_all[i]) <= thr:
+                s = i
+                while i < n_all and float(bob_norm_l_all[i]) <= thr:
+                    i += 1
+                e = i - 1
+                run_len = e - s + 1
+                if run_len >= 3:
+                    u_dark = sum(
+                        1
+                        for r in range(s, e + 1)
+                        if r not in matched_set and float(bob_norm_l_all[r]) <= thr
+                    )
+                    if u_dark >= 1 or run_len >= 5:
+                        for r in range(s, e + 1):
+                            in_run[r] = True
+                            if bob_bases_all is not None and r < len(bob_bases_all):
+                                bases_seen.add(str(bob_bases_all[r]))
+                        total_rounds += run_len
+                        u_dark_total += u_dark
+                        if run_len > max_run:
+                            max_run = run_len
+            else:
+                i += 1
+        return in_run, total_rounds, max_run, u_dark_total, bases_seen
+
+    in_burst, burst_rounds, max_dark_run, unmatched_burst_dark, burst_bases = _scan_runs(t_burst)
+    _in_blk, black_rounds, max_black_run, unmatched_black_dark, black_bases = _scan_runs(t_black)
+
+    clean_samples: List[Tuple[int, int, float]] = []
+    clean_b0_bases: set = set()
+    blk_b0_bases: set = set()
+    bit0_blocked = 0
+
+    for s_idx, a_b, b_b, l_val in zip(
+        sample_indices, alice_sample_bits, bob_sample_bits, bob_sample_norm_l
+    ):
+        si = int(s_idx)
+        r_idx = int(matched_indices[si]) if 0 <= si < len(matched_indices) else -1
+        ab = int(a_b)
+        bb = int(b_b)
+        lv = float(l_val)
+        is_blk = (0 <= r_idx < n_all and in_burst[r_idx]) or (ab == 0 and lv <= t_burst)
+        base_r = (
+            str(bob_bases_all[r_idx])
+            if (bob_bases_all is not None and 0 <= r_idx < len(bob_bases_all))
+            else None
+        )
+        if is_blk:
+            if ab == 0:
+                bit0_blocked += 1
+                if base_r is not None:
+                    blk_b0_bases.add(base_r)
+        else:
+            clean_samples.append((ab, bb, lv))
+            if ab == 0 and base_r is not None:
+                clean_b0_bases.add(base_r)
+
+    clean_bit0_ls = [lv for ab, _bb, lv in clean_samples if ab == 0]
+    if not clean_samples or not clean_bit0_ls:
+        clean_qber = 0.0
+        clean_mean_l = 0.0
+        unblocked_clean = False
+    else:
+        clean_qber = 100.0 * sum(1 for ab, bb, _ in clean_samples if ab != bb) / len(clean_samples)
+        clean_mean_l = statistics.mean(clean_bit0_ls)
+        unblocked_clean = (clean_qber <= float(t_q)) and (clean_mean_l >= float(t_l) - 0.04)
+
+    polarizer_bias = (
+        bob_bases_all is not None
+        and len(clean_bit0_ls) >= 1
+        and bit0_blocked >= 1
+        and len(clean_b0_bases) == 1
+        and len(blk_b0_bases) == 1
+        and clean_b0_bases.isdisjoint(blk_b0_bases)
+        and len(burst_bases) < 2
+    )
+
+    is_obstacle_burst = (
+        (not polarizer_bias)
+        and (burst_rounds >= 3)
+        and (unmatched_burst_dark >= 1 or max_dark_run >= 5)
+    )
+    strong_burst = (
+        (not polarizer_bias)
+        and (max_black_run >= 5)
+        and (black_rounds >= 5)
+        and (unmatched_black_dark >= 2)
+        and (bob_bases_all is None or len(black_bases) >= 2 or max_black_run >= 7)
+    )
+    out_burst_rounds = max(burst_rounds, black_rounds) if strong_burst else burst_rounds
+    return {
+        "is_obstacle_burst": is_obstacle_burst,
+        "strong_burst": strong_burst,
+        "unblocked_clean": unblocked_clean,
+        "burst_rounds": out_burst_rounds,
+        "max_dark_run": max_dark_run,
+        "unmatched_burst_dark": unmatched_burst_dark,
+        "black_burst_rounds": black_rounds,
+        "max_black_run": max_black_run,
+        "burst_ratio": round(out_burst_rounds / max(1, n_all), 4),
+        "bit0_blocked": bit0_blocked,
+        "clean_qber": round(clean_qber, 2),
+        "clean_mean_l": round(clean_mean_l, 4),
+    }
+
+
 def classify_channel(
     qber_percent: float,
     mean_l_bit0: float,
@@ -175,10 +331,23 @@ def classify_channel(
     t_l: float = DEFAULT_T_L,
     t_block_ratio: float = DEFAULT_T_BLOCK_RATIO,
     t_block_l: float = DEFAULT_T_BLOCK,
+    obstacle_burst: Optional[Dict[str, object]] = None,
 ) -> Tuple[str, str]:
     """Phan loai 3 trang thai: YELLOW (vat can), RED (bat thuong/Eve), GREEN (an toan)."""
-    if (blocked_ratio_all >= t_block_ratio and mean_l_bit0 < 0.40) or mean_l_bit0 < t_block_l:
+    if mean_l_bit0 < t_block_l:
         return "YELLOW", "VÀNG - Có vật che ngang tia sáng"
+    if blocked_ratio_all >= t_block_ratio and mean_l_bit0 < 0.40:
+        if obstacle_burst is None or bool(obstacle_burst.get("unblocked_clean")):
+            return "YELLOW", "VÀNG - Có vật che ngang tia sáng"
+    if obstacle_burst:
+        unblocked_clean = bool(obstacle_burst.get("unblocked_clean"))
+        is_burst = bool(obstacle_burst.get("is_obstacle_burst"))
+        strong_burst = bool(obstacle_burst.get("strong_burst"))
+        bit0_blk = int(obstacle_burst.get("bit0_blocked") or 0)
+        if is_burst and unblocked_clean and (qber_percent > t_q or mean_l_bit0 < t_l) and (bit0_blk >= 1 or strong_burst):
+            return "YELLOW", "VÀNG - Có vật che ngang tia sáng (ngắt quãng)"
+        if strong_burst and unblocked_clean:
+            return "YELLOW", "VÀNG - Có vật che ngang tia sáng"
     if qber_percent > t_q or mean_l_bit0 < t_l:
         return "RED", "ĐỎ - Nghi có người nghe lén · Đã hủy khóa"
     return "GREEN", "XANH - Đường truyền sạch · Đã có khóa"
@@ -193,6 +362,7 @@ def identify_channel_case(
     t_l: float,
     i_dark_session: Optional[float] = None,
     calib: Optional[dict] = None,
+    obstacle_burst: Optional[Dict[str, object]] = None,
 ) -> Dict[str, str]:
     """Phan tich nguyen nhan tu nhien, de hieu cho hoc sinh va nguoi moi dung."""
     if status == "GREEN":
@@ -208,6 +378,16 @@ def identify_channel_case(
             "hint": "Lỗi đọc bit thấp và tia sáng rõ. Đã tạo xong khóa, bạn có thể sang tab Nhắn tin thử gửi tin mật.",
         }
     if status == "YELLOW":
+        burst_n = int((obstacle_burst or {}).get("burst_rounds") or 0)
+        if burst_n > 0 and mean_l >= 0.35:
+            return {
+                "code": "YELLOW_OBSTACLE",
+                "title": "VÀNG - Có vật che tia ngắt quãng",
+                "hint": (
+                    f"Phát hiện {burst_n} lượt tia mất hẳn ánh sáng liên tiếp (còn lúc bỏ tay ra tia vẫn sạch). "
+                    "Đây là vật cản, không phải Eve - bỏ vật cản ra rồi bấm Tiếp tục."
+                ),
+            }
         return {
             "code": "YELLOW_OBSTACLE",
             "title": "VÀNG - Tia sáng bị che ngang",

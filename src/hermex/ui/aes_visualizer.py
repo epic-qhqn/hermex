@@ -32,25 +32,33 @@ class _AesStageCanvas(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumHeight(148)
-        self.setMaximumHeight(168)
+        self.setMinimumHeight(132)
+        self.setMaximumHeight(148)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
-        self._mode: str = "idle"      # idle | plain | secure | file
+        self._mode: str = "idle"      # idle | plain | secure | file | keygen | blocked
         self._plain_text: str = ""
         self._cipher_hex: str = ""
         self._key_fp: str = ""
         self._key_bits_preview: str = ""
+        self._keygen_text: str = ""
+        self._keygen_frac: float = 0.0
+        self._blocked_status: str = "RED"
+        self._blocked_reason: str = ""
         self._orig_pix: Optional[QPixmap] = None
         self._noise_pix: Optional[QPixmap] = None
         self._phase: float = 0.0      # 0..1 hoat anh bay qua 3 chang
-        self._anim_tick: int = 0
+        self._anim_t: float = 0.0
+        self._idle_repaint_acc: float = 0.0
         self._last_t: float = time.perf_counter()
         self._eve_msg: str = "Chờ tín hiệu đi qua Wi-Fi..."
 
         self._timer = QTimer(self)
-        self._timer.setInterval(33)
+        self._timer.setInterval(16)
         self._timer.timeout.connect(self._step)
+
+    def set_fps_mode(self, low_power: bool):
+        self._timer.setInterval(33 if low_power else 16)
 
     def showEvent(self, ev):
         super().showEvent(ev)
@@ -70,10 +78,11 @@ class _AesStageCanvas(QWidget):
     def show_text_transfer(self, text: str, secure: bool, wire_preview: str, key_fp: str = ""):
         self._mode = "secure" if secure else "plain"
         self._plain_text = text[:42]
-        self._cipher_hex = wire_preview[:48]
+        clean_wire = wire_preview.split(": ", 1)[1].strip().upper() if (secure and ": " in wire_preview) else wire_preview
+        self._cipher_hex = clean_wire[:48]
         self._orig_pix = None
         if secure:
-            self._noise_pix = ciphertext_to_noise_pixmap(wire_preview.encode("utf-8", "replace"), 96, 48)
+            self._noise_pix = ciphertext_to_noise_pixmap(clean_wire.encode("utf-8", "replace"), 96, 48)
             self._key_fp = key_fp or self._key_fp
             self._eve_msg = "Toàn mã rối AES-256, chịu thua!"
         else:
@@ -91,22 +100,46 @@ class _AesStageCanvas(QWidget):
         if img_path and os.path.isfile(img_path):
             pm = QPixmap(img_path)
             if not pm.isNull():
-                self._orig_pix = pm.scaled(92, 54, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.FastTransformation)
-        self._noise_pix = ciphertext_to_noise_pixmap((cipher_preview + filename).encode("utf-8", "replace"), 92, 54)
+                self._orig_pix = pm.scaled(76, 36, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.FastTransformation)
+        self._noise_pix = ciphertext_to_noise_pixmap((cipher_preview + filename).encode("utf-8", "replace"), 76, 36)
         self._eve_msg = "Chỉ thấy ảnh nhiễu tuyết pixel!"
         self._phase = 0.0
+        self.update()
+
+    def show_keygen_progress(self, step_text: str, frac: float):
+        self._mode = "keygen"
+        self._keygen_text = str(step_text or "Đang bắn tia tạo khóa BB84...")
+        self._keygen_frac = max(0.0, min(1.0, float(frac)))
+        self._eve_msg = "Đang rình xem tia sáng tạo khóa..."
+        self._phase = 0.0
+        self.update()
+
+    def show_blocked_send(self, status: str, reason: str):
+        self._mode = "blocked"
+        self._blocked_status = str(status or "RED").upper()
+        self._blocked_reason = str(reason or "Kênh không an toàn, đã giữ tin nhắn lại.")
+        self._eve_msg = (
+            "Bị phát hiện! Tin nhắn đã bị giữ lại!"
+            if self._blocked_status == "RED"
+            else "Tia bị che, chưa gửi tin!"
+        )
+        self._phase = 1.0
         self.update()
 
     def _step(self):
         now = time.perf_counter()
         dt = min(0.05, max(0.005, now - self._last_t))
         self._last_t = now
-        self._anim_tick = (self._anim_tick + 1) % 60
+        self._anim_t += dt
         if self._phase < 1.0:
             self._phase = min(1.0, self._phase + 0.95 * dt)
+            self._idle_repaint_acc = 0.0
             self.update()
-        elif self._anim_tick % 12 == 0:
-            self.update()
+        else:
+            self._idle_repaint_acc += dt
+            if self._idle_repaint_acc >= 0.4:
+                self._idle_repaint_acc = 0.0
+                self.update()
 
     def _scrambled_display(self) -> str:
         if self._phase >= 0.85:
@@ -124,6 +157,79 @@ class _AesStageCanvas(QWidget):
         p.fillRect(self.rect(), QColor("#070B2A"))
         p.setPen(QPen(QColor("#2E3BA8"), 2.0))
         p.drawRect(QRectF(1.0, 1.0, w - 2.0, h - 2.0))
+
+        # Che do dac biet: dang tao khoa BB84 tuc thi hoac chan gui khi co Eve / vat can
+        if self._mode in ("keygen", "blocked"):
+            eve_y = int(h - 34)
+            box_r = QRectF(14.0, 10.0, w - 28.0, h - 50.0)
+            if self._mode == "keygen":
+                p.fillRect(box_r, QColor("#0E154A"))
+                p.setPen(QPen(QColor("#00E5A8"), 2.0))
+                p.drawRect(box_r)
+                p.setFont(QFont("JetBrains Mono", 9, QFont.Weight.ExtraBold))
+                p.setPen(QColor("#FFD43B"))
+                p.drawText(
+                    QRectF(box_r.x() + 10, box_r.y() + 6, box_r.width() - 20, 20),
+                    Qt.AlignmentFlag.AlignCenter,
+                    "BẮN TIA LƯỢNG TỬ  ->  SÀNG LỌC  ->  TẠO KHÓA AES-256",
+                )
+                p.setFont(QFont("Be Vietnam Pro", 9, QFont.Weight.Bold))
+                p.setPen(QColor("#FFFFFF"))
+                p.drawText(
+                    QRectF(box_r.x() + 12, box_r.y() + 28, box_r.width() - 24, 20),
+                    Qt.AlignmentFlag.AlignCenter,
+                    self._keygen_text,
+                )
+                bar_r = QRectF(box_r.x() + 24, box_r.bottom() - 24, box_r.width() - 48, 14)
+                p.fillRect(bar_r, QColor("#050820"))
+                p.fillRect(
+                    QRectF(bar_r.x(), bar_r.y(), bar_r.width() * self._keygen_frac, bar_r.height()),
+                    QColor("#00E5A8"),
+                )
+                p.setPen(QPen(QColor("#FFD43B"), 1.5))
+                p.drawRect(bar_r)
+                eve_frame = "eve_0" if int(self._anim_t * 2.5) % 2 == 0 else "eve_1"
+                eve_col = QColor("#9AA6E0")
+            else:
+                is_red = (self._blocked_status == "RED")
+                accent = "#FF2E55" if is_red else "#FFD43B"
+                bg_b = "#2A0A1B" if is_red else "#2A2107"
+                p.fillRect(box_r, QColor(bg_b))
+                p.setPen(QPen(QColor(accent), 2.5))
+                p.drawRect(box_r)
+                spr_name = "alarm" if is_red else "brick"
+                p.drawPixmap(int(box_r.x() + 16), int(box_r.y() + (box_r.height() - 32) * 0.5), get_sprite(spr_name, scale=2))
+                p.setFont(QFont("Be Vietnam Pro", 11, QFont.Weight.ExtraBold))
+                p.setPen(QColor(accent))
+                title_b = (
+                    "ĐÃ CHẶN GỬI TIN - PHÁT HIỆN EVE!"
+                    if is_red
+                    else "CHƯA GỬI TIN - TIA BỊ CHE NGANG!"
+                )
+                p.drawText(
+                    QRectF(box_r.x() + 58, box_r.y() + 8, box_r.width() - 72, 26),
+                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                    title_b,
+                )
+                p.setFont(QFont("Be Vietnam Pro", 9, QFont.Weight.Bold))
+                p.setPen(QColor("#FFFFFF"))
+                p.drawText(
+                    QRectF(box_r.x() + 58, box_r.y() + 34, box_r.width() - 72, box_r.height() - 40),
+                    Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap,
+                    self._blocked_reason,
+                )
+                eve_frame = "eve_busted" if is_red else "eve_0"
+                eve_col = QColor(accent)
+            p.drawPixmap(int(18), eve_y, get_sprite(eve_frame, scale=2))
+            p.setFont(QFont("Be Vietnam Pro", 8, QFont.Weight.Bold))
+            p.setPen(eve_col)
+            p.drawText(
+                QRectF(56.0, eve_y + 2.0, w - 68.0, 28.0),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                f"Eve trên Wi-Fi: {self._eve_msg}",
+            )
+            p.end()
+            return
 
         # 3 o chang: Trai (Ban goc) -> Giua (Ma hoa AES tren Wi-Fi) -> Phai (Giai ma)
         pad = 10.0
@@ -174,10 +280,10 @@ class _AesStageCanvas(QWidget):
             p.drawText(QRectF(c1.x(), y0 + 66, c1.width(), 24), Qt.AlignmentFlag.AlignCenter, "Gửi 1 tin hoặc ảnh để xem")
         elif self._orig_pix is not None:
             px = int(x1 + (box_w - self._orig_pix.width()) * 0.5)
-            p.drawPixmap(px, int(y0 + 25), self._orig_pix)
+            p.drawPixmap(px, int(y0 + 23), self._orig_pix)
             p.setPen(QColor("#080B33"))
             p.setFont(QFont("Be Vietnam Pro", 8, QFont.Weight.Bold))
-            p.drawText(QRectF(c1.x(), y0 + box_h - 20, c1.width(), 18), Qt.AlignmentFlag.AlignCenter, self._plain_text)
+            p.drawText(QRectF(c1.x(), y0 + box_h - 19, c1.width(), 17), Qt.AlignmentFlag.AlignCenter, self._plain_text)
         else:
             p.setPen(QColor("#080B33"))
             p.setFont(QFont("Be Vietnam Pro", 9, QFont.Weight.Bold))
@@ -197,7 +303,7 @@ class _AesStageCanvas(QWidget):
             p.drawText(c2, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, f"LỘ NGUYÊN VĂN:\n\"{self._plain_text}\"")
         elif self._mode == "file" and self._noise_pix is not None:
             px = int(x2 + (box_w - self._noise_pix.width()) * 0.5)
-            p.drawPixmap(px, int(y0 + 25), self._noise_pix)
+            p.drawPixmap(px, int(y0 + 23), self._noise_pix)
             p.setPen(QColor("#00E5A8"))
             p.setFont(QFont("JetBrains Mono", 7, QFont.Weight.Bold))
             p.drawText(QRectF(c2.x(), y0 + box_h - 19, c2.width(), 17), Qt.AlignmentFlag.AlignCenter, f"NHIỄU AES #{self._key_fp}")
@@ -220,7 +326,7 @@ class _AesStageCanvas(QWidget):
             p.drawText(QRectF(c3.x(), y0 + 66, c3.width(), 24), Qt.AlignmentFlag.AlignCenter, "Mở khóa bằng tia sáng")
         elif self._orig_pix is not None:
             px = int(x3 + (box_w - self._orig_pix.width()) * 0.5)
-            py = int(y0 + 25)
+            py = int(y0 + 23)
             pw, ph = self._orig_pix.width(), self._orig_pix.height()
             # Hieu ung quet lat tu anh nhieu tuyet -> anh goc (Reveal Wipe)
             reveal = max(0.0, min(1.0, (self._phase - 0.35) / 0.55))
@@ -233,7 +339,7 @@ class _AesStageCanvas(QWidget):
                     p.fillRect(QRectF(px + rw, py, 2.0, ph), QColor("#00E5A8"))
             p.setPen(QColor("#065F46"))
             p.setFont(QFont("Be Vietnam Pro", 8, QFont.Weight.Bold))
-            p.drawText(QRectF(c3.x(), y0 + box_h - 20, c3.width(), 18), Qt.AlignmentFlag.AlignCenter, "Khớp toàn vẹn" if reveal >= 0.99 else "Đang giải mã...")
+            p.drawText(QRectF(c3.x(), y0 + box_h - 19, c3.width(), 17), Qt.AlignmentFlag.AlignCenter, "Khớp toàn vẹn" if reveal >= 0.99 else "Đang giải mã...")
         elif self._phase < 0.72:
             p.setPen(QColor("#1F2FBF"))
             p.setFont(QFont("JetBrains Mono", 8, QFont.Weight.Bold))
@@ -246,7 +352,7 @@ class _AesStageCanvas(QWidget):
         # Hang day: Nhan vat Pixel Eve dung rinh duoi duong truyen Wi-Fi
         eve_y = int(h - 36)
         eve_frame = "eve_busted" if (self._mode in ("secure", "file") and self._phase > 0.5) else (
-            "eve_0" if (self._anim_tick // 12) % 2 == 0 else "eve_1"
+            "eve_0" if int(self._anim_t * 2.5) % 2 == 0 else "eve_1"
         )
         eve_x = int(x2 + 6)
         p.drawPixmap(eve_x, eve_y, get_sprite(eve_frame, scale=2))
@@ -267,3 +373,12 @@ class AesVisualizerWidget(QFrame):
         lay.setSpacing(0)
         self.canvas = _AesStageCanvas()
         lay.addWidget(self.canvas)
+
+    def set_fps_mode(self, low_power: bool):
+        self.canvas.set_fps_mode(low_power)
+
+    def show_keygen_progress(self, step_text: str, frac: float):
+        self.canvas.show_keygen_progress(step_text, frac)
+
+    def show_blocked_send(self, status: str, reason: str):
+        self.canvas.show_blocked_send(status, reason)

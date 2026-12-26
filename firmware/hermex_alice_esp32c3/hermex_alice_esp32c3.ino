@@ -1,7 +1,7 @@
 /*
-  hermex_alice_esp32c3.ino - HERMEX Alice Firmware v2.0.0 (ESP32-C3 Super Mini)
+  hermex_alice_esp32c3.ino - HERMEX Alice Firmware v2.1.0 (ESP32-C3 Super Mini)
   Board: ESP32C3 Dev Module | USB CDC On Boot: Enabled | Lib: ESP32Servo
-  Kien truc Zero-Heap, nen co 1 byte, 6 lop phong ve phan cung.
+  Kien truc Zero-Heap, nen co 1 byte, 7 lop phong ve phan cung & chong shock nguon.
 
   Phan cung chot:
     - Adapter 5V 2A -> Jack J1 -> C1A 1000uF + C2A 104
@@ -9,28 +9,28 @@
     - Laser MXD1230 (650nm, 5mW, DC 3-5V, <40mA) qua NPN S8050 (TO-92: E-B-C):
       GPIO3 -> R3 1k (R4 10k keo GND) -> Base (B, chan giua) Q1
       5V -> R1 10 Ohm -> Laser(+) | Laser(-) -> Collector (C, chan phai) Q1 | E (chan trai) -> GND
-      -> LEDC Timer 1 (channel 2), 500 Hz, 8-bit (0..255) - chu ky 2ms cho MXD1230 dong/ngat dut khoat & khop 2 chu ky trong 16 mau ADC 4ms cua Bob
+      -> LEDC Timer 1 (channel 2), 500 Hz, 8-bit (0..255) - mac dinh PWM=5/255
 
   Giao thuc Serial (115200 baud, tuong thich nguoc v1 100%):
-    - "<0..180>\n"   -> xoay mem 5 deg/18ms -> "OK:<goc>"
+    - "<0..180>\n"   -> xoay lien mach 6 deg/20ms (50 Hz, khong ngat da, BL:0 mac dinh) -> "OK:<goc>"
     - "LON\n"         -> soft-start Laser 255 -> "LASER:255"
     - "LOFF\n"        -> tat tuc thi Laser 0  -> "LASER:0"
     - "L:<0..255>\n"  -> PWM Laser 0..255     -> "LASER:<pwm>"
-    - "VER\n"         -> "VER:ALICE,2.0.0"
+    - "VER\n"         -> "VER:ALICE,2.1.0"
     - "PING\n"        -> "PONG"
     - "STOP\n"        -> dung khan, tat Laser 0, nha Servo -> "STOPPED"
-    - "DETACH\n"      -> nha Servo chu dong -> "DETACHED"
+    - "DETACH\n"      -> nha Servo chu dong (keo GPIO4 LOW chong nguoc ap) -> "DETACHED"
     - "BL:<0|1>\n"    -> tat/bat chong ro banh rang 1 chieu -> "BL:<0|1>"
     - "WD:<0..600>\n" -> dat idle watchdog tu tat Laser (giay) -> "WD:<sec>"
     - "STAT\n"        -> xuat 1 dong chan doan (goc, PWM, nhiet, brownout, uptime)
-    - "TEST\n"        -> bai tu kiem tra ban han (Laser PWM + 4 goc BB84)
+    - "TEST\n"        -> bai tu kiem tra ban han an toan (Laser <= 5 + 4 goc BB84)
 */
 
 #include <ESP32Servo.h>
 #include <esp_system.h>
 #include <esp_task_wdt.h>
 
-static constexpr const char* FW_VERSION = "2.0.0";
+static constexpr const char* FW_VERSION = "2.1.0";
 
 // Chan & hang so phan cung (0 byte SRAM)
 static constexpr uint8_t SERVO_PIN = 4;
@@ -40,8 +40,11 @@ static constexpr uint8_t MIN_ANGLE = 0;
 static constexpr uint8_t MAX_ANGLE = 180;
 static constexpr uint16_t SERVO_MIN_US = 550;
 static constexpr uint16_t SERVO_MAX_US = 2400;
-static constexpr uint8_t SERVO_STEP_DEG = 5;
-static constexpr uint8_t SERVO_STEP_DELAY_MS = 18;
+static constexpr uint8_t SERVO_STEP_DEG = 6;              // 300 deg/s, dong bo khung 50 Hz (vuot deadband)
+static constexpr uint8_t SERVO_STEP_DELAY_MS = 20;        // 1 cap nhat / 1 chu ky PWM 50 Hz (khong giat)
+static constexpr uint8_t SERVO_LARGE_DEG = 30;            // Goc <= 30 deg khong cong them settle
+static constexpr uint8_t SERVO_LARGE_EXTRA_BASE_MS = 40;  // Bu co khi cho banh rang in 3D kho dau (< 0.2s)
+static constexpr uint8_t SERVO_LARGE_EXTRA_MAX_MS = 140;
 static constexpr uint8_t BACKLASH_DEG = 8;
 
 static constexpr uint16_t LASER_PWM_FREQ = 500;
@@ -49,7 +52,8 @@ static constexpr uint8_t LASER_PWM_RES = 8;
 static constexpr uint8_t LASER_LEDC_CH = 2; // Tach timer voi ESP32Servo (timer 0)
 static constexpr uint8_t DEFAULT_LASER_PWM = 5;
 
-static constexpr uint32_t AUTO_DETACH_MS = 2500UL;
+static constexpr uint32_t AUTO_DETACH_MS = 2000UL;
+static constexpr uint32_t BOOT_SETTLE_MS = 250UL;
 static constexpr uint16_t DEFAULT_LASER_WD_SEC = 300;
 static constexpr uint16_t MAX_LASER_WD_SEC = 600;
 static constexpr uint16_t THERMAL_MAX_DEG = 720;
@@ -200,16 +204,13 @@ static void setLaserPwm(uint8_t target, bool softStart) {
     writeLaserRaw(0u);
     return;
   }
-  if (softStart && gSt.curLaserPwm == 0u && target > 64u) {
-    const uint8_t steps[4] = {
-      (uint8_t)(target >> 2),
-      (uint8_t)(target >> 1),
-      (uint8_t)(((uint16_t)target * 3u) >> 2),
-      target
-    };
-    for (uint8_t i = 0; i < 4u; i++) {
-      writeLaserRaw(steps[i]);
-      if (i < 3u) delay(3);
+  uint8_t cur = gSt.curLaserPwm;
+  if (softStart && target > cur && (uint8_t)(target - cur) > 8u) {
+    uint8_t span = (uint8_t)(target - cur);
+    for (uint8_t i = 1u; i <= 4u; i++) {
+      uint8_t v = (i == 4u) ? target : (uint8_t)(cur + ((uint16_t)span * i) / 4u);
+      writeLaserRaw(v);
+      if (i < 4u) delay(4);
     }
   } else {
     writeLaserRaw(target);
@@ -222,7 +223,12 @@ static void detachServoNow() {
     gServo.detach();
     gSt.flags &= (uint8_t)~F_ATTACHED;
   }
+  // Keo chan tin hieu LOW khi nha de tranh cap ap nguoc qua servo khi chua cam nguon 5V ngoai
+  pinMode(SERVO_PIN, OUTPUT);
+  digitalWrite(SERVO_PIN, LOW);
 }
+
+static bool safeDelayMs(uint32_t ms);
 
 static void ensureServoAttached() {
   if ((gSt.flags & F_ATTACHED) == 0u) {
@@ -230,7 +236,7 @@ static void ensureServoAttached() {
     gServo.attach(SERVO_PIN, SERVO_MIN_US, SERVO_MAX_US);
     gServo.write(gSt.curAngle);
     gSt.flags |= F_ATTACHED;
-    delay(25);
+    (void)safeDelayMs(30u);
   }
 }
 
@@ -351,7 +357,10 @@ static bool rampServoTo(uint8_t targetAngle) {
 static bool moveServoSmooth(uint8_t targetAngle) {
   if (targetAngle > MAX_ANGLE) targetAngle = MAX_ANGLE;
   gSt.flags &= (uint8_t)~F_ABORT;
-  if (targetAngle == gSt.curAngle) {
+  uint8_t totalDelta = (targetAngle > gSt.curAngle)
+    ? (uint8_t)(targetAngle - gSt.curAngle)
+    : (uint8_t)(gSt.curAngle - targetAngle);
+  if (totalDelta == 0u) {
     gSt.lastMoveEndMs = millis();
     return true;
   }
@@ -364,7 +373,16 @@ static bool moveServoSmooth(uint8_t targetAngle) {
       if (!rampServoTo(approach)) return false;
     }
   }
-  return rampServoTo(targetAngle);
+  if (!rampServoTo(targetAngle)) return false;
+  // Settle 1 lan duy nhat o cuoi lenh cho goc > 30 deg (cho rotor kip bam duoi neu khựng nhe)
+  if (totalDelta > SERVO_LARGE_DEG) {
+    uint32_t extra = (uint32_t)SERVO_LARGE_EXTRA_BASE_MS +
+      ((uint32_t)(totalDelta - SERVO_LARGE_DEG) * (uint32_t)(SERVO_LARGE_EXTRA_MAX_MS - SERVO_LARGE_EXTRA_BASE_MS)) / 105u;
+    if (extra > SERVO_LARGE_EXTRA_MAX_MS) extra = SERVO_LARGE_EXTRA_MAX_MS;
+    if (!safeDelayMs(extra)) return false;
+    gSt.lastMoveEndMs = millis();
+  }
+  return true;
 }
 
 static void printStat() {
@@ -391,7 +409,8 @@ static void runSelfTest() {
   gSt.flags &= (uint8_t)~F_ABORT;
   Serial.println("TEST:ALICE_START");
 
-  static const uint8_t pwmSeq[6] = {0, 64, 128, 255, 0, 255};
+  // Tu kiem tra an toan: khong bao gio ban PWM cao lam hong LDR
+  static const uint8_t pwmSeq[6] = {0, 1, 3, 5, 0, 1};
   for (uint8_t i = 0; i < 6u; i++) {
     setLaserPwm(pwmSeq[i], true);
     Serial.print("TEST:LASER:");
@@ -593,6 +612,12 @@ static void readSerialCommands() {
 // ----------------- SETUP & LOOP -----------------
 
 void setup() {
+  // Giu ca Laser va tin hieu Servo o muc LOW ngay tu luc cap dien (chong giat / nguoc ap)
+  pinMode(LASER_PIN, OUTPUT);
+  digitalWrite(LASER_PIN, LOW);
+  pinMode(SERVO_PIN, OUTPUT);
+  digitalWrite(SERVO_PIN, LOW);
+
   Serial.begin(115200);
 
   gSt.lastActivityMs = millis();
@@ -603,24 +628,16 @@ void setup() {
   gSt.thermalBudget = THERMAL_MAX_DEG;
   gSt.curAngle = 0u;
   gSt.curLaserPwm = 0u;
-  gSt.flags = (uint8_t)(F_BACKLASH | F_AUTO_DET | F_LASER_WD);
+  // Tat F_BACKLASH mac dinh (BL:0) de banh rang in 3D kho dau khong phai dao chieu 2 lan
+  gSt.flags = (uint8_t)(F_AUTO_DET | F_LASER_WD);
   gSt.resetReason = (uint8_t)esp_reset_reason();
   if (gSt.resetReason == ESP_RST_BROWNOUT) {
     gSt.flags |= F_BROWNOUT;
   }
   gSt.rxLen = 0u;
 
-  // Giu Laser tat tuyet doi trong luc khoi dong nguon
-  pinMode(LASER_PIN, OUTPUT);
-  digitalWrite(LASER_PIN, LOW);
-
-  // Cap Timer 0 cho Servo 50Hz truoc, sau do gan Laser vao channel 2 (Timer 1)
+  // Cap Timer 0 cho Servo (de detached cho toi khi co lenh goc), gan Laser vao channel 2 (Timer 1)
   ESP32PWM::allocateTimer(0);
-  gServo.setPeriodHertz(50);
-  gServo.attach(SERVO_PIN, SERVO_MIN_US, SERVO_MAX_US);
-  gServo.write(0);
-  gSt.flags |= F_ATTACHED;
-
 #if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
   ledcAttachChannel(LASER_PIN, LASER_PWM_FREQ, LASER_PWM_RES, LASER_LEDC_CH);
 #else
@@ -629,10 +646,13 @@ void setup() {
 #endif
   writeLaserRaw(0u);
 
-  delay(300);
+  // Cho nguon 5V va tu 1000uF on dinh han truoc khi bat Laser
+  delay(BOOT_SETTLE_MS);
 
-  // Mac dinh bat Laser o muc an toan 5/255 sau khi on dinh (tu tat sau 300s ranh)
-  setLaserPwm(DEFAULT_LASER_PWM, false);
+  // Neu vua bi sut ap (brownout) thi giu Laser tat an toan; nguoc lai bat muc mac dinh 5/255
+  if ((gSt.flags & F_BROWNOUT) == 0u) {
+    setLaserPwm(DEFAULT_LASER_PWM, false);
+  }
   gSt.lastActivityMs = millis();
   gSt.lastMoveEndMs = gSt.lastActivityMs;
 

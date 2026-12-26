@@ -11,6 +11,8 @@ from PyQt6.QtCore import QThread, pyqtSignal
 import serial
 import serial.tools.list_ports
 
+from .app_logger import log_event
+from .calibration import bob_physical_angle
 from .latency import response_times, settle_time_ms
 from .qkd_engine import DEFAULT_LASER_PWM, pwm_to_visual_brightness
 
@@ -118,6 +120,7 @@ def probe_esp32_port(port_name: str, baudrate: int = 115200) -> Tuple[Optional[s
                 break
 
         if role is None:
+            log_event("HW", f"probe {port_name}: unknown firmware", verbose=True)
             return None, False
 
         supports_ext = False
@@ -179,11 +182,19 @@ def auto_detect_esp32_ports(baudrate: int = 115200, should_stop: Optional[Callab
 class SyncESP32Board:
     """Giao tiep Serial dong bo voi ESP32-C3 Alice (Servo GPIO4 + Laser S8050 GPIO3) va Bob (Servo GPIO4 + LM393 GPIO1)."""
 
-    def __init__(self, port: str, baudrate: int = 115200, timeout: float = 2.0, servo_trim: int = 0):
+    def __init__(
+        self,
+        port: str,
+        baudrate: int = 115200,
+        timeout: float = 2.0,
+        servo_trim: int = 0,
+        bob_mirror: bool = True,
+    ):
         self.port = port
         self.baudrate = baudrate
         self.timeout = timeout
         self.servo_trim = max(-15, min(15, int(servo_trim)))
+        self.bob_mirror = bool(bob_mirror)
         self._ser: Optional[serial.Serial] = None
         self._held_lock: Optional[threading.Lock] = None
         self.supports_f1 = False
@@ -205,8 +216,10 @@ class SyncESP32Board:
             self._ser = open_serial_no_reset(
                 self.port, self.baudrate, timeout=self.timeout, write_timeout=1.5
             )
+            log_event("HW", f"serial OPEN {self.port} @ {self.baudrate} (no-reset)")
         except Exception as e:
             self._release_port()
+            log_event("ERR", f"serial OPEN FAILED {self.port}: {e}", level="ERROR")
             raise SerialConnectionError(f"Không mở được cổng {self.port}. Rút cắm lại cáp USB-C rồi bấm Quét lại.") from e
         if wait_boot_s > 0:
             time.sleep(wait_boot_s)
@@ -225,6 +238,7 @@ class SyncESP32Board:
                 self.supports_f1 = True
             if "ALICE" in upper:
                 self.supports_laser_pwm = True
+            self.supports_v2 = True
             return
 
         if detect_f1:
@@ -250,6 +264,7 @@ class SyncESP32Board:
                 self._ser.close()
             except Exception:
                 pass
+            log_event("HW", f"serial CLOSE {self.port} send_stop={send_stop}", verbose=True)
             self._ser = None
         self._release_port()
 
@@ -411,7 +426,7 @@ class SyncESP32Board:
 
     def measure_bob_median(self, angle: int, wait_ms: int = 300, n_samples: int = 5) -> int:
         ser = self._require()
-        ang = max(0, min(180, int(angle) + self.servo_trim))
+        ang = bob_physical_angle(angle, self.servo_trim, self.bob_mirror)
         w = max(0, min(5000, int(wait_ms)))
         ser.reset_input_buffer()
         if self.supports_f1:
@@ -499,10 +514,12 @@ class VirtualBenchConfig:
             c2 = math.cos(math.radians(a_eff - b_eff)) ** 2
             trans = leak + (1.0 - leak) * c2
 
-        if pwm < 5:
-            pwm_scale = pwm / 5.0 * 0.90
+        if pwm <= 1:
+            pwm_scale = 0.90
+        elif pwm <= 5:
+            pwm_scale = 0.90 + 0.05 * ((pwm - 1) / 4.0)
         else:
-            pwm_scale = 0.90 + 0.10 * ((pwm - 5) / 250.0)
+            pwm_scale = 0.95 + 0.05 * ((pwm - 5) / 250.0)
         g_dark = 4095.0 / max(150.0, i_dark)
         g_laser_max = 4.2 * pwm_scale
         g_total = g_dark + g_laser_max * max(0.0, trans)
@@ -542,6 +559,7 @@ class DarkMeasureWorker(QThread):
         samples: int = 15,
         virtual_cfg: Optional[VirtualBenchConfig] = None,
         servo_trim: int = 0,
+        bob_mirror: bool = True,
         parent=None,
     ):
         super().__init__(parent)
@@ -549,6 +567,7 @@ class DarkMeasureWorker(QThread):
         self.samples = samples
         self.virtual_cfg = virtual_cfg
         self.servo_trim = max(-15, min(15, int(servo_trim)))
+        self.bob_mirror = bool(bob_mirror)
 
     def run(self):
         if self.virtual_cfg is not None:
@@ -564,6 +583,7 @@ class DarkMeasureWorker(QThread):
             return
 
         board = SyncESP32Board(self.port, servo_trim=self.servo_trim)
+        board.bob_mirror = self.bob_mirror
         try:
             board.connect(detect_f1=True)
             board.measure_bob_median(0, wait_ms=180, n_samples=1)
@@ -592,32 +612,44 @@ class LiveLdrMonitorWorker(QThread):
         port: str,
         virtual_cfg: Optional[VirtualBenchConfig] = None,
         servo_trim: int = 0,
+        bob_mirror: bool = True,
         parent=None,
     ):
         super().__init__(parent)
         self.port = port
         self.virtual_cfg = virtual_cfg
         self.servo_trim = max(-15, min(15, int(servo_trim)))
+        self.bob_mirror = bool(bob_mirror)
         self._stop_flag = False
 
     def stop(self):
         self._stop_flag = True
-        self.wait(2000)
+        self.wait(1500)
 
     def run(self):
         if self.virtual_cfg is not None:
             while not self._stop_flag:
                 self.adc_sample.emit(self.virtual_cfg.compute_adc())
-                time.sleep(0.11)
+                for _ in range(5):
+                    if self._stop_flag:
+                        break
+                    time.sleep(0.02)
             return
 
         board = SyncESP32Board(self.port, servo_trim=self.servo_trim)
+        board.bob_mirror = self.bob_mirror
         try:
             board.connect(detect_f1=True)
+            if self._stop_flag:
+                return
             while not self._stop_flag:
                 val = board.read_bob_fast() if board.supports_f1 else board.measure_bob_median(0, wait_ms=60, n_samples=1)
-                self.adc_sample.emit(val)
-                time.sleep(0.10)
+                if not self._stop_flag:
+                    self.adc_sample.emit(val)
+                for _ in range(5):
+                    if self._stop_flag:
+                        break
+                    time.sleep(0.02)
         except Exception as e:
             if not self._stop_flag:
                 self.error_occurred.emit(friendly_hw_error(self.port, e))
@@ -644,6 +676,7 @@ class HardwareSessionWorker(QThread):
         role: str,
         virtual_cfg: Optional[VirtualBenchConfig] = None,
         servo_trim: int = 0,
+        bob_mirror: bool = True,
         parent=None,
     ):
         super().__init__(parent)
@@ -651,7 +684,10 @@ class HardwareSessionWorker(QThread):
         self.role = role
         self.virtual_cfg = virtual_cfg
         self.servo_trim = max(-15, min(15, int(servo_trim)))
+        self.bob_mirror = bool(bob_mirror)
         self.supports_laser_pwm = True if virtual_cfg is not None else False
+        self.supports_v2 = True if virtual_cfg is not None else False
+        self.last_dark_sd: float = 0.0
         self.cmd_queue: "queue.Queue[tuple]" = queue.Queue()
         self._stop_flag = False
         self.light_settle_s = 0.06
@@ -738,6 +774,7 @@ class HardwareSessionWorker(QThread):
         if self.virtual_cfg is not None:
             time.sleep(0.08)
             self.supports_laser_pwm = True
+            self.supports_v2 = True
             self.board_ready.emit(True)
             while not self._stop_flag:
                 try:
@@ -765,6 +802,7 @@ class HardwareSessionWorker(QThread):
                         self.virtual_cfg.alice_angle = float(sim_a)
                     time.sleep(0.015)
                     vals = [self.virtual_cfg.compute_adc(laser_on=False) for _ in range(max(1, n_samples))]
+                    self.last_dark_sd = round(float(statistics.stdev(vals)), 2) if len(vals) > 1 else 0.0
                     self.bob_dark_done.emit(r_idx, int(round(statistics.median(vals))))
                 elif kind == "bob_light":
                     _, r_idx, angle, n_samples, sim_a, sim_pwm = task
@@ -800,9 +838,11 @@ class HardwareSessionWorker(QThread):
             return
 
         board = SyncESP32Board(self.port, servo_trim=self.servo_trim)
+        board.bob_mirror = self.bob_mirror
         try:
             board.connect(detect_f1=(self.role == "Bob"), detect_laser_pwm=(self.role == "Alice"))
             self.supports_laser_pwm = board.supports_laser_pwm
+            self.supports_v2 = board.supports_v2
             if self.role == "Alice":
                 board.send_alice_angle(0, settle_s=0.25)
                 self.board_ready.emit(board.supports_laser_pwm)
@@ -835,9 +875,18 @@ class HardwareSessionWorker(QThread):
                     self.alice_laser_done.emit(r_idx, actual)
                 elif kind == "bob_dark":
                     _, r_idx, angle, wait_ms, n_samples, _sim_a = task
-                    # Xoay + cho on dinh wait_ms (300ms) -> lay ADC_dark
-                    first = board.measure_bob_median(angle, wait_ms=wait_ms, n_samples=n_samples)
-                    self.bob_dark_done.emit(r_idx, first)
+                    # Xoay + cho on dinh wait_ms -> doc n_samples de tinh ca trung vi va do nhieu SD that
+                    first = board.measure_bob_median(angle, wait_ms=wait_ms, n_samples=1)
+                    vals = [first]
+                    if board.supports_f1 and n_samples > 1:
+                        for _ in range(n_samples - 1):
+                            if self._stop_flag:
+                                break
+                            time.sleep(0.025)
+                            vals.append(board.read_bob_fast())
+                    self.last_dark_sd = round(float(statistics.stdev(vals)), 2) if len(vals) > 1 else 0.0
+                    med = int(round(statistics.median(vals)))
+                    self.bob_dark_done.emit(r_idx, med)
                 elif kind == "bob_light":
                     _, r_idx, _angle, n_samples, _sim_a, _sim_pwm = task
                     time.sleep(self.light_settle_s)  # cho LDR dap ung sau khi bat Laser
@@ -871,6 +920,7 @@ class QuickHwTestWorker(QThread):
         angle: Optional[int] = None,
         laser_pwm: Optional[int] = None,
         servo_trim: int = 0,
+        bob_mirror: bool = True,
         parent=None,
     ):
         super().__init__(parent)
@@ -879,9 +929,11 @@ class QuickHwTestWorker(QThread):
         self.angle = angle
         self.laser_pwm = laser_pwm
         self.servo_trim = max(-15, min(15, int(servo_trim)))
+        self.bob_mirror = bool(bob_mirror)
 
     def run(self):
         board = SyncESP32Board(self.port, servo_trim=self.servo_trim)
+        board.bob_mirror = self.bob_mirror
         try:
             board.connect(
                 detect_f1=(self.role == "Bob"),
@@ -894,8 +946,9 @@ class QuickHwTestWorker(QThread):
                     actual = board.send_alice_angle(self.angle, settle_s=0.1)
                     parts.append(f"Servo Alice -> {self.angle}° (gửi {actual}°)")
                 else:
+                    phys = bob_physical_angle(self.angle, self.servo_trim, self.bob_mirror)
                     adc = board.measure_bob_median(self.angle, wait_ms=260, n_samples=3)
-                    parts.append(f"Servo Bob -> {self.angle}° (LDR={adc})")
+                    parts.append(f"Servo Bob -> {self.angle}° (gửi {phys}° · LDR={adc})")
             if self.laser_pwm is not None and self.role == "Alice":
                 if self.laser_pwm > 0:
                     if board.supports_v2:

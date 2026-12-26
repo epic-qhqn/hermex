@@ -6,7 +6,7 @@ Chuan hoa 100% theo linh kien chot cuoi & datasheet ESP32-C3 Super Mini:
   + Cot PHAI (tren -> duoi): 5V, GND, 3V3, GPIO4 (ADC1_4), GPIO3 (ADC1_3), GPIO2 (ADC1_2), GPIO1 (ADC1_1), GPIO0 (ADC1_0)
 - Laser Alice: MXD1230 (650 nm, 5 mW, DC 3-5V, < 40 mA) qua tro han dong R1 = 10 Ohm
   va transistor NPN S8050 (vo nhua TO-92, E - B - C: Trai = E -> GND, Giua = B -> R3 1k -> GPIO3, Phai = C -> Laser -).
-- Tram Bob: Adapter 5V 1A + 2000uF (2x1000uF), Servo MG996R xoay mem 4 deg / 20 ms, LM393 (3V3 + AO -> GPIO1).
+- Tram Bob: Adapter 5V 1A + 2000uF (2x1000uF), Servo MG996R xoay mem 5 deg / 20 ms, LM393 (3V3 + AO -> GPIO1).
 """
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -52,9 +52,9 @@ HARDWARE_SPEC: Dict[str, object] = {
     "transistor_model": "S8050",
     "transistor_pinout": "E - B - C",
     "alice_psu": "Adapter 5V 2A",
-    "alice_servo_ramp": "5° / 18 ms",
+    "alice_servo_ramp": "6° / 20 ms",
     "bob_psu": "Adapter 5V 1A + 2000µF",
-    "bob_servo_ramp": "4° / 20 ms",
+    "bob_servo_ramp": "5° / 20 ms",
     "pwm_freq": "500 Hz (8-bit: 0-255)",
 }
 
@@ -72,7 +72,7 @@ DIAGRAM_SPECS: List[Tuple[str, str, str]] = [
     (
         "bob",
         "Đi dây Trạm Bob",
-        "5V 1A + 2000µF · Servo GPIO4 (R2B 220Ω, 4°/20 ms) · LM393 (3V3 + AO -> GPIO1 + C3B/C4B 104).",
+        "5V 1A + 2000µF · Servo GPIO4 (R2B 220Ω, 5°/20 ms) · LM393 (3V3 + AO -> GPIO1 + C3B/C4B 104).",
     ),
     (
         "solder",
@@ -734,7 +734,7 @@ def _render_block(p: QPainter) -> None:
 
     # Servo Alice (trai) - 5V tu thanh ray xuong, GND xuong mass
     _draw_wire_with_hops(p, [(servo_x, y_rail), (servo_x, 392)], C_RED_5V, 3.8, arrow_end=True, halo=False)
-    _draw_box(p, 52, 384, 150, 116, QColor("#FFF3E0"), C_SERVO_PWM, "Servo Alice\nMG996R", "xoay mềm\n5°/18 ms", C_SERVO_PWM)
+    _draw_box(p, 52, 384, 150, 116, QColor("#FFF3E0"), C_SERVO_PWM, "Servo Alice\nMG996R", "xoay mềm\n6°/20 ms", C_SERVO_PWM)
     _draw_wire_with_hops(p, [(servo_x, 492), (servo_x, 520)], C_GND, 3.8, halo=False)
     _draw_ground(p, servo_x, 520, "Mass sao", "bottom")
 
@@ -798,7 +798,7 @@ def _render_block(p: QPainter) -> None:
 
     # Servo Bob (phai)
     _draw_wire_with_hops(p, [(servo_x, y_rail), (servo_x, 392)], C_RED_5V, 3.8, arrow_end=True, halo=False)
-    _draw_box(p, mx(52, 150), 384, 150, 116, QColor("#FFF3E0"), C_SERVO_PWM, "Servo Bob\nMG996R", "xoay mềm\n4°/20 ms", C_SERVO_PWM)
+    _draw_box(p, mx(52, 150), 384, 150, 116, QColor("#FFF3E0"), C_SERVO_PWM, "Servo Bob\nMG996R", "xoay mềm\n5°/20 ms", C_SERVO_PWM)
     _draw_wire_with_hops(p, [(servo_x, 492), (servo_x, 520)], C_GND, 3.8, halo=False)
     _draw_ground(p, servo_x, 520, "Mass sao", "bottom")
 
@@ -943,7 +943,7 @@ def _render_alice(p: QPainter) -> None:
     _draw_dot(p, sv_cx, y_gnd, C_GND)
     _draw_wire_with_hops(p, [(sv_cx, sv_y), (sv_cx, y_5v)], C_RED_5V, 3.8, halo=False)
     _draw_dot(p, sv_cx, y_5v, C_RED_5V)
-    _draw_box(p, sv_x, sv_y, sv_w, sv_h, QColor("#FFF3E0"), C_SERVO_PWM, "Servo Alice\nMG996R", "xoay mềm\n5° / 18 ms", C_SERVO_PWM)
+    _draw_box(p, sv_x, sv_y, sv_w, sv_h, QColor("#FFF3E0"), C_SERVO_PWM, "Servo Alice\nMG996R", "xoay mềm\n6° / 20 ms", C_SERVO_PWM)
     _label(p, sv_cx + 10, sv_y - 22, 90, "Đỏ (+5V)", C_RED_5V, 12)
     _label(p, sv_cx + 10, sv_y + sv_h + 46, 100, "Nâu (GND)", C_GND, 12)
 
@@ -1013,7 +1013,7 @@ def _render_bob(p: QPainter) -> None:
     _draw_sheet_header(
         p,
         "Hermex - Trạm Bob: sơ đồ đi dây theo nút mạch",
-        "Adapter 5V 1A + cụm tụ 2000µF (2x1000µF) · ESP32-C3 Super Mini chuẩn datasheet · Servo MG996R (4°/20 ms) · LM393 (3V3 + AO -> GPIO1)",
+        "Adapter 5V 1A + cụm tụ 2000µF (2x1000µF) · ESP32-C3 Super Mini chuẩn datasheet · Servo MG996R (5°/20 ms) · LM393 (3V3 + AO -> GPIO1)",
         C_BOB,
     )
     y_5v, y_gnd = 150.0, 800.0
@@ -1056,7 +1056,7 @@ def _render_bob(p: QPainter) -> None:
     _draw_dot(p, sv_cx, y_gnd, C_GND)
     _draw_wire_with_hops(p, [(sv_cx, sv_y), (sv_cx, y_5v)], C_RED_5V, 3.8, halo=False)
     _draw_dot(p, sv_cx, y_5v, C_RED_5V)
-    _draw_box(p, sv_x, sv_y, sv_w, sv_h, QColor("#FFF3E0"), C_SERVO_PWM, "Servo Bob\nMG996R", "xoay mềm\n4° / 20 ms", C_SERVO_PWM)
+    _draw_box(p, sv_x, sv_y, sv_w, sv_h, QColor("#FFF3E0"), C_SERVO_PWM, "Servo Bob\nMG996R", "xoay mềm\n5° / 20 ms", C_SERVO_PWM)
     _label(p, sv_cx + 10, sv_y - 22, 90, "Đỏ (+5V)", C_RED_5V, 12)
     _label(p, sv_cx + 10, sv_y + sv_h + 26, 100, "Nâu (GND)", C_GND, 12)
 
@@ -1107,7 +1107,7 @@ def _render_bob(p: QPainter) -> None:
 
     _note_card(
         p, 1476, 170, 180, 340, "LƯU Ý NGUỒN 1A",
-        "• 2 tụ 1000µF song song = 2000µF.\n\n• Nếu adapter 1A kêu 'tích... tích...': cắt bớt C1B_2.\n\n• Xoay mềm 4°/20 ms và tự detach 2,5 s.\n\n• C3B mắc song song AO-GND (bọc co nhiệt né chân DO).",
+        "• 2 tụ 1000µF song song = 2000µF.\n\n• Nếu adapter 1A kêu 'tích... tích...': cắt bớt C1B_2.\n\n• Xoay mềm 5°/20 ms và tự detach 2,5 s.\n\n• C3B mắc song song AO-GND (bọc co nhiệt né chân DO).",
         C_BOB,
     )
 
@@ -1379,7 +1379,7 @@ def _render_solder(p: QPainter) -> None:
     _board_bob(p, 514)
     _note_card(
         p, 1372, 514, 266, 258, "KIỂM TRA TRẠM BOB SAU KHI HÀN",
-        "• C4B 104 song song VCC-GND\n  ngay sát bo LM393.\n• C3B 104 song song AO-GND\n  (lồng ống co nhiệt né chân DO).\n• Cấp 5V 1A + 2000µF: không kêu\n  'tích... tích...'.\n• Firmware v2.0 xoay mềm 4°/20 ms.\n• Chạy tự kiểm tra:\n  py -3.14 scripts/test_board_bench.py\n  --role bob --selftest",
+        "• C4B 104 song song VCC-GND\n  ngay sát bo LM393.\n• C3B 104 song song AO-GND\n  (lồng ống co nhiệt né chân DO).\n• Cấp 5V 1A + 2000µF: không kêu\n  'tích... tích...'.\n• Firmware v2.0 xoay mềm 5°/20 ms.\n• Chạy tự kiểm tra:\n  py -3.14 scripts/test_board_bench.py\n  --role bob --selftest",
         C_BOB,
     )
     _draw_text(

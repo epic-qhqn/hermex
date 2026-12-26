@@ -39,6 +39,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ..core.calibration import APP_DIR, ROOT_DIR
+from ..core.qkd_engine import DEFAULT_LASER_PWM, pwm_to_visual_brightness
 from .teardown import (
     AutoTourDirector,
     ModelPackage,
@@ -343,7 +344,7 @@ class OpenGLBenchWidget(QOpenGLWidget):
         self._cur_alice_deg: float = 0.0
         self._target_bob_deg: float = 0.0
         self._cur_bob_deg: float = 0.0
-        self._laser_pwm: int = 255
+        self._laser_pwm: int = DEFAULT_LASER_PWM
         self._channel_state: str = "IDLE"  # IDLE | GREEN | YELLOW | RED
         self._channel_item: str = "clean"
         self._mean_l: Optional[float] = None
@@ -854,7 +855,7 @@ class OpenGLBenchWidget(QOpenGLWidget):
         glow = 0.0
         if pt.ten == "ref_tia_laser":
             glow = 1.0
-            pwm_fac = max(0.25, self._laser_pwm / 255.0)
+            pwm_fac = max(0.25, pwm_to_visual_brightness(self._laser_pwm))
             col = [1.0, 0.16 * pwm_fac, 0.22 * pwm_fac]
             alpha = 0.92 * pwm_fac * (0.40 if self._pulse_mode else 1.0)
             return col, alpha, glow
@@ -1300,7 +1301,7 @@ class Model3DInspectorDialog(QDialog):
         self.tour = AutoTourDirector(self.model_pkg.config.tour_steps, loop=True)
         self._tour_last_t: float = time.perf_counter()
         self._tour_timer = QTimer(self)
-        self._tour_timer.setInterval(33)
+        self._tour_timer.setInterval(16)
         self._tour_timer.timeout.connect(self._tour_tick)
 
         # Che do chay thu (tu mo phong 16 luot BB84)
@@ -1617,7 +1618,7 @@ class Model3DInspectorDialog(QDialog):
         self.gl_view.set_channel_item(item)
         self._select_scene(item)
         if self.ctrl is not None:
-            self.gl_view.set_laser_pwm(int(getattr(self.ctrl, "laser_pwm", 255)))
+            self.gl_view.set_laser_pwm(int(getattr(self.ctrl, "laser_pwm", DEFAULT_LASER_PWM)))
 
     def set_scene(self, item: str) -> None:
         """Cua so chinh doi tinh huong (kenh sach, tay che, Eve...): mo hinh 3D doi theo."""

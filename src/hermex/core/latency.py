@@ -34,8 +34,22 @@ PROBE_LABELS = {
 }
 MIN_SWING_ADC = 60.0
 STEP_TIMEOUT_MS = 20000
+SERVO_SMALL_ANGLE_DEG = 30
 
 Sample = Tuple[float, int]  # (thoi diem ms, ADC)
+
+
+def servo_move_extra_ms(delta_deg: int, supports_v2: bool = True, timing_measured: bool = False) -> int:
+    """Bu nhe va KHONG cong don: firmware v2.1 da tu settle; chi them tran nho cho goc > 90 do."""
+    delta = abs(int(delta_deg))
+    if delta <= SERVO_SMALL_ANGLE_DEG:
+        return 0
+    if supports_v2 or timing_measured:
+        if delta <= 90:
+            return 0
+        return min(20, int(round((delta - 90) * 0.35)))
+    # Chi firmware v1 cu (khong tu settle) moi cong muc vua phai
+    return min(80, 20 + int(round((delta - SERVO_SMALL_ANGLE_DEG) * 0.55)))
 
 
 def clamp_timing(timing: Optional[dict]) -> Dict[str, object]:
@@ -152,6 +166,7 @@ class LatencyFlowMixin:
         self._lat_repeat_onsets: Dict[str, List[float]] = {}
         self._lat_ramp_ms: Optional[float] = None
         self._lat_angle_cb = None
+        self._lat_laser_cb = None
         self._lat_timer = QTimer(self)
         self._lat_timer.setSingleShot(True)
         self._lat_timer.timeout.connect(self._lat_timeout)
@@ -219,6 +234,7 @@ class LatencyFlowMixin:
         self._lat_repeat_onsets = {}
         self._lat_ramp_ms = None
         self._lat_angle_cb = None
+        self._lat_laser_cb = None
         self.busy_changed.emit(True, "Đo độ trễ linh kiện")
         self.progress_changed.emit(0, len(PROBES), "Đang mở mạch...")
         self._lat_timer.start(STEP_TIMEOUT_MS)
@@ -247,6 +263,10 @@ class LatencyFlowMixin:
         rep_n = len(self._lat_repeat_samples.get(probe, []))
         rep_tag = f" ({rep_n + 1}/{LAT_REPEATS})" if probe in LAT_REPEAT_PROBES else ""
         self.progress_changed.emit(self._lat_idx + 1, len(PROBES), f"{PROBE_LABELS[probe]}{rep_tag}")
+        self.calib_step_detail.emit(
+            f"Chặng 1/2 · {PROBE_LABELS[probe]}{rep_tag}",
+            (self._lat_idx + 0.5) / max(1, len(PROBES)),
+        )
         msg = {"type": "LAT_PROBE", "probe": probe, "window_ms": int(min(4000, 1800 + 3 * self.rtt_ms))}
         if probe == "alice_servo" and self.hw:
             # Dua ve 0 do, cho dung han roi moi bao Bob bat dau ghi (bien do 0->90 dat 100%)
@@ -359,9 +379,13 @@ class LatencyFlowMixin:
                     self._lat_repeat_samples[tries_key] = [tries]
                     if tries < LAT_REPEATS:
                         if probe == "laser_off" and self.hw:
-                            self.hw.enqueue_alice_laser(-1, self.laser_pwm, settle_s=0.25)
-                        elif probe == "laser_on" and self.hw:
-                            self.hw.enqueue_alice_laser(-1, 0, settle_s=0.25)
+                            self._lat_laser_cb = self._lat_next_probe
+                            self.hw.enqueue_alice_laser(0, self.laser_pwm, settle_s=0.70)
+                            return True
+                        if probe == "laser_on" and self.hw:
+                            self._lat_laser_cb = self._lat_next_probe
+                            self.hw.enqueue_alice_laser(0, 0, settle_s=0.70)
+                            return True
                         self._lat_next_probe()
                         return True
                     self._lat_results[probe] = float(statistics.median(samples)) if samples else None
@@ -376,7 +400,12 @@ class LatencyFlowMixin:
         else:
             if mtype == "LAT_PROBE" and self.hw:
                 probe = str(msg.get("probe"))
-                self.progress_changed.emit(PROBES.index(probe) + 1, len(PROBES), PROBE_LABELS[probe])
+                p_idx = PROBES.index(probe) if probe in PROBES else 0
+                self.progress_changed.emit(p_idx + 1, len(PROBES), PROBE_LABELS[probe])
+                self.calib_step_detail.emit(
+                    f"Chặng 1/2 · {PROBE_LABELS[probe]}",
+                    (p_idx + 0.5) / max(1, len(PROBES)),
+                )
                 self.hw.enqueue_bob_latency(probe, int(msg.get("window_ms", 1800)) / 1000.0)
             elif mtype == "LAT_DONE":
                 self._lat_complete(clamp_timing(msg.get("timing")))

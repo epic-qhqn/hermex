@@ -5,6 +5,7 @@ from typing import Optional
 from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import (
+    QCheckBox,
     QDialog,
     QFrame,
     QGridLayout,
@@ -20,8 +21,10 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from ..core.app_logger import log_event
 from ..core.calibration import (
     analyze_environment,
+    get_bob_mirror,
     get_servo_trim,
     save_calib_2d,
     update_calib_tuning,
@@ -35,8 +38,10 @@ from ..core.qkd_engine import (
     DEFAULT_T_L,
     DEFAULT_T_Q,
     DEFAULT_WAIT_MS,
+    LASER_PWM_WARN_THRESHOLD,
 )
 from ..core.sound_fx import SFX
+from ..core.threads import retire_thread
 from .click_guard import click_ok
 from .ux_tour import SpotlightTourOverlay
 
@@ -83,7 +88,8 @@ class LiveLdrSparkline(QWidget):
             p.setPen(QPen(QColor("#FFD43B"), 1.5, Qt.PenStyle.DashLine))
             p.drawLine(QPointF(38, yd), QPointF(w - 8, yd))
             p.setPen(QColor("#FFD43B"))
-            p.drawText(QRectF(w - 115, max(2, yd - 15), 108, 14), Qt.AlignmentFlag.AlignRight, f"Mức tối {self._dark_ref:.0f}")
+            lbl_y = (yd + 4) if yd < 20 else (yd - 15)
+            p.drawText(QRectF(w - 115, lbl_y, 108, 14), Qt.AlignmentFlag.AlignRight, f"Mức tối {self._dark_ref:.0f}")
 
         if len(self._buf) < 2:
             p.setFont(QFont("Be Vietnam Pro", 9))
@@ -130,6 +136,7 @@ class CalibrationWizardDialog(QDialog):
         self._suggested_profile: str = "hall"
 
         self._tour: Optional[SpotlightTourOverlay] = None
+        log_event("SET", f"CalibrationWizardDialog opened role={ctrl.role} hw={ctrl.hw_mode} com={ctrl.com_port} env_calib={ctrl.env_calibrated}")
         self.setWindowTitle("Chỉnh cảm biến & phần cứng")
         self.resize(760, 615)
         self._build_ui()
@@ -142,11 +149,24 @@ class CalibrationWizardDialog(QDialog):
         self.ctrl.progress_changed.connect(self._on_ctrl_progress)
         self.ctrl.busy_changed.connect(self._on_ctrl_busy)
         self.ctrl.timing_changed.connect(self._show_timing)
+        self.ctrl.calib_step_detail.connect(self._on_calib_step_detail)
+        self.ctrl.error_emitted.connect(self._on_ctrl_error)
 
     def _build_ui(self):
         root = QVBoxLayout(self)
         root.setContentsMargins(12, 10, 12, 10)
         root.setSpacing(8)
+
+        is_alice = (self.ctrl.role == "Alice")
+        fg = "#B00E37" if is_alice else "#1F2FBF"
+        bg = "#FFF1F2" if is_alice else "#EEF1FC"
+        self.role_badge_lbl = QLabel(f"Đang ở trạm: {'ALICE' if is_alice else 'BOB'}")
+        self.role_badge_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.role_badge_lbl.setStyleSheet(
+            f"background: {bg}; color: {fg}; border: 1.5px solid {fg}; "
+            "border-radius: 0px; padding: 4px 8px; font-size: 11.5px; font-weight: 800;"
+        )
+        root.addWidget(self.role_badge_lbl)
 
         intro = QLabel(
             "Chỉ cần bấm 'Tự hiệu chuẩn' - máy sẽ tự nhận chế độ (Mô phỏng / Mạch thật, 1 máy / 2 máy) và cân chỉnh hết."
@@ -181,19 +201,19 @@ class CalibrationWizardDialog(QDialog):
 
         foot = QHBoxLayout()
         foot.setSpacing(8)
-        btn_def = QPushButton("Mặc định")
-        btn_def.clicked.connect(self._reset_defaults)
+        self.btn_reset = QPushButton("Mặc định")
+        self.btn_reset.clicked.connect(self._reset_defaults)
         self.btn_help = QPushButton("Hướng dẫn")
         self.btn_help.clicked.connect(self._start_tour)
-        btn_save = QPushButton("Lưu")
-        btn_save.setObjectName("PrimaryBtn")
-        btn_save.clicked.connect(self._save_and_apply)
+        self.btn_save = QPushButton("Lưu")
+        self.btn_save.setObjectName("PrimaryBtn")
+        self.btn_save.clicked.connect(self._save_and_apply)
         btn_close = QPushButton("Đóng")
         btn_close.clicked.connect(self.accept)
-        foot.addWidget(btn_def)
+        foot.addWidget(self.btn_reset)
         foot.addWidget(self.btn_help)
         foot.addStretch(1)
-        foot.addWidget(btn_save)
+        foot.addWidget(self.btn_save)
         foot.addWidget(btn_close)
         root.addLayout(foot)
 
@@ -212,6 +232,18 @@ class CalibrationWizardDialog(QDialog):
         lay = QVBoxLayout(w)
         lay.setContentsMargins(10, 10, 10, 10)
         lay.setSpacing(8)
+
+        # Ghi chu khi mo tren Alice mach that nhung chua cam bo Bob tren may nay
+        self.alice_ldr_note = QLabel(
+            "Cảm biến ánh sáng nằm ở trạm Bob - hãy bấm 'Tự hiệu chuẩn' ở trên để đo đồng bộ qua mạng."
+        )
+        self.alice_ldr_note.setWordWrap(True)
+        self.alice_ldr_note.setStyleSheet(
+            "background: #FFF9DB; color: #080B33; border: 1.5px solid #080B33; "
+            "border-radius: 0px; padding: 8px 10px; font-weight: 700;"
+        )
+        self.alice_ldr_note.setVisible(False)
+        lay.addWidget(self.alice_ldr_note)
 
         # 1. Dong ho song LM393
         self.c1_card = QFrame()
@@ -287,7 +319,9 @@ class CalibrationWizardDialog(QDialog):
         l4.setContentsMargins(10, 8, 10, 8)
         l4.setSpacing(6)
 
-        pre_row = QHBoxLayout()
+        self.preset_row_widget = QWidget()
+        pre_row = QHBoxLayout(self.preset_row_widget)
+        pre_row.setContentsMargins(0, 0, 0, 0)
         pre_row.addWidget(QLabel("Đo theo môi trường:"))
         for lbl, amb_key in (
             ("Phòng tối", "dark"),
@@ -297,7 +331,8 @@ class CalibrationWizardDialog(QDialog):
             b = QPushButton(lbl)
             b.clicked.connect(lambda _=False, ak=amb_key: self._measure_room_preset(ak))
             pre_row.addWidget(b)
-        l4.addLayout(pre_row)
+        self.preset_row_widget.setVisible(self.ctrl.hw_mode == "virtual")
+        l4.addWidget(self.preset_row_widget)
 
         grid = QGridLayout()
         grid.setSpacing(6)
@@ -348,26 +383,39 @@ class CalibrationWizardDialog(QDialog):
         g = QGridLayout()
         self.sl_trim_a, self.lbl_trim_a = self._make_slider_row(-15, 15, "°")
         self.sl_trim_b, self.lbl_trim_b = self._make_slider_row(-15, 15, "°")
-        g.addWidget(QLabel("Bù góc Alice:"), 0, 0)
+        lbl_trim_a_t = QLabel("Bù góc Alice:")
+        lbl_trim_b_t = QLabel("Bù góc Bob:")
+        self._trim_a_widgets = (lbl_trim_a_t, self.sl_trim_a, self.lbl_trim_a)
+        self._trim_b_widgets = (lbl_trim_b_t, self.sl_trim_b, self.lbl_trim_b)
+        g.addWidget(lbl_trim_a_t, 0, 0)
         g.addWidget(self.sl_trim_a, 0, 1)
         g.addWidget(self.lbl_trim_a, 0, 2)
-        g.addWidget(QLabel("Bù góc Bob:"), 1, 0)
+        g.addWidget(lbl_trim_b_t, 1, 0)
         g.addWidget(self.sl_trim_b, 1, 1)
         g.addWidget(self.lbl_trim_b, 1, 2)
         l1.addLayout(g)
 
+        self.chk_bob_mirror = QCheckBox("Đảo chiều Servo Bob (khi đặt đối mặt với Alice)")
+        self.chk_bob_mirror.setToolTip(
+            "Bật mặc định vì trạm Bob xoay đối diện trạm Alice (0° -> 180°, 45° -> 135°, chỉ quay 45° nên nhanh và bền hơn)."
+        )
+        l1.addWidget(self.chk_bob_mirror)
+
         ang_row = QHBoxLayout()
         ang_row.addWidget(QLabel("Xoay thử mạch đang cắm:"))
+        self._angle_btns: List[Tuple[int, QPushButton]] = []
         for deg in (0, 45, 90, 135):
             b = QPushButton(f"{deg}°")
             b.clicked.connect(lambda _=False, a=deg: self._test_hw_now(angle=a))
             self._hw_test_btns.append(b)
+            self._angle_btns.append((deg, b))
             ang_row.addWidget(b)
         l1.addLayout(ang_row)
         lay.addWidget(c1)
 
-        # 2. Chinh cong suat Laser PWM + Thoi gian cho
-        c2 = QFrame()
+        # 2. Chinh cong suat Laser PWM + Thoi gian cho (chi hien tren Alice)
+        self.laser_card = QFrame()
+        c2 = self.laser_card
         c2.setObjectName("LightCard")
         l2 = QVBoxLayout(c2)
         l2.setContentsMargins(12, 10, 12, 10)
@@ -375,6 +423,15 @@ class CalibrationWizardDialog(QDialog):
         h2 = QLabel("Độ sáng tia laser")
         h2.setObjectName("SidebarHeading")
         l2.addWidget(h2)
+
+        self.pwm_warn_lbl = QLabel("Cảnh báo: PWM > 5 tia laser khá mạnh, có thể làm bão hòa hoặc hỏng LDR!")
+        self.pwm_warn_lbl.setWordWrap(True)
+        self.pwm_warn_lbl.setStyleSheet(
+            "background: #FFF1F2; color: #B00E37; border: 1px solid #B00E37; "
+            "border-radius: 0px; padding: 4px 6px; font-size: 11px; font-weight: 800;"
+        )
+        self.pwm_warn_lbl.setVisible(False)
+        l2.addWidget(self.pwm_warn_lbl)
 
         pwm_row = QHBoxLayout()
         pwm_row.addWidget(QLabel("Công suất Laser:"))
@@ -566,12 +623,35 @@ class CalibrationWizardDialog(QDialog):
             self.lbl_tb.setText("--")
         self.sl_trim_a.setValue(get_servo_trim(cal, "Alice"))
         self.sl_trim_b.setValue(get_servo_trim(cal, "Bob"))
-        self.pwm_slider.setValue(int(cal.get("laser_pwm", self.ctrl.laser_pwm)))
+        self.chk_bob_mirror.setChecked(get_bob_mirror(cal))
+        self.preset_row_widget.setVisible(self.ctrl.hw_mode == "virtual")
+        self.pwm_slider.setValue(int(self.ctrl.laser_pwm))
+        self.pwm_warn_lbl.setVisible(int(self.ctrl.laser_pwm) > LASER_PWM_WARN_THRESHOLD)
         self._show_timing(self.ctrl.timing)
         if self.ctrl.timing["source"] == "default":
             self.wait_spin.setValue(int(cal.get("optimal_wait_ms", self.ctrl.wait_ms)))
         self.sl_net_margin.setValue(int(self.ctrl.net_extra_margin_ms))
         self._set_net_mode_ui(self.ctrl.net_mode)
+        self._apply_role_visibility()
+
+    def _apply_role_visibility(self):
+        is_alice = (self.ctrl.role == "Alice")
+        is_real = (self.ctrl.hw_mode == "real")
+        has_local_bob = (not is_alice) or bool(self._resolve_bob_port()) or (not is_real)
+        # Tab 1: an dong ho va nut do LDR neu dang o Alice mach that khong cam bo Bob
+        self.c1_card.setVisible(has_local_bob)
+        self.c2_card.setVisible(has_local_bob)
+        self.alice_ldr_note.setVisible(not has_local_bob)
+        # Tab 2: an Laser tren Bob, chi hien goc 0/45 tren Bob, an trim khong dung den
+        self._tabs.setTabText(1, "Góc xoay && Laser" if is_alice else "Góc xoay && Độ trễ")
+        self.laser_card.setVisible(is_alice)
+        for w in self._trim_a_widgets:
+            w.setVisible(is_alice or not is_real)
+        for w in self._trim_b_widgets:
+            w.setVisible(has_local_bob)
+        self.chk_bob_mirror.setVisible(has_local_bob)
+        for deg, b in self._angle_btns:
+            b.setVisible(is_alice or deg in (0, 45))
 
     def _measure_room_preset(self, ambient_key: str):
         SFX.play("click")
@@ -632,7 +712,8 @@ class CalibrationWizardDialog(QDialog):
         self.sl_tb.setValue(int(round(DEFAULT_T_BLOCK * 100)))
         self.sl_trim_a.setValue(0)
         self.sl_trim_b.setValue(0)
-        self.pwm_slider.setValue(255)
+        self.chk_bob_mirror.setChecked(True)
+        self.pwm_slider.setValue(DEFAULT_LASER_PWM)
         self.alice_settle_spin.setValue(int(DEFAULT_TIMING["alice_settle_ms"]))
         self.laser_settle_spin.setValue(int(DEFAULT_TIMING["laser_settle_ms"]))
         self.wait_spin.setValue(DEFAULT_WAIT_MS)
@@ -645,6 +726,7 @@ class CalibrationWizardDialog(QDialog):
             self.ctrl.calib_2d,
             servo_trim_alice=self.sl_trim_a.value(),
             servo_trim_bob=self.sl_trim_b.value(),
+            bob_mirror=self.chk_bob_mirror.isChecked(),
             laser_pwm=self.pwm_slider.value(),
             t_q=float(self.sl_tq.value()),
             t_l=self.sl_tl.value() / 100.0,
@@ -678,6 +760,12 @@ class CalibrationWizardDialog(QDialog):
             "trim_alice": self.sl_trim_a.value(),
             "trim_bob": self.sl_trim_b.value(),
         })
+        log_event(
+            "SET",
+            f"CalibrationWizard saved t_q={self.sl_tq.value()} t_l={self.sl_tl.value()} t_block={self.sl_tb.value()} "
+            f"wait_ms={self.wait_spin.value()} pwm={self.pwm_slider.value()} "
+            f"trim_a={self.sl_trim_a.value()} trim_b={self.sl_trim_b.value()} bob_mirror={self.chk_bob_mirror.isChecked()}",
+        )
         self.accept()
 
     def _set_hw_test_enabled(self, on: bool):
@@ -704,7 +792,15 @@ class CalibrationWizardDialog(QDialog):
         self._set_hw_test_enabled(False)
         trim = self.sl_trim_a.value() if self.ctrl.role == "Alice" else self.sl_trim_b.value()
         self.hw_test_status.setText("Đang gửi lệnh xuống ESP32...")
-        self._hw_test_worker = QuickHwTestWorker(self.ctrl.com_port, self.ctrl.role, angle, laser_pwm, trim, self)
+        self._hw_test_worker = QuickHwTestWorker(
+            self.ctrl.com_port,
+            self.ctrl.role,
+            angle,
+            laser_pwm,
+            trim,
+            bob_mirror=self.chk_bob_mirror.isChecked(),
+            parent=self,
+        )
         self._hw_test_worker.finished_msg.connect(self._on_hw_test_done)
         if laser_pwm is not None and self.ctrl.role == "Alice":
             self.ctrl.manual_laser_on = laser_pwm > 0
@@ -738,6 +834,7 @@ class CalibrationWizardDialog(QDialog):
 
     def _on_pwm_changed(self, val: int):
         self.pwm_val_lbl.setText(f"{val} / 255")
+        self.pwm_warn_lbl.setVisible(val > LASER_PWM_WARN_THRESHOLD)
         self.ctrl.sync_virtual_settings(
             self.ctrl.virtual_cfg.ambient_mode,
             self.ctrl.virtual_cfg.channel_item,
@@ -745,20 +842,50 @@ class CalibrationWizardDialog(QDialog):
             broadcast=True,
         )
 
-    def _toggle_live_meter(self, checked: bool):
+    def _resolve_bob_port(self) -> str:
+        """Tra ve cong COM cua bo Bob (hoac '' neu dang mo phong / chi co bo Alice)."""
+        if self.ctrl.hw_mode == "virtual":
+            return ""
+        if self.ctrl.role == "Bob":
+            p = str(self.ctrl.com_port or "").strip()
+            return "" if (not p or p.startswith("(")) else p
+        parent = self.parent()
+        p = str(getattr(parent, "_detected_bob_port", "") or "").strip()
+        return "" if (not p or p.startswith("(")) else p
+
+    def _toggle_live_meter(self, _checked: bool):
         SFX.play("click")
-        if checked:
-            self._start_live()
-        else:
+        if self._live_worker is not None:
             self._stop_live()
+        else:
+            self._start_live()
 
     def _start_live(self):
         self._stop_live()
-        self.sparkline.clear_data()
-        self.live_btn.setText("Dừng xem")
+        if self.ctrl.is_busy():
+            self.grade_detail.setText("Đang có phiên đo chạy, chờ xong rồi bật Xem trực tiếp.")
+            return
         vcfg = self.ctrl.virtual_cfg if self.ctrl.hw_mode == "virtual" else None
+        bob_port = self._resolve_bob_port()
+        if vcfg is None and not bob_port:
+            self.adc_big.setText("Cần bo Bob")
+            self.grade_detail.setText(
+                "Cảm biến LDR nằm ở bo Bob. Hãy bấm 'Tự hiệu chuẩn' để đo qua mạng, cắm thêm bo Bob vào máy này, hoặc mở trên máy Bob."
+            )
+            return
+        self.sparkline.clear_data()
+        self.live_btn.blockSignals(True)
+        self.live_btn.setChecked(True)
+        self.live_btn.setText("Dừng xem")
+        self.live_btn.blockSignals(False)
         trim = get_servo_trim(self.ctrl.calib_2d, "Bob")
-        self._live_worker = LiveLdrMonitorWorker(self.ctrl.com_port, virtual_cfg=vcfg, servo_trim=trim, parent=self)
+        self._live_worker = LiveLdrMonitorWorker(
+            bob_port,
+            virtual_cfg=vcfg,
+            servo_trim=trim,
+            bob_mirror=self.chk_bob_mirror.isChecked(),
+            parent=self,
+        )
         self._live_worker.adc_sample.connect(self._on_live_sample)
         self._live_worker.error_occurred.connect(lambda e: (self.adc_big.setText("Lỗi"), self.grade_detail.setText(e), self._stop_live()))
         self._live_worker.start()
@@ -767,7 +894,13 @@ class CalibrationWizardDialog(QDialog):
         if self._live_worker is not None:
             w = self._live_worker
             self._live_worker = None
+            for sig in (w.adc_sample, w.error_occurred):
+                try:
+                    sig.disconnect()
+                except TypeError:
+                    pass
             w.stop()
+            retire_thread(w)
         self.live_btn.blockSignals(True)
         self.live_btn.setChecked(False)
         self.live_btn.setText("Xem trực tiếp")
@@ -784,12 +917,26 @@ class CalibrationWizardDialog(QDialog):
             return
         SFX.play("click")
         self._stop_live()
+        vcfg = self.ctrl.virtual_cfg if self.ctrl.hw_mode == "virtual" else None
+        bob_port = self._resolve_bob_port()
+        if vcfg is None and not bob_port:
+            self.dark_prog.setFormat("Cần bo Bob")
+            self.grade_detail.setText(
+                "Cảm biến LDR nằm ở bo Bob. Hãy bấm 'Tự hiệu chuẩn' để đo qua mạng, cắm thêm bo Bob vào máy này, hoặc mở trên máy Bob."
+            )
+            return
         self.dark_btn.setEnabled(False)
         self.dark_prog.setValue(0)
         self.dark_prog.setFormat("Đang đo %p%")
-        vcfg = self.ctrl.virtual_cfg if self.ctrl.hw_mode == "virtual" else None
         trim = get_servo_trim(self.ctrl.calib_2d, "Bob")
-        self._dark_worker = DarkMeasureWorker(self.ctrl.com_port, samples=15, virtual_cfg=vcfg, servo_trim=trim, parent=self)
+        self._dark_worker = DarkMeasureWorker(
+            bob_port,
+            samples=15,
+            virtual_cfg=vcfg,
+            servo_trim=trim,
+            bob_mirror=self.chk_bob_mirror.isChecked(),
+            parent=self,
+        )
         self._dark_worker.progress_sample.connect(lambda c, t, v: (self.dark_prog.setMaximum(t), self.dark_prog.setValue(c), self._on_live_sample(v)))
         self._dark_worker.finished_dark.connect(self._on_dark_done)
         self._dark_worker.error_occurred.connect(lambda e: (self.dark_btn.setEnabled(True), self.dark_prog.setFormat("Lỗi"), self.grade_detail.setText(e)))
@@ -811,15 +958,41 @@ class CalibrationWizardDialog(QDialog):
         self.scan_prog.setFormat(f"{label} %p%")
 
     def _on_ctrl_busy(self, busy: bool, _task: str):
-        self.btn_auto_all.setEnabled(not busy)
-        self.scan_btn.setEnabled(not busy)
-        self.lat_btn.setEnabled(not busy)
-        self.dark_btn.setEnabled(not busy)
-        self._set_hw_test_enabled(not busy)
+        en = not busy
+        for w in (
+            self.btn_auto_all,
+            self.scan_btn,
+            self.lat_btn,
+            self.dark_btn,
+            self.live_btn,
+            self.btn_save,
+            self.btn_reset,
+            self.pwm_slider,
+            self.sl_trim_a,
+            self.sl_trim_b,
+            self.chk_bob_mirror,
+            self.preset_row_widget,
+            self.alice_settle_spin,
+            self.laser_settle_spin,
+            self.wait_spin,
+            self.sl_tq,
+            self.sl_tl,
+            self.sl_tb,
+        ):
+            w.setEnabled(en)
+        self._set_hw_test_enabled(en)
         if not busy and self.ctrl.env_calibrated:
             self.auto_all_status.setText(
                 f"Đã hiệu chuẩn: Lỗi <= {self.ctrl.t_q:.0f}% · Sáng >= {self.ctrl.t_l * 100:.0f}% · Bob {self.ctrl.wait_ms} ms"
             )
+
+    def _on_calib_step_detail(self, text: str, _frac: float):
+        if text:
+            self.auto_all_status.setText(text)
+
+    def _on_ctrl_error(self, msg: str):
+        if msg:
+            self.auto_all_status.setText(f"Lỗi: {msg}")
 
     def _on_calib_updated(self, _calib: dict, _analysis: dict):
         self._refresh_analysis()
@@ -876,6 +1049,20 @@ class CalibrationWizardDialog(QDialog):
     def done(self, result: int):
         # "Đóng", "Lưu", Esc khong goi closeEvent: phai nha cong COM o day
         self._stop_live()
+        for sig, slot in (
+            (self.ctrl.calib_updated, self._on_calib_updated),
+            (self.ctrl.env_calibration_state_changed, self._on_env_calib_changed),
+            (self.ctrl.live_adc_sample, self._on_live_sample),
+            (self.ctrl.progress_changed, self._on_ctrl_progress),
+            (self.ctrl.busy_changed, self._on_ctrl_busy),
+            (self.ctrl.timing_changed, self._show_timing),
+            (self.ctrl.calib_step_detail, self._on_calib_step_detail),
+            (self.ctrl.error_emitted, self._on_ctrl_error),
+        ):
+            try:
+                sig.disconnect(slot)
+            except TypeError:
+                pass
         for w in (self._dark_worker, self._hw_test_worker):
             if w is not None and w.isRunning():
                 w.wait(2500)

@@ -10,6 +10,7 @@ from PyQt6.QtGui import (
     QBrush,
     QColor,
     QFont,
+    QFontMetrics,
     QLinearGradient,
     QPainter,
     QPainterPath,
@@ -114,7 +115,7 @@ class OpticalBench2DWidget(QWidget):
         self._pinned_part: str = ""
 
         self._timer = QTimer(self)
-        self._timer.setInterval(33)  # mac dinh 30 FPS tiet kiem CPU, muot theo dt thuc
+        self._timer.setInterval(16)  # mac dinh 60 FPS muot theo dt thuc
         self._timer.timeout.connect(self._tick)
 
     def set_fps_mode(self, low_power: bool):
@@ -1092,17 +1093,21 @@ class OpticalBench2DWidget(QWidget):
 
         # Banner tien trinh Hieu chuan truc tiep tren 2D (B3 - reset brush de giu nen navy sac net!)
         if not self._game_mode and self._calib_banner_prog >= 0.0 and self._calib_banner_text:
-            bw = min(w - 40.0, 356.0)
+            banner_font = QFont("JetBrains Mono", 8, QFont.Weight.Bold)
+            fm = QFontMetrics(banner_font)
+            tw = fm.horizontalAdvance(self._calib_banner_text)
+            bw = max(240.0, min(w - 24.0, tw + 28.0))
             bx = (w - bw) * 0.5
             by = 36.0
+            shown_txt = fm.elidedText(self._calib_banner_text, Qt.TextElideMode.ElideRight, int(bw - 16.0))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.fillRect(QRectF(bx, by, bw, 30.0), QColor("#080B33"))
             p.fillRect(QRectF(bx + 2.0, by + 24.0, max(0.0, (bw - 4.0) * min(1.0, self._calib_banner_prog)), 4.0), QColor("#00E5A8"))
             p.setPen(QPen(QColor("#FFD43B"), 1.8))
             p.drawRect(QRectF(bx, by, bw, 30.0))
-            p.setFont(QFont("JetBrains Mono", 8, QFont.Weight.Bold))
+            p.setFont(banner_font)
             p.setPen(QColor("#FFD43B"))
-            p.drawText(QRectF(bx + 8.0, by + 2.0, bw - 16.0, 21.0), Qt.AlignmentFlag.AlignCenter, self._calib_banner_text)
+            p.drawText(QRectF(bx + 8.0, by + 2.0, bw - 16.0, 21.0), Qt.AlignmentFlag.AlignCenter, shown_txt)
 
         # The thong so khi hover/click vao tung linh kien (D3)
         active_part = self._hover_part or self._pinned_part

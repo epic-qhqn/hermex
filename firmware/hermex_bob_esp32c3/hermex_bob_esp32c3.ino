@@ -1,10 +1,10 @@
 /*
-  hermex_bob_esp32c3.ino - HERMEX Bob Firmware v2.0.0 (ESP32-C3 Super Mini)
+  hermex_bob_esp32c3.ino - HERMEX Bob Firmware v2.1.0 (ESP32-C3 Super Mini)
   Board: ESP32C3 Dev Module | USB CDC On Boot: Enabled | Lib: ESP32Servo
-  Kien truc Zero-Heap, nen co 1 byte, khong dau phay dong, 6 lop phong ve phan cung.
+  Kien truc Zero-Heap, nen co 1 byte, khong dau phay dong, 7 lop phong ve phan cung & chong shock nguon.
 
   Phan cung chot:
-    - Adapter 5V 1A + cum tu dem 2000uF (2x1000uF) -> BAT BUOC xoay mem 4 deg / 20ms
+    - Adapter 5V 1A + cum tu dem 2000uF (2x1000uF) -> xoay lien mach 5 deg/20ms (50 Hz, BL:0 mac dinh)
     - Servo MG996R: GPIO4 (qua tro R2B 220 Ohm) -> LEDC Timer 0, 50 Hz, 550..2400 us
     - Module LDR LM393 (3V3 + tu 104 C3B/C4B): AO -> GPIO1 (ADC1_CH1, 12-bit, ADC_11db)
 
@@ -13,10 +13,10 @@
     - "<0..180>,<wait>\n"   -> xoay mem + cho wait_ms (0..5000) -> "LDR:<val>"
     - "R\n"                 -> doc nhanh 16 mau cat gon -> "LDR:<val>"
     - "RS\n"                -> thong ke 16 mau -> "LDR_STAT:<mean>,<min>,<max>,<spread>"
-    - "VER\n"               -> "VER:BOB,2.0.0"
+    - "VER\n"               -> "VER:BOB,2.1.0"
     - "PING\n"              -> "PONG"
-    - "STOP\n"              -> dung khan, nha Servo -> "STOPPED"
-    - "DETACH\n"            -> nha Servo chu dong -> "DETACHED"
+    - "STOP\n"              -> dung khan, nha Servo (keo GPIO4 LOW) -> "STOPPED"
+    - "DETACH\n"            -> nha Servo chu dong (keo GPIO4 LOW) -> "DETACHED"
     - "BL:<0|1>\n"          -> tat/bat chong ro banh rang 1 chieu -> "BL:<0|1>"
     - "STAT\n"              -> xuat 1 dong chan doan (goc, LDR, nhiet, brownout, uptime)
     - "TEST\n"              -> bai tu kiem tra ban han (LDR + canh bao noi/dut + Servo)
@@ -26,7 +26,7 @@
 #include <esp_system.h>
 #include <esp_task_wdt.h>
 
-static constexpr const char* FW_VERSION = "2.0.0";
+static constexpr const char* FW_VERSION = "2.1.0";
 
 // Chan & hang so phan cung (0 byte SRAM)
 static constexpr uint8_t SERVO_PIN = 4;
@@ -36,8 +36,11 @@ static constexpr uint8_t MIN_ANGLE = 0;
 static constexpr uint8_t MAX_ANGLE = 180;
 static constexpr uint16_t SERVO_MIN_US = 550;
 static constexpr uint16_t SERVO_MAX_US = 2400;
-static constexpr uint8_t SERVO_STEP_DEG = 4;       // Xoay mem hon cho nguon 5V 1A
-static constexpr uint8_t SERVO_STEP_DELAY_MS = 20; // Giu dong dinh < 500 mA
+static constexpr uint8_t SERVO_STEP_DEG = 5;              // 250 deg/s, dong bo 50 Hz, diu cho nguon 5V 1A
+static constexpr uint8_t SERVO_STEP_DELAY_MS = 20;        // 1 cap nhat / 1 chu ky PWM 50 Hz (khong giat)
+static constexpr uint8_t SERVO_LARGE_DEG = 30;            // Goc <= 30 deg khong nang san
+static constexpr uint8_t SERVO_LARGE_EXTRA_BASE_MS = 40;  // San toi thieu cho banh rang kho dau (< 0.2s)
+static constexpr uint8_t SERVO_LARGE_EXTRA_MAX_MS = 140;
 static constexpr uint8_t BACKLASH_DEG = 8;
 
 static constexpr uint16_t SETTLE_DELAY_MS = 300;
@@ -45,7 +48,8 @@ static constexpr uint16_t MAX_WAIT_MS = 5000;
 static constexpr uint8_t LDR_BURST_SAMPLES = 16;
 static constexpr uint8_t LDR_TRIM_EDGE = 3;
 
-static constexpr uint32_t AUTO_DETACH_MS = 2500UL;
+static constexpr uint32_t AUTO_DETACH_MS = 2000UL;
+static constexpr uint32_t BOOT_SETTLE_MS = 250UL;
 static constexpr uint16_t THERMAL_MAX_DEG = 720;
 static constexpr uint16_t THERMAL_LOW_DEG = 180;
 static constexpr uint16_t THERMAL_RECOVER_DEG = 360;
@@ -80,6 +84,7 @@ struct BobState {
   uint16_t lastLdr;
   uint16_t thermalBudget;
   uint8_t curAngle;
+  uint8_t lastMoveDelta;
   uint8_t flags;
   uint8_t resetReason;
   uint8_t rxLen;
@@ -243,7 +248,12 @@ static void detachServoNow() {
     gServo.detach();
     gSt.flags &= (uint8_t)~F_ATTACHED;
   }
+  // Keo chan tin hieu LOW khi nha de tranh cap ap nguoc qua servo khi chua cam nguon 5V ngoai
+  pinMode(SERVO_PIN, OUTPUT);
+  digitalWrite(SERVO_PIN, LOW);
 }
+
+static bool safeDelayMs(uint32_t ms);
 
 static void ensureServoAttached() {
   if ((gSt.flags & F_ATTACHED) == 0u) {
@@ -251,7 +261,7 @@ static void ensureServoAttached() {
     gServo.attach(SERVO_PIN, SERVO_MIN_US, SERVO_MAX_US);
     gServo.write(gSt.curAngle);
     gSt.flags |= F_ATTACHED;
-    delay(25);
+    (void)safeDelayMs(30u);
   }
 }
 
@@ -370,6 +380,9 @@ static bool rampServoTo(uint8_t targetAngle) {
 static bool moveServoSmooth(uint8_t targetAngle) {
   if (targetAngle > MAX_ANGLE) targetAngle = MAX_ANGLE;
   gSt.flags &= (uint8_t)~F_ABORT;
+  gSt.lastMoveDelta = (targetAngle > gSt.curAngle)
+    ? (uint8_t)(targetAngle - gSt.curAngle)
+    : (uint8_t)(gSt.curAngle - targetAngle);
   if (targetAngle == gSt.curAngle) {
     gSt.lastMoveEndMs = millis();
     return true;
@@ -562,8 +575,20 @@ static void handleCommand(const char* raw, uint8_t rawLen) {
     Serial.println("STOPPED");
     return;
   }
-  if (waitMs > 0u) {
-    if (!safeDelayMs(waitMs)) {
+  // Chi dat san toi thieu (40..140 ms) cho goc > 30 deg; KHONG cong don len waitMs binh thuong
+  uint16_t effWait = waitMs;
+  if (gSt.lastMoveDelta > SERVO_LARGE_DEG) {
+    uint16_t minExtra = (uint16_t)(
+      (uint32_t)SERVO_LARGE_EXTRA_BASE_MS +
+      ((uint32_t)(gSt.lastMoveDelta - SERVO_LARGE_DEG) * (uint32_t)(SERVO_LARGE_EXTRA_MAX_MS - SERVO_LARGE_EXTRA_BASE_MS)) / 105u
+    );
+    if (minExtra > SERVO_LARGE_EXTRA_MAX_MS) minExtra = SERVO_LARGE_EXTRA_MAX_MS;
+    if (effWait < minExtra) {
+      effWait = minExtra;
+    }
+  }
+  if (effWait > 0u) {
+    if (!safeDelayMs(effWait)) {
       Serial.println("STOPPED");
       return;
     }
@@ -612,6 +637,10 @@ static void readSerialCommands() {
 // ----------------- SETUP & LOOP -----------------
 
 void setup() {
+  // Giu chan tin hieu Servo o muc LOW ngay tu luc cap dien (chong giat / nguoc ap)
+  pinMode(SERVO_PIN, OUTPUT);
+  digitalWrite(SERVO_PIN, LOW);
+
   Serial.begin(115200);
 
   gSt.lastMoveEndMs = millis();
@@ -620,7 +649,9 @@ void setup() {
   gSt.lastLdr = 0u;
   gSt.thermalBudget = THERMAL_MAX_DEG;
   gSt.curAngle = 0u;
-  gSt.flags = (uint8_t)(F_BACKLASH | F_AUTO_DET);
+  gSt.lastMoveDelta = 0u;
+  // Tat F_BACKLASH mac dinh (BL:0) de banh rang in 3D kho dau khong phai dao chieu 2 lan
+  gSt.flags = (uint8_t)(F_AUTO_DET);
   gSt.resetReason = (uint8_t)esp_reset_reason();
   if (gSt.resetReason == ESP_RST_BROWNOUT) {
     gSt.flags |= F_BROWNOUT;
@@ -630,12 +661,9 @@ void setup() {
   analogReadResolution(12);
   analogSetPinAttenuation(LDR_PIN, ADC_11db);
 
+  // Cap Timer 0 nhung de Servo detached cho toi khi co lenh goc dau tien
   ESP32PWM::allocateTimer(0);
-  gServo.setPeriodHertz(50);
-  gServo.attach(SERVO_PIN, SERVO_MIN_US, SERVO_MAX_US);
-  gServo.write(0);
-  gSt.flags |= F_ATTACHED;
-  delay(300);
+  delay(BOOT_SETTLE_MS);
 
   gSt.lastMoveEndMs = millis();
   initHardwareWdt();

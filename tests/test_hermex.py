@@ -60,7 +60,14 @@ def _pump_until(pred, timeout_s: float = 12.0):
 class TestHermexV3(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        from unittest import mock
         cls.app = QApplication.instance() or QApplication(sys.argv)
+        cls._calib_patch = mock.patch("hermex.core.protocol_session.load_calib_2d", return_value=None)
+        cls._calib_patch.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._calib_patch.stop()
 
     def test_01_3d_exports_integrity(self):
         app_json = os.path.join(ROOT_DIR, "src", "hermex", "assets", "hermex_model_3d.json")
@@ -965,6 +972,7 @@ class TestHermexV3(unittest.TestCase):
             win.tabs.setCurrentIndex(1)
             win.pixel_game._select_game_mode("hw")
             win.pixel_game._set_hw_sub("h1")
+            win.pixel_game._hw_h1_awaiting = True
             win.pixel_game._on_real_channel_result({"status": "GREEN", "qber": 2.0, "mean_l": 0.94})
             self.assertFalse(win.pixel_game._h1_confirm_box.isHidden())
             win.pixel_game.btn_h1_eve_won.click()
@@ -997,7 +1005,7 @@ class TestHermexV3(unittest.TestCase):
 
         manifest_path = pathlib.Path(ROOT_DIR, "firmware", "firmware_manifest.json")
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        self.assertEqual(manifest.get("firmware_version"), "2.0.0")
+        self.assertEqual(manifest.get("firmware_version"), "2.1.0")
         self.assertEqual(manifest.get("version_cmd"), "VER\n")
         self.assertEqual(manifest.get("selftest_cmd"), "TEST\n")
 
@@ -1009,8 +1017,24 @@ class TestHermexV3(unittest.TestCase):
             self.assertNotIn("\u2013", raw, f"En dash in {name}")
             code = strip_comments(raw)
             self.assertIsNone(re.search(r"\bString\b", code), f"Heap String forbidden in {name} firmware")
-            for sym in ("esp_task_wdt", "esp_reset_reason", "F_RX_OVF", "VER", "STAT", "STOP", "DETACH", "TEST", "BL:"):
+            for sym in (
+                "esp_task_wdt",
+                "esp_reset_reason",
+                "F_RX_OVF",
+                "VER",
+                "STAT",
+                "STOP",
+                "DETACH",
+                "TEST",
+                "BL:",
+                "SERVO_LARGE_DEG",
+                "SERVO_STEP_DELAY_MS = 20",
+                "BOOT_SETTLE_MS",
+            ):
                 self.assertIn(sym, code, f"Missing {sym} in {name} firmware")
+            self.assertNotIn("SERVO_CHUNK_PAUSE_MS", code, f"Mid-move pause breaks gear momentum in {name}")
+            self.assertIn("digitalWrite(SERVO_PIN, LOW)", code, f"Missing anti-backpower LOW in {name}")
+        self.assertNotIn("{0, 64, 128, 255", alice_src, "Self-test must not blast high PWM into LDR")
 
         self.assertIn("LASER_PWM_FREQ = 500;", alice_src)
         self.assertIn("WD:", alice_src)
@@ -1390,10 +1414,11 @@ class TestHermexV3(unittest.TestCase):
         import re
         from hermex.core.qkd_engine import DEFAULT_LASER_PWM, pwm_to_visual_brightness
 
-        # 1. Mac dinh PWM = 5/255 va duong cong sang 2D (0 -> 0%, 5 -> 50%, 255 -> 100%)
+        # 1. Mac dinh PWM = 5/255 va duong cong sang 2D (0 -> 0%, 1 -> 50%, 5 -> 75%, 255 -> 100%)
         self.assertEqual(DEFAULT_LASER_PWM, 5)
         self.assertAlmostEqual(pwm_to_visual_brightness(0), 0.0, places=3)
-        self.assertAlmostEqual(pwm_to_visual_brightness(5), 0.5, places=3)
+        self.assertAlmostEqual(pwm_to_visual_brightness(1), 0.50, places=3)
+        self.assertAlmostEqual(pwm_to_visual_brightness(5), 0.75, places=3)
         self.assertAlmostEqual(pwm_to_visual_brightness(255), 1.0, places=3)
         self.assertGreater(pwm_to_visual_brightness(100), pwm_to_visual_brightness(5))
 
@@ -1409,36 +1434,87 @@ class TestHermexV3(unittest.TestCase):
             pathlib.Path(ROOT_DIR, "firmware", "hermex_bob_esp32c3", "hermex_bob_esp32c3.ino").read_text(encoding="utf-8")
         )
         self.assertIn("DEFAULT_LASER_PWM = 5;", alice_code)
+        self.assertNotIn("HOST_LOST_MS", alice_code)
+        self.assertNotIn("HOST_LOST_MS", bob_code)
         for nm, code in (("alice", alice_code), ("bob", bob_code)):
             self.assertIsNone(re.search(r"\bString\b", code), f"Heap String in {nm}")
             self.assertIn("lastServoCmdMs", code, f"Missing anti-spam in {nm}")
             self.assertIn("delay(1);", code, f"Missing idle yield in {nm}")
 
-        # 3. Tu nhan dien Alice/Bob an toan + Giao dien nang cao 3 tab responsive
+        # 3. Luon mo app voi PWM=1, canh bao do > 5, goi y doi vai (khong tu nhay), nhan vai mau do/xanh
         from unittest import mock
+        from hermex.ui.calibration_wizard import CalibrationWizardDialog
+        from hermex.ui.firmware_dialog import Esp32FlasherDialog
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
+            json.dump({"Alice": {"laser_pwm": 80}, "Bob": {"laser_pwm": 60}}, tf)
             settings_tmp = tf.name
         try:
-            with mock.patch("hermex.core.protocol_session.load_calib_2d", return_value=None):
+            with mock.patch("hermex.core.protocol_session.load_calib_2d", return_value={"laser_pwm": 50}):
                 win = MainWindow(initial_role="alice", settings_path=settings_tmp, initial_mode="lab")
             self.assertEqual(win.lab_tabs.count(), 3)
             self.assertEqual(win.pwm_slider.value(), 5)
             self.assertEqual(win.ctrl.laser_pwm, 5)
 
-            # Chi thay Bob -> tu chuyen sang Bob
-            win._on_ports_detected({"alice": None, "bob": "COM7"})
+            # Canh bao PWM > 5 mau do trong sidebar nang cao va CalibrationWizardDialog
+            self.assertTrue(win.lab_pwm_warn_lbl.isHidden())
+            win.pwm_slider.setValue(6)
+            self.assertFalse(win.lab_pwm_warn_lbl.isHidden())
+            win.pwm_slider.setValue(5)
+            self.assertTrue(win.lab_pwm_warn_lbl.isHidden())
+
+            wiz = CalibrationWizardDialog(win.ctrl, win)
+            self.assertEqual(wiz.pwm_slider.value(), 5)
+            self.assertTrue(wiz.pwm_warn_lbl.isHidden())
+            wiz.pwm_slider.setValue(7)
+            self.assertFalse(wiz.pwm_warn_lbl.isHidden())
+            self.assertIn("#B00E37", wiz.role_badge_lbl.styleSheet())
+            # Nut Xem truc tiep phai bat va DUNG sach (khong bi khoi dong lai vo han)
+            wiz.live_btn.click()
+            self.assertIsNotNone(wiz._live_worker)
+            self.assertTrue(wiz.live_btn.isChecked())
+            self.assertEqual(wiz.live_btn.text(), "Dừng xem")
+            wiz.live_btn.click()
+            self.assertIsNone(wiz._live_worker)
+            self.assertFalse(wiz.live_btn.isChecked())
+            self.assertEqual(wiz.live_btn.text(), "Xem trực tiếp")
+            wiz.close()
+
+            fw_dlg = Esp32FlasherDialog("Bob", "", win)
+            self.assertIn("#1F2FBF", fw_dlg.app_role_badge.styleSheet())
+            fw_dlg.close()
+
+            # Nhan vai mau do cho Alice, mau xanh cho Bob trong Settings & Lab
+            self.assertIn("#B00E37", win.menu_role_lbl.styleSheet())
+            self.assertIn("#B00E37", win.lab_role_badge.styleSheet())
+
+            # Chi thay Bob khi dang o Alice -> KHONG tu chuyen, chi hien goi y (co the Bo qua)
+            win.ctrl.hw_mode = "real"
+            self.assertEqual(win.role_suggest_bar.objectName(), "RoleSuggestBar")
+            win._on_ports_detected({"alice": None, "bob": "COM7", "ports": ["COM7", "COM9"]})
+            self.assertEqual(win.ctrl.role, "Alice")
+            self.assertEqual(win.ctrl.com_port, "COM9")
+            self.assertFalse(win.role_suggest_bar.isHidden())
+            self.assertEqual(win.bench_coach.btn_action.text(), "Đổi sang Bob")
+            win.btn_role_suggest_skip.click()
+            self.assertTrue(win.role_suggest_bar.isHidden())
+            win._on_ports_detected({"alice": None, "bob": "COM7", "ports": ["COM7", "COM9"]})
+            self.assertTrue(win.role_suggest_bar.isHidden())
+
+            # Quet lai thu cong -> hien lai goi y -> bam Doi sang Bob
+            win._dismissed_role_hint = None
+            win._on_ports_detected({"alice": None, "bob": "COM7", "ports": ["COM7"]})
+            self.assertFalse(win.role_suggest_bar.isHidden())
+            win.btn_role_suggest_go.click()
             self.assertEqual(win.ctrl.role, "Bob")
             self.assertEqual(win.ctrl.com_port, "COM7")
-
-            # Chi thay Alice -> tu chuyen sang Alice
-            win._on_ports_detected({"alice": "COM5", "bob": None})
-            self.assertEqual(win.ctrl.role, "Alice")
-            self.assertEqual(win.ctrl.com_port, "COM5")
+            self.assertIn("#1F2FBF", win.menu_role_lbl.styleSheet())
+            self.assertIn("#1F2FBF", win.lab_role_badge.styleSheet())
 
             # Thay CA 2 mach cung 1 may -> GIU NGUYEN vai tro hien tai (khong nhay loan)
-            win._on_ports_detected({"alice": "COM5", "bob": "COM7"})
-            self.assertEqual(win.ctrl.role, "Alice")
-            self.assertEqual(win.ctrl.com_port, "COM5")
+            win._on_ports_detected({"alice": "COM5", "bob": "COM7", "ports": ["COM5", "COM7"]})
+            self.assertEqual(win.ctrl.role, "Bob")
+            self.assertEqual(win.ctrl.com_port, "COM7")
+            self.assertTrue(win.role_suggest_bar.isHidden())
             self.assertIn("COM5", win.esp_status_lbl.text())
             self.assertIn("COM7", win.esp_status_lbl.text())
 
@@ -1459,7 +1535,15 @@ class TestRealBoardFixes(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication(sys.argv)
 
     def test_19_latency_math_and_manual_timing(self):
-        from hermex.core.latency import build_timing, clamp_timing, response_times, settle_time_ms
+        from hermex.core.latency import build_timing, clamp_timing, response_times, servo_move_extra_ms, settle_time_ms
+
+        self.assertEqual(servo_move_extra_ms(0), 0)
+        self.assertEqual(servo_move_extra_ms(30), 0)
+        self.assertEqual(servo_move_extra_ms(45, supports_v2=True, timing_measured=False), 0)
+        self.assertEqual(servo_move_extra_ms(90, supports_v2=True, timing_measured=False), 0)
+        self.assertTrue(0 < servo_move_extra_ms(135, supports_v2=True, timing_measured=False) <= 20)
+        self.assertTrue(0 < servo_move_extra_ms(135, supports_v2=True, timing_measured=True) <= 20)
+        self.assertTrue(20 <= servo_move_extra_ms(135, supports_v2=False, timing_measured=False) <= 80)
 
         base = [1000] * 10
         ramp = [(t, max(400, 1000 - max(0, t - 100) * 6)) for t in range(0, 600, 10)]
@@ -2170,7 +2254,7 @@ class TestQaRegression(unittest.TestCase):
         self.assertEqual(win.chat_panel.input_edit.text(), "alo")
         self.assertIn("máy Bob", win.chat_panel._last_note)
         win._set_hw_mode("real")
-        self.assertEqual(win.kpi_l_sub.text(), "Bấm Đo ánh sáng trước")
+        self.assertEqual(win.kpi_l_sub.text(), "Bấm Đo sáng trước")
         win._set_hw_mode("virtual")
         self.assertEqual(win.kpi_l_sub.text(), "Máy tự đo khi tạo khóa")
 
@@ -2279,6 +2363,678 @@ class TestQaRegression(unittest.TestCase):
             a.sync_virtual_settings("classroom", "clean", laser_pwm=v)
         self.assertTrue(_pump_until(lambda: b.virtual_cfg.laser_pwm == 59, 3.0))
         self.assertEqual(sent.count("VIRTUAL_SYNC"), 1)
+
+    def test_35_real_hw_mirror_spinbox_and_mode_badges(self):
+        """Goc doi mat Bob, canh bao col_span_net am, het race repeat#2, nut do sang Alice, mui ten QSpinBox, badge 1/2 may."""
+        import pathlib
+        from hermex.core.calibration import (
+            analyze_environment,
+            bob_physical_angle,
+            compute_adaptive_thresholds,
+            get_bob_mirror,
+            has_bad_calib_contrast,
+        )
+        from hermex.core.qkd_engine import DEFAULT_LASER_PWM
+        from hermex.ui.calibration_wizard import CalibrationWizardDialog
+        from hermex.ui.theme import build_hermex_qss
+
+        # 1. Bob face-to-face short-travel mirror mapping (180 <-> 135)
+        self.assertTrue(get_bob_mirror(None))
+        self.assertEqual(bob_physical_angle(0, 0, True), 180)
+        self.assertEqual(bob_physical_angle(45, 0, True), 135)
+        self.assertEqual(bob_physical_angle(90, 0, True), 90)
+        self.assertEqual(bob_physical_angle(135, 0, True), 45)
+        self.assertEqual(bob_physical_angle(0, 0, False), 0)
+        self.assertEqual(bob_physical_angle(45, 0, False), 45)
+        self.assertEqual(bob_physical_angle(45, -2, True), 133)
+
+        # 2. Negative col_span_net must warn loudly, never report clean room
+        inv_cal = {
+            "per_bob_angle": {
+                "0": {"col_span_net": 2262.3, "i_ref_net": 2642.3, "leakage_pct": 14.4},
+                "45": {"col_span_net": -269.3, "i_ref_net": 652.7, "leakage_pct": 141.3},
+            }
+        }
+        ad = compute_adaptive_thresholds(4070.0, 6.3, inv_cal)
+        self.assertNotIn("Phòng tối / Ánh sáng chuẩn", ad["env_label"])
+        self.assertIn("45°", ad["rationale"])
+        an = analyze_environment(4070.0, 6.3, inv_cal)
+        self.assertEqual(an["grade"], "bad")
+        self.assertIn("Đảo chiều Servo Bob", " ".join(an["tips"]))
+        bad_msg = has_bad_calib_contrast(inv_cal)
+        self.assertIsNotNone(bad_msg)
+        self.assertIn("45°", bad_msg)
+        self.assertIsNone(
+            has_bad_calib_contrast({"per_bob_angle": {"0": {"col_span_net": 2000}, "45": {"col_span_net": 2500}}})
+        )
+
+        # 3. Latency repeat #2 waits for _on_alice_laser_done before sending next LAT_PROBE
+        a, _b = self._pair()
+        a.hw_mode = "real"
+        a._lat_open()
+        a._lat_idx = 1  # laser_off
+        sent_types = []
+        a._send_tcp = lambda p: sent_types.append(p.get("type"))
+        fake_hw = mock.MagicMock()
+        a.hw = fake_hw
+        a._dispatch_latency("LAT_RESULT", {"probe": "laser_off", "ms": 500.0, "onset": 15.0})
+        self.assertEqual(sent_types, [], "Repeat #2 must wait for laser settle before sending LAT_PROBE")
+        fake_hw.enqueue_alice_laser.assert_called_once_with(0, a.laser_pwm, settle_s=0.70)
+        a._on_alice_laser_done(0, a.laser_pwm)
+        self.assertEqual(sent_types, ["LAT_PROBE"])
+        a._lat_timer.stop()
+        a._active_task = "idle"
+        a.hw = None
+
+        # 4. CalibrationWizardDialog on Alice real mode refuses Alice COM for LDR, hides presets, resets PWM to 5
+        win = self._win()
+        win._set_hw_mode("real")
+        win._detected_bob_port = ""
+        win.ctrl.com_port = "COM_ALICE"
+        dlg = CalibrationWizardDialog(win.ctrl, win)
+        self.assertTrue(dlg.preset_row_widget.isHidden())
+        with mock.patch("hermex.ui.calibration_wizard.LiveLdrMonitorWorker") as live_w, \
+             mock.patch("hermex.ui.calibration_wizard.DarkMeasureWorker") as dark_w:
+            dlg._start_live()
+            dlg._run_dark_measure()
+            live_w.assert_not_called()
+            dark_w.assert_not_called()
+        self.assertEqual(dlg.adc_big.text(), "Cần bo Bob")
+        self.assertEqual(dlg.dark_prog.format(), "Cần bo Bob")
+        dlg.pwm_slider.setValue(200)
+        dlg.chk_bob_mirror.setChecked(False)
+        dlg._reset_defaults()
+        self.assertEqual(dlg.pwm_slider.value(), DEFAULT_LASER_PWM)
+        self.assertTrue(dlg.chk_bob_mirror.isChecked())
+        dlg.close()
+        dlg.deleteLater()
+
+        # 5. Arrow icons & QSS rules (0px border-radius)
+        sprites_dir = pathlib.Path(ROOT_DIR, "src", "hermex", "assets", "sprites")
+        self.assertTrue((sprites_dir / "arrow_up.png").is_file())
+        self.assertTrue((sprites_dir / "arrow_down.png").is_file())
+        qss = build_hermex_qss("medium")
+        for token in (
+            "QSpinBox::up-arrow",
+            "QSpinBox::down-arrow",
+            "QComboBox::down-arrow",
+            "#SegModeBtn",
+            "#ModeChipSolo",
+            "#ModeChipLan",
+        ):
+            self.assertIn(token, qss)
+
+        # 6. Clear 1-PC vs 2-PC badges (including 2 real boards on 1 PC)
+        win._set_hw_mode("virtual")
+        win._set_link_mode("solo")
+        self.assertIn("1 MÁY", win.mode_chip.text())
+        self.assertIn("1 MÁY", win.link_mode_badge.text())
+        win._set_link_mode("lan")
+        self.assertIn("2 MÁY", win.mode_chip.text())
+        self.assertIn("2 MÁY", win.link_mode_badge.text())
+        win._set_hw_mode("real")
+        win._detected_alice_port = "COM5"
+        win._detected_bob_port = "COM6"
+        win._on_ports_detected({"alice": "COM5", "bob": "COM6", "ports": ["COM5", "COM6"]})
+        self.assertTrue(win.btn_link_solo.isEnabled())
+        win._set_link_mode("solo")
+        self.assertEqual(win.mode_chip.text(), "1 MÁY · 2 MẠCH")
+        self.assertIn("2 mạch thật", win.link_mode_badge.text())
+
+    def test_36_zero_gain_guard_and_real_round_speed(self):
+        """Chong vong lap gom khoa 0 bit khi n_rounds nho, toi uu toc do cung goc & mac dinh mach that."""
+        a, _b = self._pair()
+        errs = []
+        a.error_emitted.connect(errs.append)
+
+        # 1. Zero-progress circuit breaker stops immediately when n_rounds < 64 yields 0 bits
+        a.n_rounds = 32
+        a._fill_origin = True
+        a._fill_args = {"n_rounds": 32}
+        a.last_channel_status = "GREEN"
+        a._last_batch_added = 0
+        a._zero_gain_streak = 1
+        a._finish_batch("[Alice]")
+        self.assertFalse(a._fill_origin)
+        self.assertTrue(any("0 bit" in e for e in errs))
+
+        # Stops after 2 consecutive 0-bit batches for larger n_rounds
+        errs.clear()
+        a.n_rounds = 80
+        a._fill_origin = True
+        a._fill_args = {"n_rounds": 80}
+        a._last_batch_added = 0
+        a._zero_gain_streak = 1
+        a._finish_batch("[Alice]")
+        self.assertTrue(a._fill_origin)  # 1st zero batch allowed
+        a._refill_pending = False
+        a._zero_gain_streak = 2
+        a._finish_batch("[Alice]")
+        self.assertFalse(a._fill_origin)
+        self.assertTrue(any("0 bit" in e for e in errs))
+
+        # 2. Same-angle fast path on real Alice & Bob
+        a.hw_mode = "real"
+        a.timing = {
+            "alice_settle_ms": 350,
+            "laser_settle_ms": 560,
+            "laser_on_ms": 90,
+            "laser_off_ms": 560,
+            "wait_ms": 1150,
+            "source": "measured",
+        }
+        a.wait_ms = 1150
+        a.n_rounds = 2
+        a.alice_angles = [45, 45]
+        a._last_alice_angle = 45
+        fake_hw = mock.MagicMock()
+        a.hw = fake_hw
+        a._alice_start_next_round(1)
+        fake_hw.enqueue_alice_angle.assert_called_once_with(1, 45, settle_s=0.02)
+
+        a.bob_angles = [0, 0]
+        a._last_bob_angle = 0
+        a.n_samples = 5
+        fake_hw.reset_mock()
+        a._bob_on_round_ready(1, None, dark_first=True)
+        _, kwargs = fake_hw.enqueue_bob_move_and_dark.call_args
+        self.assertEqual(fake_hw.enqueue_bob_move_and_dark.call_args[0][2], 680)  # off_ms + 120
+        self.assertEqual(kwargs.get("n_samples"), 3)
+
+        # Fast Laser-ON mode (dark_first=False): Alice 0.12s diff-angle, Bob 260ms diff-angle
+        a._session_dark_diff = False
+        a.alice_angles = [0, 90]
+        a._last_alice_angle = 0
+        fake_hw.reset_mock()
+        a._alice_start_next_round(1)
+        fake_hw.enqueue_alice_angle.assert_called_once_with(1, 90, settle_s=0.12)
+
+        a.bob_angles = [0, 45]
+        a._last_bob_angle = 0
+        fake_hw.reset_mock()
+        a._bob_on_round_ready(1, None, dark_first=False)
+        self.assertEqual(fake_hw.enqueue_bob_measure.call_args[0][2], 260)
+        a.hw = None
+
+        # _begin_alice_bb84 must turn Laser ON before Round 0 when per_round_dark_diff=False
+        a.per_round_dark_diff = False
+        a.laser_pwm = 5
+        fake_hw_init = mock.MagicMock()
+        fake_hw_init.supports_laser_pwm = True
+        sent_before = []
+        a._send_tcp = lambda p: sent_before.append((p.get("type"), fake_hw_init.enqueue_alice_laser.called))
+
+        def _fake_ensure(cb):
+            a.hw = fake_hw_init
+            cb()
+
+        with mock.patch.object(a, "_ensure_hw_started", side_effect=_fake_ensure):
+            a._begin_alice_bb84(new_key=True, gather=True)
+        fake_hw_init.enqueue_alice_laser.assert_called_once_with(-1, 5, settle_s=0.20)
+        self.assertTrue(sent_before and sent_before[0] == ("SESSION_INIT", True))
+        a.cancel_active_task()
+        a.hw = None
+        a.per_round_dark_diff = True
+
+        # 3. 64-round real-hardware defaults (64 rounds, 16-bit key target, dark_diff OFF) and restore on virtual
+        win = self._win()
+        win._set_hw_mode("virtual")
+        win._set_ui_mode("learn")
+        self.assertFalse(win.fact_card.isHidden())
+        win._set_ui_mode("lab")
+        self.assertTrue(win.fact_card.isHidden())
+        win._set_ui_mode("learn")
+        win.nbits_spin.setValue(32)
+        win.keybits_spin.setValue(128)
+        win._set_hw_mode("real")
+        self.assertEqual(win.nbits_spin.value(), 64)
+        self.assertEqual(win.keybits_spin.value(), 16)
+        self.assertFalse(win.chk_dark_diff.isChecked())
+        self.assertFalse(win.ctrl.per_round_dark_diff)
+        win._set_hw_mode("virtual")
+        self.assertEqual(win.nbits_spin.value(), 240)
+        self.assertEqual(win.keybits_spin.value(), 128)
+        self.assertTrue(win.chk_dark_diff.isChecked())
+
+        # 4. RED (Eve) revokes active key + stashes prior GREEN bits; "Tiep tuc" restores matching pool
+        a.key_pool = [1, 0, 1, 1]
+        a.session_key_bits = [0, 1]
+        a._session_fill = True
+        a._revoke_key("Eve", preserve_resume=True)
+        self.assertEqual(a.session_key_bits, [])
+        self.assertEqual(a.key_pool, [])
+        self.assertTrue(a.has_resume_pool())
+
+        _b.key_pool = [1, 0, 1, 1]
+        _b._session_fill = True
+        _b._revoke_key("Eve", preserve_resume=True)
+        self.assertTrue(_b.has_resume_pool())
+
+        # UI shows "Tiep tuc" button on RED / YELLOW and hides on GREEN
+        win.ctrl._resume_pool = [1, 0, 1, 1]
+        win._on_channel_result({"status": "RED", "qber": 20.0, "mean_l": 0.76, "title": "Eve"})
+        self.assertFalse(win.btn_resume_bb84.isHidden())
+        self.assertIn("4 bit", win.btn_resume_bb84.toolTip())
+        win._on_channel_result({"status": "YELLOW", "qber": 0.0, "mean_l": 0.1, "title": "Vat can"})
+        self.assertFalse(win.btn_resume_bb84.isHidden())
+        win._on_channel_result({"status": "GREEN", "qber": 0.0, "mean_l": 0.95, "title": "Sach"})
+        self.assertTrue(win.btn_resume_bb84.isHidden())
+        win.ctrl._resume_pool = []
+
+        # Resume transfers clean pool and clears _resume_pool on both Alice & Bob
+        a._begin_alice_bb84(new_key=True, gather=True, resume_pool=True)
+        self.assertEqual(a.key_pool, [1, 0, 1, 1])
+        self.assertFalse(a.has_resume_pool())
+        _b._bob_on_session_init({
+            "sid": "r1", "n_rounds": 8, "wait_ms": 200, "t_q": 15.0, "t_l": 0.78,
+            "fill": True, "new_key": False, "resume_pool": True,
+        })
+        self.assertEqual(_b.key_pool, [1, 0, 1, 1])
+        self.assertFalse(_b.has_resume_pool())
+        a.cancel_active_task()
+        _b.cancel_active_task()
+
+        # 5. Default 60 FPS app-wide (30 FPS opt-in) & clean res_strip
+        self.assertFalse(win.act_low_power.isChecked())
+        self.assertEqual(win.bench_2d._timer.interval(), 16)
+        self.assertEqual(win.pixel_game.arena._timer.interval(), 16)
+        self.assertEqual(win.chat_panel.aes_viz.canvas._timer.interval(), 16)
+        win._toggle_low_power_fps(True, save=False)
+        self.assertEqual(win.bench_2d._timer.interval(), 33)
+        self.assertEqual(win.pixel_game.arena._timer.interval(), 33)
+        self.assertEqual(win.chat_panel.aes_viz.canvas._timer.interval(), 33)
+        win._toggle_low_power_fps(False, save=False)
+        self.assertEqual(win.bench_2d._timer.interval(), 16)
+        self.assertEqual(win.pixel_game.arena._timer.interval(), 16)
+        self.assertEqual(win.chat_panel.aes_viz.canvas._timer.interval(), 16)
+        self.assertFalse(hasattr(win, "btn_goto_game"))
+
+    def test_37_intermittent_obstacle_role_hiding_busy_lock_and_quick_send(self):
+        """Phan biet che tay ngat quang vs Eve, an nut theo vai, khoa nut khi ban, game click/W, Khoa tuc thi."""
+        import math
+        from hermex.core.qkd_engine import analyze_obstacle_bursts, classify_channel, identify_channel_case
+        from hermex.ui.calibration_wizard import CalibrationWizardDialog
+
+        # 1. Intermittent hand blocks (5s + 3-4s) -> YELLOW (not false RED)
+        def _sim_64(item: str, block_ranges=(), seed: int = 11):
+            rng = random.Random(seed)
+            n = 64
+            a_bits = [rng.randint(0, 1) for _ in range(n)]
+            a_bases = [rng.choice(["+", "x"]) for _ in range(n)]
+            b_bases = [rng.choice(["+", "x"]) for _ in range(n)]
+            b_bits, b_l, b_blk = [], [], []
+            for r in range(n):
+                is_hand = any(lo <= r < hi for lo, hi in block_ranges)
+                if is_hand:
+                    nl = rng.uniform(0.0, 0.03)
+                    bit = 1 if b_bases[r] == "+" else 0  # dark -> opposite bit for 0/45
+                    if b_bases[r] in ("+", "x"):
+                        bit = 1
+                elif item == "clean":
+                    nl = rng.uniform(0.88, 1.0) if a_bases[r] == b_bases[r] and a_bits[r] == 0 else (
+                        rng.uniform(0.0, 0.04) if a_bases[r] == b_bases[r] else rng.uniform(0.42, 0.58)
+                    )
+                    bit = a_bits[r] if a_bases[r] == b_bases[r] else rng.randint(0, 1)
+                elif item == "plastic":
+                    nl = rng.uniform(0.80, 0.90) if a_bases[r] == b_bases[r] and a_bits[r] == 0 else (
+                        rng.uniform(0.0, 0.04) if a_bases[r] == b_bases[r] else rng.uniform(0.38, 0.52)
+                    )
+                    bit = a_bits[r] if a_bases[r] == b_bases[r] else rng.randint(0, 1)
+                else:
+                    # Physical Malus 2-filter Eve transmission
+                    deg = float(item.split("_")[1])
+                    aa = ALICE_ANGLE_MAP[(a_bases[r], a_bits[r])]
+                    ba = BOB_ANGLE_MAP[b_bases[r]]
+                    leak = 0.035
+                    t1 = leak + (1.0 - leak) * math.cos(math.radians(aa - deg)) ** 2
+                    t2 = leak + (1.0 - leak) * math.cos(math.radians(deg - ba)) ** 2
+                    nl = max(0.0, 0.91 * t1 * t2 + rng.gauss(0.0, 0.02))
+                    bit = 0 if nl >= 0.33 else 1
+                b_bits.append(bit)
+                b_l.append(round(nl, 4))
+                b_blk.append(int(nl < 0.24))
+            a_s, b_s, matched = sift_keys(a_bases, b_bases, a_bits, b_bits)
+            bl_s = [b_l[i] for i in matched]
+            random.seed(seed)
+            met = calculate_qber_and_L(a_s, b_s, bl_s, sample_ratio=0.30)
+            s_idx = list(met["sample_indices"])
+            a_samp = [a_s[i] for i in s_idx]
+            b_samp = [b_s[i] for i in s_idx]
+            l_samp = [bl_s[i] for i in s_idx]
+            burst = analyze_obstacle_bursts(
+                b_l, a_samp, b_samp, l_samp, matched, s_idx,
+                t_q=15.0, t_l=0.78, t_block_l=0.24, bob_bases_all=b_bases,
+            )
+            st, _ = classify_channel(
+                float(met["qber_percent"]), float(met["mean_L_bit0"]),
+                sum(b_blk) / n, t_q=15.0, t_l=0.78, t_block_l=0.24,
+                obstacle_burst=burst,
+            )
+            case = identify_channel_case(
+                st, float(met["qber_percent"]), float(met["mean_L_bit0"]),
+                sum(b_blk) / n, 15.0, 0.78, obstacle_burst=burst,
+            )
+            return st, case, met, burst
+
+        # 5s (~7 rounds) + rest + 3-4s (~5 rounds) = 12/64 = 18.75% blocked
+        st_int, case_int, met_int, b_int = _sim_64("clean", block_ranges=((8, 15), (28, 33)), seed=42)
+        self.assertEqual(st_int, "YELLOW", f"intermittent hand got {st_int} met={met_int} burst={b_int}")
+        self.assertIn("ngắt quãng", case_int["title"])
+
+        # Single brief hand block (5 rounds dark) -> YELLOW
+        st_br, _c, _m, b_br = _sim_64("clean", block_ranges=((14, 19),), seed=19)
+        self.assertEqual(st_br, "YELLOW", f"brief hand got {st_br} burst={b_br}")
+
+        # Clean & plastic must stay GREEN (no false YELLOW)
+        for seed in (1, 3, 4, 5, 8):
+            self.assertEqual(_sim_64("clean", seed=seed)[0], "GREEN")
+            self.assertEqual(_sim_64("plastic", seed=seed)[0], "GREEN")
+
+        # Real nonlinear LM393 clean channel: unmatched 45 deg rounds drop to 0.10-0.16
+        # (blocked_ratio ~0.44, matching real COM6/COM7 logs) -> MUST stay GREEN!
+        for seed in range(10):
+            rng = random.Random(100 + seed)
+            n = 64
+            a_bits = [rng.randint(0, 1) for _ in range(n)]
+            a_bases = [rng.choice(["+", "x"]) for _ in range(n)]
+            b_bases = [rng.choice(["+", "x"]) for _ in range(n)]
+            b_bits, b_l, b_blk = [], [], []
+            for r in range(n):
+                aa = ALICE_ANGLE_MAP[(a_bases[r], a_bits[r])]
+                ba = BOB_ANGLE_MAP[b_bases[r]]
+                d = abs(aa - ba) % 180
+                if d == 0:
+                    nl = max(0.82, min(1.0, 0.96 + rng.gauss(0.0, 0.03)))
+                    bit = 0
+                elif d == 90:
+                    nl = max(0.01, min(0.09, 0.04 + rng.gauss(0.0, 0.02)))
+                    bit = 1
+                else:
+                    # Unmatched cos^2(45 deg) reads dark on nonlinear LM393 LDR (0.09-0.17)
+                    nl = max(0.09, min(0.17, 0.125 + rng.gauss(0.0, 0.02)))
+                    bit = rng.randint(0, 1)
+                b_bits.append(bit)
+                b_l.append(round(nl, 4))
+                b_blk.append(int(nl < 0.23))
+            a_s, b_s, matched = sift_keys(a_bases, b_bases, a_bits, b_bits)
+            bl_s = [b_l[i] for i in matched]
+            random.seed(100 + seed)
+            met = calculate_qber_and_L(a_s, b_s, bl_s, sample_ratio=0.25)
+            s_idx = list(met["sample_indices"])
+            burst = analyze_obstacle_bursts(
+                b_l, [a_s[i] for i in s_idx], [b_s[i] for i in s_idx],
+                [bl_s[i] for i in s_idx], matched, s_idx,
+                t_q=13.0, t_l=0.80, t_block_l=0.23, bob_bases_all=b_bases,
+            )
+            st_nl, _ = classify_channel(
+                float(met["qber_percent"]), float(met["mean_L_bit0"]),
+                sum(b_blk) / n, t_q=13.0, t_l=0.80, t_block_l=0.23,
+                obstacle_burst=burst,
+            )
+            self.assertEqual(st_nl, "GREEN", f"nonlinear clean seed={seed} got {st_nl} burst={burst} met={met}")
+
+        # Exact measured COM6/COM7 8-pair optical table (with Bob 0 deg leakage 27.3%)
+        real_table = {
+            (0, 0): 1.045, (45, 0): 1.057, (90, 0): 0.270, (135, 0): 0.092,
+            (0, 45): 0.820, (45, 45): 0.979, (90, 45): 0.817, (135, 45): 0.023,
+        }
+        for seed in range(50):
+            rng = random.Random(300 + seed)
+            n = 64
+            ab = [rng.randint(0, 1) for _ in range(n)]
+            abas = [rng.choice(["+", "x"]) for _ in range(n)]
+            bbas = [rng.choice(["+", "x"]) for _ in range(n)]
+            bl = [max(0.0, real_table[(ALICE_ANGLE_MAP[(abas[r], ab[r])], BOB_ANGLE_MAP[bbas[r]])] + rng.gauss(0.0, 0.025)) for r in range(n)]
+            bb = [0 if x >= 0.55 else 1 for x in bl]
+            a_s, b_s, matched = sift_keys(abas, bbas, ab, bb)
+            bl_s = [bl[i] for i in matched]
+            random.seed(300 + seed)
+            met = calculate_qber_and_L(a_s, b_s, bl_s, sample_ratio=0.25)
+            s_idx = list(met["sample_indices"])
+            burst = analyze_obstacle_bursts(
+                bl, [a_s[i] for i in s_idx], [b_s[i] for i in s_idx],
+                [bl_s[i] for i in s_idx], matched, s_idx,
+                t_q=12.0, t_l=0.81, t_block_l=0.22, bob_bases_all=bbas,
+            )
+            self.assertFalse(burst["strong_burst"], f"COM6/COM7 clean seed={seed} hit strong_burst={burst}")
+        for seed in range(20):
+            rng = random.Random(400 + seed)
+            n = 64
+            ab = [rng.randint(0, 1) for _ in range(n)]
+            abas = [rng.choice(["+", "x"]) for _ in range(n)]
+            bbas = [rng.choice(["+", "x"]) for _ in range(n)]
+            bl, bb = [], []
+            for r in range(n):
+                if (8 <= r < 15) or (28 <= r < 33):
+                    nl = rng.uniform(0.0, 0.025)
+                    bit = 1
+                else:
+                    nl = max(0.0, real_table[(ALICE_ANGLE_MAP[(abas[r], ab[r])], BOB_ANGLE_MAP[bbas[r]])] + rng.gauss(0.0, 0.025))
+                    bit = 0 if nl >= 0.55 else 1
+                bl.append(nl)
+                bb.append(bit)
+            a_s, b_s, matched = sift_keys(abas, bbas, ab, bb)
+            bl_s = [bl[i] for i in matched]
+            random.seed(400 + seed)
+            met = calculate_qber_and_L(a_s, b_s, bl_s, sample_ratio=0.25)
+            s_idx = list(met["sample_indices"])
+            burst = analyze_obstacle_bursts(
+                bl, [a_s[i] for i in s_idx], [b_s[i] for i in s_idx],
+                [bl_s[i] for i in s_idx], matched, s_idx,
+                t_q=12.0, t_l=0.81, t_block_l=0.22, bob_bases_all=bbas,
+            )
+            st_h, _ = classify_channel(
+                float(met["qber_percent"]), float(met["mean_L_bit0"]),
+                sum(1 for x in bl if x < 0.22) / n, t_q=12.0, t_l=0.81, t_block_l=0.22,
+                obstacle_burst=burst,
+            )
+            self.assertEqual(st_h, "YELLOW", f"COM6/COM7 hand seed={seed} got {st_h} burst={burst} met={met}")
+
+        # Eve 0/22.5/45/67.5 with balanced sample must NEVER turn into YELLOW
+        def _sim_eve_balanced(item: str, seed: int = 11):
+            rng = random.Random(seed)
+            n = 96
+            a_bits = [rng.randint(0, 1) for _ in range(n)]
+            a_bases = [rng.choice(["+", "x"]) for _ in range(n)]
+            b_bases = [rng.choice(["+", "x"]) for _ in range(n)]
+            b_bits, b_l, b_blk = [], [], []
+            deg = float(item.split("_")[1])
+            for r in range(n):
+                aa = ALICE_ANGLE_MAP[(a_bases[r], a_bits[r])]
+                ba = BOB_ANGLE_MAP[b_bases[r]]
+                leak = 0.035
+                t1 = leak + (1.0 - leak) * math.cos(math.radians(aa - deg)) ** 2
+                t2 = leak + (1.0 - leak) * math.cos(math.radians(deg - ba)) ** 2
+                nl = max(0.0, 0.91 * t1 * t2 + rng.gauss(0.0, 0.02))
+                bit = 0 if nl >= 0.33 else 1
+                b_bits.append(bit)
+                b_l.append(round(nl, 4))
+                b_blk.append(int(nl < 0.24))
+            a_s, b_s, matched = sift_keys(a_bases, b_bases, a_bits, b_bits)
+            bl_s = [b_l[i] for i in matched]
+            random.seed(seed)
+            met = calculate_qber_and_L(a_s, b_s, bl_s, sample_ratio=0.50)
+            s_idx = list(met["sample_indices"])
+            burst = analyze_obstacle_bursts(
+                b_l, [a_s[i] for i in s_idx], [b_s[i] for i in s_idx],
+                [bl_s[i] for i in s_idx], matched, s_idx,
+                t_q=15.0, t_l=0.78, t_block_l=0.24, bob_bases_all=b_bases,
+            )
+            st, _ = classify_channel(
+                float(met["qber_percent"]), float(met["mean_L_bit0"]),
+                sum(b_blk) / n, t_q=15.0, t_l=0.78, t_block_l=0.24,
+                obstacle_burst=burst,
+            )
+            return st, met, burst
+
+        for eve_item in ("eve_0", "eve_22.5", "eve_45", "eve_67.5"):
+            for seed in (3, 7, 13):
+                st_e, me, be = _sim_eve_balanced(eve_item, seed=seed)
+                self.assertEqual(st_e, "RED", f"{eve_item} seed={seed} got {st_e} met={me} burst={be}")
+
+        # 2. Role-based hiding & comprehensive busy lockout
+        win = self._win()
+        win._set_hw_mode("real")
+        win._detected_bob_port = ""
+        win._switch_role("Alice", save=False)
+        win._set_hw_mode("real")
+        win._set_ui_mode("lab")
+        self.assertFalse(win.lab_pwm_container.isHidden())
+        self.assertFalse(win.chk_dark_diff.isHidden())
+        wiz_a = CalibrationWizardDialog(win.ctrl, win)
+        self.assertTrue(wiz_a.c1_card.isHidden())
+        self.assertTrue(wiz_a.c2_card.isHidden())
+        self.assertFalse(wiz_a.laser_card.isHidden())
+        wiz_a.close()
+        wiz_a.deleteLater()
+
+        win._switch_role("Bob", save=False)
+        win._set_hw_mode("real")
+        win._set_ui_mode("lab")
+        self.assertTrue(win.lab_pwm_container.isHidden())
+        self.assertTrue(win.chk_dark_diff.isHidden())
+        wiz_b = CalibrationWizardDialog(win.ctrl, win)
+        self.assertTrue(wiz_b.laser_card.isHidden())
+        self.assertFalse(wiz_b.c1_card.isHidden())
+        wiz_b.close()
+        wiz_b.deleteLater()
+
+        win._on_busy_changed(True, "BB84")
+        for w in (
+            win.btn_role_alice,
+            win.btn_role_bob,
+            win.btn_link_lan,
+            win.btn_connect_lan,
+            win.btn_sensor_tune,
+            win.btn_flash_esp,
+            win.lab_params_box,
+        ):
+            self.assertFalse(w.isEnabled(), f"{w.objectName()} should be disabled while busy")
+        self.assertFalse(win.act_calib.isEnabled())
+        self.assertFalse(win.act_flash.isEnabled())
+        self.assertTrue(win.btn_stop.isEnabled())
+        win._on_busy_changed(False, "")
+        self.assertTrue(win.btn_role_alice.isEnabled())
+        self.assertTrue(win.btn_sensor_tune.isEnabled())
+        self.assertFalse(win.btn_link_solo.isEnabled())  # single real board stays disabled
+        self.assertFalse(win.btn_stop.isEnabled())
+
+        # 3. Game upgrades: snappier countdown, click/W toggle, click Eve, NoFocus
+        win._switch_role("Alice", save=False)
+        win._set_hw_mode("virtual")
+        win._set_ui_mode("learn")
+        win.tabs.setCurrentIndex(1)
+        pg = win.pixel_game
+        self.assertEqual(pg._cd_timer.interval(), 380)
+        for btn in (pg.btn_plus, pg.btn_cross, pg.btn_slow, pg.btn_scan_eve):
+            self.assertEqual(btn.focusPolicy(), Qt.FocusPolicy.NoFocus)
+        pg.start_defender_stage()
+        pg.arena.paused = False
+        b0 = pg.arena.bob_basis
+        pg.handle_key(Qt.Key.Key_W)
+        self.assertNotEqual(pg.arena.bob_basis, b0)
+        pg.arena.canvas_toggle_bob.emit()
+        self.assertEqual(pg.arena.bob_basis, b0)
+        pg.trigger_eve_sneak()
+        pg.arena.canvas_click_eve.emit()
+        self.assertFalse(pg._eve_sneak_active)
+
+        # H1 dedicated mode & stray-result guard
+        pg._select_game_mode("hw")
+        pg._set_hw_sub("h1")
+        self.assertEqual(pg.arena.mode, "hw_h1")
+        self.assertFalse(pg._hw_h1_awaiting)
+        prev_h1_txt = pg.h1_lbl.text()
+        pg._on_real_channel_result({"status": "RED", "qber": 42.0, "mean_l": 0.45})
+        self.assertEqual(pg.h1_lbl.text(), prev_h1_txt)
+        self.assertEqual(pg._hw_def_pts, 0)
+
+        # 4. Chat "Khoa tuc thi" (real mini BB84 on send: clean sends & restores target, Eve blocks!)
+        win._on_ports_detected({"alice": "COM6", "bob": "COM7", "ports": ["COM6", "COM7"]})
+        self.assertEqual(win.ctrl.hw_mode, "virtual")
+        win._set_link_mode("solo")
+        win._select_scenario("clean")
+        win.tabs.setCurrentIndex(2)
+        chat = win.chat_panel
+        chat._set_quick_key_mode(True)
+        self.assertEqual(chat.send_btn.text(), "Khóa && Gửi")
+        orig_target = win.ctrl.key_target_bits
+        got_msgs = []
+        win.ctrl.chat_message.connect(got_msgs.append)
+
+        chat.input_edit.setText("Chao giam khao!")
+        chat._send_current_text()
+        self.assertTrue(
+            _pump_until(lambda: any(m.get("direction") == "out" and m.get("mode") == "secure" and "Chao giam khao!" in m.get("text", "") for m in got_msgs), 12.0),
+            f"Quick key send failed, msgs={got_msgs}",
+        )
+        self.assertEqual(chat.input_edit.text(), "")
+        self.assertEqual(win.ctrl.key_target_bits, orig_target)
+
+        # Now switch inline scenario to Eve 22.5 -> must block sending & preserve message text!
+        win._select_scenario("eve_22.5")
+        win.ctrl._revoke_key("test reset")
+        got_msgs.clear()
+        chat.input_edit.setText("Bi mat khong duoc lo!")
+        chat._send_current_text()
+        self.assertTrue(
+            _pump_until(lambda: chat.aes_viz.canvas._mode == "blocked", 12.0),
+            "Eve 22.5 did not block quick-key send!",
+        )
+        self.assertEqual(chat.input_edit.text(), "Bi mat khong duoc lo!")
+        self.assertEqual(win.ctrl.session_key_bits, [])
+        self.assertFalse(any(m.get("direction") == "out" for m in got_msgs))
+        self.assertEqual(win.ctrl.key_target_bits, orig_target)
+
+    def test_38_diagnostic_logger_and_ui_toggle(self):
+        """HermexLogger luon ghi .txt day du ke ca khi tat hien thi tren UI, co loc theo nhom."""
+        import shutil
+        from hermex.core.app_logger import HermexLogger
+
+        tmp_dir = tempfile.mkdtemp(prefix="hermex_log_test_")
+        try:
+            lg = HermexLogger(role="alice", log_dir=tmp_dir, enable_file=True)
+            self.assertIsNotNone(lg.file_path)
+            self.assertTrue(os.path.isfile(lg.file_path))
+            lg.log("SYS", "khoi dong thu")
+            lg.log("SET", "pwm=5 wait_ms=600")
+            lg.log("HW", "COM6 ok", verbose=True)
+            lg.log("ERR", "loi thu nghiem", level="ERROR")
+            lg.close()
+            with open(lg.file_path, "r", encoding="utf-8") as fh:
+                content = fh.read()
+            for tok in ("HERMEX DIAGNOSTIC LOG", "[SYS] khoi dong thu", "[SET] pwm=5", "[HW] COM6 ok", "[ERROR] [ERR] loi thu nghiem"):
+                self.assertIn(tok, content)
+
+            win = self._win()
+            win._toggle_logs_tab(True)
+            win.logger = HermexLogger(role="alice", log_dir=tmp_dir, enable_file=True)
+            win.logger.add_listener(win._on_logger_line)
+            log_path = win.logger.file_path
+            win.btn_toggle_log_ui.setChecked(False)
+            win._toggle_log_ui_display(False)
+            before_ui = win.log_console.toPlainText()
+            before_pkt = win.packet_console.toPlainText()
+            win._append_log("Su kien khi tat UI")
+            win._append_packet("-> TX", {"type": "PING"}, 18)
+            self.assertEqual(win.log_console.toPlainText(), before_ui)
+            self.assertEqual(win.packet_console.toPlainText(), before_pkt)
+            with open(log_path, "r", encoding="utf-8") as fh:
+                disk_txt = fh.read()
+            self.assertIn("Su kien khi tat UI", disk_txt)
+            self.assertIn("PING", disk_txt)
+
+            win._append_log("[Lỗi] Loi gia lap ERR")
+            win.btn_toggle_log_ui.setChecked(True)
+            win._toggle_log_ui_display(True)
+            idx_err = win.log_cat_combo.findData("ERR")
+            win.log_cat_combo.setCurrentIndex(idx_err)
+            shown = win.log_console.toPlainText()
+            self.assertIn("Loi gia lap ERR", shown)
+            self.assertNotIn("Su kien khi tat UI", shown)
+            win.logger.close()
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":

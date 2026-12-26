@@ -2,6 +2,7 @@
 import hashlib
 import math
 import random
+import time
 from typing import Dict
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
@@ -206,8 +207,9 @@ class _StoryStageWifi(QWidget):
         self._prog = 0.0
         self._stolen = False
         self._done = False
+        self._last_t = time.perf_counter()
         self._timer = QTimer(self)
-        self._timer.setInterval(33)
+        self._timer.setInterval(16)
         self._timer.timeout.connect(self._tick)
 
         self.btn_send = QPushButton("Thử gửi tin", self)
@@ -229,12 +231,16 @@ class _StoryStageWifi(QWidget):
         self._prog = 0.0
         self._stolen = False
         self._done = False
+        self._last_t = time.perf_counter()
         self.btn_send.setText("Đang gửi...")
         self._timer.start()
         self.update()
 
     def _tick(self):
-        self._prog += 0.032
+        now = time.perf_counter()
+        dt = min(0.05, max(0.005, now - self._last_t))
+        self._last_t = now
+        self._prog += 0.96 * dt
         if self._prog >= 0.48:
             self._stolen = True
         if self._prog >= 1.0:

@@ -116,11 +116,14 @@ def _install_crash_guard() -> None:
 
     def _hook(exc_type, exc, tb):
         try:
+            from hermex.core.app_logger import log_event
+            tb_txt = "".join(traceback.format_exception(exc_type, exc, tb))
             log_dir = os.path.join(_ROOT_DIR, "data")
             os.makedirs(log_dir, exist_ok=True)
             with open(os.path.join(log_dir, "crash.log"), "a", encoding="utf-8") as f:
                 f.write(f"\n[{datetime.now():%Y-%m-%d %H:%M:%S}]\n")
-                f.write("".join(traceback.format_exception(exc_type, exc, tb)))
+                f.write(tb_txt)
+            log_event("ERR", f"UNHANDLED {exc_type.__name__}: {exc}\n{tb_txt}", level="ERROR")
             if threading.current_thread() is threading.main_thread():
                 notifier.crashed.emit()
         except Exception:  # noqa: BLE001

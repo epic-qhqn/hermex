@@ -1,4 +1,5 @@
 """He thong mau sac 2 tong Alice/Bob & giao dien vuong vuc sac net ban goc cua Hermex."""
+import os
 import re
 import time
 from typing import Optional
@@ -101,19 +102,27 @@ def fpt(base_pt: float) -> int:
     return max(7, int(round(float(base_pt) * get_font_scale())))
 
 
+def _sprite_arrow_url(filename: str) -> str:
+    sprites_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "sprites")
+    return os.path.join(sprites_dir, filename).replace("\\", "/")
+
+
 def build_hermex_qss(scale_key: Optional[str] = None) -> str:
     """Tra ve HERMEX_SHARP_QSS da scale toan bo font-size px theo he so co chu."""
     if scale_key is not None:
         set_font_scale_key(scale_key)
     factor = get_font_scale()
+    qss = HERMEX_SHARP_QSS.replace("__ARROW_UP__", _sprite_arrow_url("arrow_up.png")).replace(
+        "__ARROW_DOWN__", _sprite_arrow_url("arrow_down.png")
+    )
     if abs(factor - 1.0) < 0.001:
-        return HERMEX_SHARP_QSS
+        return qss
 
     def _repl(m: re.Match) -> str:
         val = float(m.group(1))
         return f"font-size: {round(val * factor, 1):g}px"
 
-    return re.sub(r"font-size:\s*([0-9]+(?:\.[0-9]+)?)px", _repl, HERMEX_SHARP_QSS)
+    return re.sub(r"font-size:\s*([0-9]+(?:\.[0-9]+)?)px", _repl, qss)
 
 HERMEX_SHARP_QSS = """
 QMainWindow {
@@ -133,6 +142,14 @@ QDialog {
 }
 QLabel {
     color: #080B33;
+}
+QCheckBox {
+    color: #080B33;
+    font-weight: 700;
+    spacing: 6px;
+}
+QCheckBox:disabled {
+    color: #8E96BC;
 }
 
 /* ScrollArea & TreeView giu nen sang sac net, khong bi Windows Dark Mode lan vao */
@@ -282,6 +299,24 @@ QLabel#LanChipOff {
     font-family: "JetBrains Mono", "Consolas", monospace;
     font-size: 11.5px;
     font-weight: 700;
+}
+QLabel#ModeChipSolo {
+    background-color: #FFD43B;
+    color: #080B33;
+    border: 1.5px solid #080B33;
+    border-radius: 0px;
+    padding: 4px 9px;
+    font-size: 11px;
+    font-weight: 800;
+}
+QLabel#ModeChipLan {
+    background-color: #2B2FE8;
+    color: #FFFFFF;
+    border: 1.5px solid #8F9BFF;
+    border-radius: 0px;
+    padding: 4px 9px;
+    font-size: 11px;
+    font-weight: 800;
 }
 
 /* Cards vuong vuc vien dam #080B33 */
@@ -461,7 +496,53 @@ QComboBox, QLineEdit, QSpinBox {
     font-weight: 600;
 }
 QSpinBox {
-    padding-right: 18px;
+    padding-right: 22px;
+}
+QSpinBox::up-button, QSpinBox::down-button {
+    subcontrol-origin: border;
+    width: 20px;
+    background-color: #EEF1FC;
+    border-left: 1.5px solid #080B33;
+    border-radius: 0px;
+}
+QSpinBox::up-button {
+    subcontrol-position: top right;
+    border-bottom: 1px solid #080B33;
+}
+QSpinBox::down-button {
+    subcontrol-position: bottom right;
+}
+QSpinBox::up-button:hover, QSpinBox::down-button:hover {
+    background-color: #FFD43B;
+}
+QSpinBox::up-button:pressed, QSpinBox::down-button:pressed {
+    background-color: #DCE2FD;
+}
+QSpinBox::up-arrow {
+    image: url("__ARROW_UP__");
+    width: 10px;
+    height: 10px;
+}
+QSpinBox::down-arrow {
+    image: url("__ARROW_DOWN__");
+    width: 10px;
+    height: 10px;
+}
+QComboBox::drop-down {
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    width: 22px;
+    background-color: #EEF1FC;
+    border-left: 1.5px solid #080B33;
+    border-radius: 0px;
+}
+QComboBox::drop-down:hover {
+    background-color: #FFD43B;
+}
+QComboBox::down-arrow {
+    image: url("__ARROW_DOWN__");
+    width: 10px;
+    height: 10px;
 }
 QComboBox:focus, QLineEdit:focus, QSpinBox:focus {
     background-color: #FFFFFF;
@@ -511,6 +592,36 @@ QPushButton#SoftCobaltBtn:hover {
 QPushButton#SoftCobaltBtn:checked {
     background-color: #2B2FE8;
     color: #FFFFFF;
+}
+QPushButton#SoftCobaltBtn:disabled {
+    background-color: #F1F3FA;
+    color: #8E96BC;
+    border-color: #CFD6ED;
+}
+
+QPushButton#SegModeBtn {
+    background-color: #FFFFFF;
+    color: #232A52;
+    border: 1.5px solid #080B33;
+    border-radius: 0px;
+    padding: 7px 10px;
+    font-weight: 700;
+}
+QPushButton#SegModeBtn:hover {
+    background-color: #EEF1FF;
+    color: #1F2FBF;
+}
+QPushButton#SegModeBtn:checked {
+    background-color: #FFD43B;
+    color: #080B33;
+    border: 2px solid #080B33;
+    border-bottom: 3px solid #080B33;
+    font-weight: 800;
+}
+QPushButton#SegModeBtn:disabled {
+    background-color: #F1F3FA;
+    color: #9AA2C4;
+    border: 1.5px solid #CBD3EB;
 }
 
 QPushButton#PrimaryBtn {

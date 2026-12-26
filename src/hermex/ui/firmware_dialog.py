@@ -110,6 +110,17 @@ class Esp32FlasherDialog(QDialog):
         root.setContentsMargins(12, 10, 12, 10)
         root.setSpacing(8)
 
+        is_alice = (self._role == "alice")
+        fg = "#B00E37" if is_alice else "#1F2FBF"
+        bg = "#FFF1F2" if is_alice else "#EEF1FC"
+        self.app_role_badge = QLabel(f"Đang ở trạm: {'ALICE' if is_alice else 'BOB'}")
+        self.app_role_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.app_role_badge.setStyleSheet(
+            f"background: {bg}; color: {fg}; border: 1.5px solid {fg}; "
+            "border-radius: 0px; padding: 4px 8px; font-size: 11.5px; font-weight: 800;"
+        )
+        root.addWidget(self.app_role_badge)
+
         intro = QLabel(
             "Chỉ cần làm 1 lần khi mới lắp mạch ESP32 hoặc có bản cập nhật mới. "
             "Cắm cáp USB vào máy, chọn Alice hoặc Bob rồi bấm Cài."

@@ -100,11 +100,57 @@ def get_servo_trim(calib: Optional[dict], role: str) -> int:
         return 0
 
 
+def get_bob_mirror(calib: Optional[dict]) -> bool:
+    if not calib or "bob_mirror" not in calib:
+        return True
+    return bool(calib.get("bob_mirror", True))
+
+
+def bob_physical_angle(angle: int, trim: int = 0, mirror: bool = True) -> int:
+    """Anh xa goc logic BB84 cua Bob sang goc servo vat ly.
+    Khi mirror=True (dat doi mat Alice): 0->180, 45->135, 90->90, 135->45.
+    Nho do Bob chi xoay 45 deg giua co so '+' (180 deg) va 'x' (135 deg) thay vi 135 deg,
+    dong nhat quang hoc vi cos^2(theta - 180 deg) = cos^2(theta) va tranh vung ket gan 0 deg.
+    """
+    a = int(angle) % 180
+    base = (180 - a) if mirror else a
+    return apply_servo_trim(base, trim)
+
+
+def has_bad_calib_contrast(calib: Optional[dict]) -> Optional[str]:
+    """Kiem tra per_bob_angle trong bang hieu chuan 2D.
+    Tra ve chuoi canh bao tieng Viet neu co co so bi col_span_net <= 0, nguoc lai tra ve None.
+    """
+    per_bob = (calib or {}).get("per_bob_angle")
+    if not isinstance(per_bob, dict) or not per_bob:
+        return None
+    bad_parts: List[str] = []
+    label_map = {"0": "+ (0°)", "45": "× (45°)"}
+    for key, info in per_bob.items():
+        if not isinstance(info, dict):
+            continue
+        try:
+            span = float(info.get("col_span_net", 0.0))
+        except (TypeError, ValueError):
+            continue
+        if span <= 0.0:
+            lbl = label_map.get(str(key), f"{key}°")
+            bad_parts.append(f"{lbl}: {span:.0f} ADC")
+    if not bad_parts:
+        return None
+    joined = ", ".join(bad_parts)
+    return (
+        f"Kết quả đo sáng chưa đạt ở cơ sở {joined} (độ chênh sáng/tối <= 0).\n"
+        "Servo hoặc phim phân cực Bob có thể chưa tới đúng góc, chạy tạo khóa lúc này sẽ dễ lỗi ~50%."
+    )
+
+
 def update_calib_tuning(
     calib: Optional[dict],
     *,
     servo_trim_alice: Optional[int] = None,
     servo_trim_bob: Optional[int] = None,
+    bob_mirror: Optional[bool] = None,
     laser_pwm: Optional[int] = None,
     t_q: Optional[float] = None,
     t_l: Optional[float] = None,
@@ -122,6 +168,8 @@ def update_calib_tuning(
         out["servo_trim_alice"] = max(-15, min(15, int(servo_trim_alice)))
     if servo_trim_bob is not None:
         out["servo_trim_bob"] = max(-15, min(15, int(servo_trim_bob)))
+    if bob_mirror is not None:
+        out["bob_mirror"] = bool(bob_mirror)
     if laser_pwm is not None:
         out["laser_pwm"] = max(0, min(255, int(laser_pwm)))
     if t_q is not None:
@@ -325,6 +373,7 @@ def compute_quick_calib_2d(
         "optimal_wait_ms": int(wait_ms),
         "laser_pwm": int(max(0, min(255, laser_pwm))),
         "dark_sd_cal": round(float(dark_sd), 2),
+        "bob_mirror": get_bob_mirror(existing_calib),
     })
     adaptive = compute_adaptive_thresholds(i_dark_cal, dark_sd, merged)
     merged["t_q"] = float(adaptive["t_q"])
@@ -343,6 +392,12 @@ def compute_adaptive_thresholds(
 ) -> Dict[str, object]:
     """Tinh nguong dong (t_q, t_l, t_block, wait_ms) truc tiep tu so lieu quang hoc vua do."""
     per = (calib or {}).get("per_bob_angle", {}) if isinstance(calib, dict) else {}
+    has_2d = bool(per)
+    bad_bases = [
+        "+ (0°)" if str(b_key) == "0" else "× (45°)"
+        for b_key, entry in per.items()
+        if float(entry.get("col_span_net", entry.get("i_ref_net", 0.0))) <= 0.0
+    ]
     spans = [float(v.get("col_span_net", v.get("i_ref_net", 0.0))) for v in per.values()]
     leaks = [float(v.get("leakage_pct", 0.0)) for v in per.values()]
     span_min = min(spans) if spans else 0.0
@@ -350,7 +405,9 @@ def compute_adaptive_thresholds(
 
     dark_bright_factor = max(0.0, min(1.0, (3650.0 - float(i_dark)) / 1400.0))
     sd_factor = max(0.0, min(1.0, float(dark_sd) / 28.0))
-    if span_min > 0.0:
+    if has_2d and bad_bases:
+        stress = 0.85
+    elif span_min > 0.0:
         contrast_penalty = max(0.0, min(1.0, (2400.0 - span_min) / 1800.0))
         leak_penalty = max(0.0, min(1.0, (leak_max - 4.0) / 18.0))
         stress = 0.35 * dark_bright_factor + 0.30 * sd_factor + 0.25 * contrast_penalty + 0.10 * leak_penalty
@@ -362,7 +419,10 @@ def compute_adaptive_thresholds(
     t_l = round(max(0.75, min(0.82, 0.82 - stress * 0.07)), 2)
     t_block = round(max(0.20, min(0.28, 0.21 + stress * 0.06)), 2)
 
-    if stress <= 0.28:
+    if has_2d and bad_bases:
+        env_label = f"Lệch / đảo cực cơ sở {', '.join(bad_bases)}"
+        wait_ms = 300
+    elif stress <= 0.28:
         env_label = "Phòng tối / Ánh sáng chuẩn"
         wait_ms = 200
     elif stress <= 0.62:
@@ -372,7 +432,12 @@ def compute_adaptive_thresholds(
         env_label = "Hội trường sáng / Nhiễu cao"
         wait_ms = 300
 
-    if span_min > 0.0:
+    if has_2d and bad_bases:
+        rationale = (
+            f"Cảnh báo: cơ sở {', '.join(bad_bases)} có tương phản <= 0 ({span_min:.0f} ADC). "
+            "Kiểm tra mục 'Đảo chiều Servo Bob' hoặc xoay nhẹ thân Laser 22,5°-45° rồi đo lại."
+        )
+    elif span_min > 0.0:
         rationale = (
             f"Đo thực tế: nền tối {i_dark:.0f} ADC (SD {dark_sd:.1f}), tương phản {span_min:.0f} ADC, "
             f"rò sáng {leak_max:.1f}% -> QBER <= {t_q:.0f}%, Sáng >= {t_l * 100:.0f}%, Chặn vật cản < {t_block * 100:.0f}%."
@@ -454,13 +519,35 @@ def analyze_environment(
         }
 
     per = calib.get("per_bob_angle", {})
+    bad_bases = [
+        "+ (0°)" if str(b_key) == "0" else "× (45°)"
+        for b_key, entry in per.items()
+        if float(entry.get("col_span_net", entry.get("i_ref_net", 0.0))) <= 0.0
+    ]
     spans = [float(v.get("col_span_net", v.get("i_ref_net", 0.0))) for v in per.values()]
     leaks = [float(v.get("leakage_pct", 0.0)) for v in per.values()]
     span_min = min(spans) if spans else 0.0
     leak_max = max(leaks) if leaks else 0.0
 
     tips: List[str] = []
-    if span_min < 180.0:
+    if span_min <= 0.0 and bad_bases:
+        grade = "bad"
+        profile = "harsh"
+        title = f"Cơ sở {', '.join(bad_bases)} bị ngược hoặc mất tương phản"
+        summary = (
+            f"Độ chênh sáng/tối ở cơ sở {', '.join(bad_bases)} không dương ({span_min:.0f} ADC). "
+            "Thường do hai servo đặt đối mặt nhau chưa bật đảo chiều Bob, hoặc mặt phân cực của Laser chưa khớp trục."
+        )
+        tips.append("Vào Cài đặt -> Phần cứng & Nâng cao, kiểm tra ô 'Đảo chiều Servo Bob (khi đặt đối mặt với Alice)'.")
+        tips.append("Nếu vẫn yếu ở cơ sở ×, xoay nhẹ thân đầu Laser khoảng 22,5°-45° rồi đo lại.")
+    elif span_min < 40.0:
+        grade = "bad"
+        profile = "harsh"
+        title = "Tia hầu như không đổi - kiểm tra nguồn 5V ngoài"
+        summary = f"Độ chênh sáng/tối gần như bằng 0 ({span_min:.0f} ADC). Có thể chưa cắm Adapter 5V ngoài cho Servo/Laser hoặc tia trượt hẳn khỏi LDR."
+        tips.append("Tia hầu như không đổi khi xoay - kiểm tra đã cắm nguồn Adapter 5V ngoài cho Servo/Laser và căn tia vào LDR chưa.")
+        tips.append("Xoay 2 vít Yaw/Pitch trên đế Laser để đưa chấm đỏ vào chính giữa phễu LDR rồi quét lại.")
+    elif span_min < 180.0:
         grade = "bad"
         profile = "harsh"
         title = "Tín hiệu tương phản yếu - Cần kiểm tra tia laser"

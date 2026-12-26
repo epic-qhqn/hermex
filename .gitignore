@@ -229,4 +229,5 @@ firmware/*/build/
 data/crash.log
 calib_2d.json
 logs/*.log
+logs/*.txt
 .hermex_tools/
